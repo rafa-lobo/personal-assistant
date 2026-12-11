@@ -124,3 +124,22 @@ def test_set_on_file_without_frontmatter_creates_block():
 )
 def test_format_scalar(value, expected):
     assert format_scalar(value) == expected
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("---\ntipo: tarefa\n---\ncorpo\n", None),
+        ("# Só texto\n\n---\n\nmais texto\n", None),
+        ("Texto\n\n---\nautor: x\n", None),  # a rule followed by text, never closed
+        ("  ---\n  tipo: tarefa\n  ---\n", "primeira linha"),
+        ("\n---\ntipo: tarefa\n---\n", "primeira linha"),
+        ("a\n---\ntipo: tarefa\ntitulo: X\n---\ncorpo\n", "primeira linha"),
+        ("---\ntipo: tarefa\ntitulo: X\n\ncorpo\n", "fechamento"),
+    ],
+)
+def test_frontmatter_hint(text, expected):
+    from assistant.vault.frontmatter import frontmatter_hint
+
+    hint = frontmatter_hint(text)
+    assert (hint is None) if expected is None else (expected in hint)

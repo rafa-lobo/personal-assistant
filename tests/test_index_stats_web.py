@@ -182,4 +182,4 @@ def test_indented_frontmatter_is_reported(services, vault_dir):
     note.write_text("  ---\n  tipo: tarefa\n  titulo: Colada\n  ---\nTexto\n", encoding="utf-8")
     services.sync_once()
     rows = services.db.query("SELECT message FROM problems WHERE path = '0. Inbox/Colada.md'")
-    assert rows and "sem espaços" in rows[0]["message"]
+    assert rows and "primeira linha" in rows[0]["message"]

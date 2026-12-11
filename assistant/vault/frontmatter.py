@@ -271,3 +271,23 @@ def to_jsonable(value: Any) -> Any:
     if isinstance(value, dt.date):
         return value.isoformat()
     return value
+
+
+# A properties block that is clearly intended but does not count as frontmatter
+# (Obsidian ignores it too): something before the opening line (spaces, a blank
+# line, stray text), or no closing line.
+_MISPLACED = re.compile(
+    r"\A(?:[^\n]*\n){0,3}?[ \t]*---[ \t]*\n(?:[ \t]*[\w-]+:[^\n]*\n)+[ \t]*---[ \t]*$", re.M
+)
+_OPEN_ONLY = re.compile(r"\A---[ \t]*\n(?:[\w-]+:[^\n]*\n)+")
+
+
+def frontmatter_hint(text: str) -> str | None:
+    """Why an apparent properties block was ignored, or None. Expects LF text."""
+    if text.startswith("---\n") or text.startswith("--- \n"):
+        if not Document.parse(text).has_frontmatter and _OPEN_ONLY.match(text):
+            return "frontmatter sem o --- de fechamento: as propriedades foram ignoradas"
+        return None
+    if _MISPLACED.match(text):
+        return "frontmatter ignorado: o --- de abertura deve ser a primeira linha, sem nada antes"
+    return None

@@ -10,14 +10,19 @@ import hashlib
 import json
 import logging
 import posixpath
-import re
 import sqlite3
 from collections.abc import Callable
 
 from ..checkin.daily import daily_path_regex, normalize_status
 from ..runtime import Runtime
 from ..storage.base import Change, FileMeta, NotFound, Storage, is_ignored
-from ..vault.frontmatter import Document, FrontmatterError, normalize_newlines, to_jsonable
+from ..vault.frontmatter import (
+    Document,
+    FrontmatterError,
+    frontmatter_hint,
+    normalize_newlines,
+    to_jsonable,
+)
 
 log = logging.getLogger(__name__)
 
@@ -28,11 +33,6 @@ INDEX_TABLES = ("files", "notes_fts", "checkins", "problems", "tasks")
 TypeHandler = Callable[[sqlite3.Connection, str, dict], list[str]]
 # Called when a path leaves the index, to drop rows owned by type handlers.
 RemoveHook = Callable[[sqlite3.Connection, str], None]
-
-
-# "  ---" on the first line (e.g. pasted with indentation): not frontmatter for
-# Obsidian or the app, but almost certainly meant to be.
-INDENTED_FRONTMATTER = re.compile(r"[ \t]+---[ \t]*\n")
 
 
 def _now() -> str:
@@ -123,13 +123,8 @@ class Indexer:
             problems.append(("leitura", "arquivo não está em UTF-8"))
 
         fm: dict = {}
-        if text is not None and path.endswith(".md") and INDENTED_FRONTMATTER.match(text):
-            problems.append(
-                (
-                    "leitura",
-                    "frontmatter ignorado: a primeira linha deve ser --- sem espaços antes",
-                )
-            )
+        if text is not None and path.endswith(".md") and (hint := frontmatter_hint(text)):
+            problems.append(("leitura", hint))
         if text is not None and path.endswith(".md"):
             doc = Document.parse(text)
             try:
