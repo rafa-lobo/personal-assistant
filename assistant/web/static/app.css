@@ -61,6 +61,7 @@ code { font-size: 0.85em; }
 .ok-text { color: var(--ok); }
 .section-title { font-size: 1rem; margin: 0 0 10px; }
 .section-title small { font-weight: normal; margin-left: 6px; }
+.block + .block { margin-top: 28px; }
 
 .panel {
   background: var(--surface);

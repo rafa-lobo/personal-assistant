@@ -10,7 +10,7 @@
 {% if not schema_ok %}
 <p class="flash warn">O schema do check-in não pôde ser lido. Veja <a href="/atencao">Atenção</a>.</p>
 {% endif %}
-<section>
+<section class="block">
   <h2 class="section-title">Check-ins</h2>
   <ul class="cards">
     {% for c in cards %}
@@ -25,13 +25,13 @@
 </section>
 
 {% if overdue %}
-<section>
+<section class="block">
   <h2 class="section-title">Atrasadas</h2>
   <ul class="tasks">{% for t in overdue %}{{ task_item(t, today) }}{% endfor %}</ul>
 </section>
 {% endif %}
 
-<section>
+<section class="block">
   <h2 class="section-title">Tarefas de hoje</h2>
   {% if due_today %}
   <ul class="tasks">{% for t in due_today %}{{ task_item(t, today) }}{% endfor %}</ul>
@@ -40,7 +40,7 @@
   {% endif %}
 </section>
 
-<p class="row-links">
+<p class="row-links block">
   {% if waiting %}<a href="/tarefas?f=aguardando">⏳ {{ waiting|length }} aguardando</a>{% endif %}
   <a class="btn" href="/tarefas/nova">+ Nova tarefa</a>
 </p>
