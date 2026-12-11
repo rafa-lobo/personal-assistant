@@ -1,0 +1,289 @@
+{
+  "$comment": "Exemplo fictício do contrato de campos do check-in. Troque pelo seu.",
+  "versao": 1,
+  "modos": [
+    "trabalho",
+    "leve",
+    "descanso"
+  ],
+  "default_modo": {
+    "dia_util": "trabalho",
+    "dia_nao_util": null
+  },
+  "escalas": {
+    "1a5": [
+      {
+        "v": 1,
+        "e": "😞"
+      },
+      {
+        "v": 2,
+        "e": "😕"
+      },
+      {
+        "v": 3,
+        "e": "😐"
+      },
+      {
+        "v": 4,
+        "e": "🙂"
+      },
+      {
+        "v": 5,
+        "e": "😊"
+      }
+    ]
+  },
+  "checkins": {
+    "matinal": {
+      "titulo": "🌅 Check-in matinal",
+      "campos": [
+        {
+          "campo": "modo",
+          "pergunta": "Hoje é trabalho, leve ou descanso?",
+          "tipo": "pick",
+          "opcoes": [
+            {
+              "v": "trabalho",
+              "l": "🛠 Trabalho"
+            },
+            {
+              "v": "leve",
+              "l": "🌤 Leve"
+            },
+            {
+              "v": "descanso",
+              "l": "😌 Descanso"
+            }
+          ],
+          "default_de": "default_modo",
+          "primeiro": true
+        },
+        {
+          "campo": "sono",
+          "pergunta": "Como foi o sono?",
+          "tipo": "escala1a5"
+        },
+        {
+          "campo": "humor",
+          "pergunta": "Humor agora?",
+          "tipo": "escala1a5"
+        },
+        {
+          "campo": "agua",
+          "pergunta": "Bebeu água ao acordar?",
+          "tipo": "binario"
+        },
+        {
+          "campo": "alongamento",
+          "pergunta": "Alongamento?",
+          "tipo": "pick",
+          "opcoes": [
+            {
+              "v": "nada",
+              "l": "Nada"
+            },
+            {
+              "v": "rápido",
+              "l": "Rápido"
+            },
+            {
+              "v": "completo",
+              "l": "Completo"
+            }
+          ]
+        },
+        {
+          "campo": "vitamina",
+          "pergunta": "Vitamina D?",
+          "tipo": "gotas",
+          "atalhos": [
+            "não",
+            "3gts",
+            "6gts"
+          ],
+          "faixa_gotas": [
+            1,
+            12
+          ]
+        },
+        {
+          "campo": "prioridades",
+          "pergunta": "Definiu as prioridades do dia?",
+          "tipo": "binario",
+          "quando": {
+            "campo": "modo",
+            "em": [
+              "trabalho",
+              "leve"
+            ]
+          }
+        },
+        {
+          "campo": "local",
+          "pergunta": "Onde vai trabalhar?",
+          "tipo": "pick",
+          "opcoes": [
+            {
+              "v": "casa",
+              "l": "🏠 Casa"
+            },
+            {
+              "v": "escritório",
+              "l": "🏢 Escritório"
+            },
+            {
+              "v": "outro",
+              "l": "📍 Outro",
+              "texto_livre": true
+            }
+          ],
+          "quando": {
+            "campo": "modo",
+            "em": [
+              "trabalho"
+            ]
+          }
+        },
+        {
+          "campo": "local_detalhe",
+          "pergunta": "Onde?",
+          "tipo": "texto",
+          "quando": {
+            "campo": "local",
+            "em": [
+              "outro"
+            ]
+          },
+          "senao": null
+        }
+      ]
+    },
+    "noturno": {
+      "titulo": "🌙 Check-in noturno",
+      "campos": [
+        {
+          "campo": "humor_dia",
+          "pergunta": "Humor do dia?",
+          "tipo": "escala1a5"
+        },
+        {
+          "campo": "energia",
+          "pergunta": "Energia ao longo do dia?",
+          "tipo": "escala1a5"
+        },
+        {
+          "campo": "foco",
+          "pergunta": "Foco hoje?",
+          "tipo": "escala1a5",
+          "ancoras": {
+            "1": "disperso",
+            "2": "pouco produtivo",
+            "3": "médio",
+            "4": "focado",
+            "5": "muito focado"
+          },
+          "quando": {
+            "campo": "modo",
+            "em": [
+              "trabalho",
+              "leve"
+            ]
+          }
+        },
+        {
+          "campo": "leitura",
+          "pergunta": "Leu pelo menos 10 páginas?",
+          "tipo": "binario"
+        },
+        {
+          "campo": "exercicio",
+          "pergunta": "Exercício hoje?",
+          "tipo": "binario"
+        },
+        {
+          "campo": "cafe_tarde",
+          "pergunta": "Café depois das 16h?",
+          "tipo": "binario"
+        },
+        {
+          "campo": "cafe_qtd",
+          "pergunta": "Quantos?",
+          "tipo": "pick",
+          "opcoes": [
+            {
+              "v": "um",
+              "l": "Um"
+            },
+            {
+              "v": "dois",
+              "l": "Dois"
+            },
+            {
+              "v": "mais",
+              "l": "Mais"
+            }
+          ],
+          "quando": {
+            "campo": "cafe_tarde",
+            "em": [
+              "sim"
+            ]
+          },
+          "senao": null
+        },
+        {
+          "campo": "gratidao",
+          "pergunta": "Uma coisa boa do dia?",
+          "pergunta_descanso": "O que tornou o descanso bom?",
+          "tipo": "texto",
+          "pulavel": true
+        },
+        {
+          "campo": "desvio",
+          "pergunta": "Algo te tirou do trilho?",
+          "tipo": "texto",
+          "pulavel": true,
+          "quando": {
+            "campo": "modo",
+            "em": [
+              "trabalho",
+              "leve"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "metadados": {
+    "sempre": [
+      "data",
+      "modo",
+      "dia_util"
+    ],
+    "matinal": [
+      "checkin_manha_horario",
+      "checkin_matinal_status"
+    ],
+    "noturno": [
+      "checkin_noite_horario",
+      "checkin_noturno_status"
+    ],
+    "status_valores": [
+      "aguardando",
+      "completo"
+    ]
+  },
+  "convencoes": {
+    "binario": [
+      "sim",
+      "não"
+    ],
+    "nao_respondido": null
+  },
+  "campos_preservados": {
+    "$comment": "Chaves que o formulário não pergunta, mas preserva.",
+    "nota": "Anotação livre.",
+    "lembrete_categoria": "Escrita por outra ferramenta."
+  }
+}

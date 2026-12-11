@@ -1,0 +1,41 @@
+# Configuração da app (exemplo). Qualquer chave pode ser sobrescrita por
+# variável de ambiente: ASSISTANT_CONFIG__FUSO, ASSISTANT_CONFIG__SILENCIO__INICIO...
+fuso: America/Sao_Paulo
+lembrar_padrao: "09:00"
+silencio:
+  inicio: "23:00"
+  fim: "07:30"
+notificacoes:
+  max_por_hora: 6
+  insistir_padrao: 3 horas
+  insistir_max_padrao: 3
+acompanhamento:
+  cobrar_em_padrao: 3 dias
+sincronizacao:
+  intervalo_segundos: 30
+  nomes_maquinas: [NOTEBOOK-EXEMPLO]
+pastas:
+  tarefas_sem_area: "0. Inbox/Tarefas"
+  lixeira: "_sistema/lixeira"
+  checkins: "2. Areas/Hábitos/Check-ins/{ano}/{data}.md"
+  reviews_habitos: "2. Areas/Hábitos/Reviews"
+  schema_checkin: "_sistema/checkin/schema.json"
+  feriados: "_sistema/feriados.md"
+habitos:
+  - campo: exercicio
+    rotulo: Exercício
+    conta_se: sim
+  - campo: leitura
+    rotulo: Leitura
+    conta_se: sim
+  - campo: agua
+    rotulo: Água ao acordar
+    conta_se: sim
+  - campo: alongamento
+    rotulo: Alongamento
+    conta_se_diferente_de: nada
+escalas:
+  - sono
+  - humor_dia
+  - energia
+  - foco

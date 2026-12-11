@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>{% block title %}Assistente{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script defer src="/static/app.js"></script>
+  {% block head %}{% endblock %}
+  <script defer src="/static/vendor/alpine.min.js"></script>
+</head>
+<body class="{% if nav %}has-nav{% endif %}">
+  <main class="page">{% block content %}{% endblock %}</main>
+  {% if nav %}
+  <nav class="tabbar" aria-label="Navegação principal">
+    <span class="brand">Assistente</span>
+    <a href="/" {% if nav == 'hoje' %}aria-current="page"{% endif %}><span class="ico">☀️</span>Hoje</a>
+    <a href="/checkin" {% if nav == 'checkin' %}aria-current="page"{% endif %}><span class="ico">✅</span>Check-in</a>
+    <a href="/habitos" {% if nav == 'habitos' %}aria-current="page"{% endif %}><span class="ico">📈</span>Hábitos</a>
+    <a href="/atencao" {% if nav == 'atencao' %}aria-current="page"{% endif %}><span class="ico">⚠️</span>Atenção</a>
+    <a href="/configuracoes" {% if nav == 'configuracoes' %}aria-current="page"{% endif %}><span class="ico">⚙️</span>Ajustes</a>
+  </nav>
+  {% endif %}
+  <div id="tip" class="tip" role="status" hidden></div>
+</body>
+</html>

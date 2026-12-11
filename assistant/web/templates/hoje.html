@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Hoje · Assistente{% endblock %}
+{% block content %}
+<header class="head">
+  <h1>Hoje</h1>
+  <p class="muted">{{ long_date(today) }}</p>
+</header>
+{% if saved %}<p class="flash ok">Check-in salvo. ✨</p>{% endif %}
+{% if not schema_ok %}
+<p class="flash warn">O schema do check-in não pôde ser lido. Veja <a href="/atencao">Atenção</a>.</p>
+{% endif %}
+<section>
+  <h2 class="section-title">Check-ins</h2>
+  <ul class="cards">
+    {% for c in cards %}
+    <li>
+      <a class="card {% if c.complete %}done{% endif %}" href="/checkin?d={{ c.day.isoformat() }}&t={{ c.kind }}">
+        <span class="card-title">{{ c.title }}</span>
+        <span class="card-sub">{{ c.day_label }} · {% if c.complete %}feito ✓{% else %}pendente{% endif %}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endblock %}

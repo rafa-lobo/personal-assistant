@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Hábitos · Assistente{% endblock %}
+{% block content %}
+<header class="head"><h1>Hábitos</h1></header>
+
+<section class="panel">
+  <h2 class="section-title">Check-ins nos últimos {{ adherence.days }} dias</h2>
+  <div class="tiles">
+    <div class="tile"><span class="tile-num">{{ adherence.complete_all }}</span><span class="tile-label">dias completos</span></div>
+    {% for kind, n in adherence.per_kind.items() %}
+    <div class="tile"><span class="tile-num">{{ n }}</span><span class="tile-label">{{ kind_titles.get(kind, kind) }}</span></div>
+    {% endfor %}
+  </div>
+</section>
+
+{% if not habits and not scales %}
+<p class="muted">Nenhum hábito configurado. Liste os hábitos em <code>habitos</code> e <code>escalas</code> no <code>_sistema/config.yaml</code> do vault.</p>
+{% endif %}
+
+{% if habits %}
+<p class="legend muted" aria-hidden="true">
+  <span class="key {{ states.done }}"></span> feito
+  <span class="key {{ states.missed }}"></span> não feito
+  <span class="key {{ states.no_data }}"></span> sem registro
+</p>
+{% endif %}
+
+<div class="panel-grid">
+{% for h in habits %}
+{% set s = h.stats %}
+<section class="panel habit">
+  <h2 class="section-title">{{ s.label }}</h2>
+  <div class="tiles">
+    <div class="tile"><span class="tile-num">{{ s.current_streak }}</span><span class="tile-label">sequência atual</span></div>
+    <div class="tile"><span class="tile-num">{{ s.best_streak }}</span><span class="tile-label">melhor sequência</span></div>
+    <div class="tile">
+      <span class="tile-num">{% if s.rate_4w is not none %}{{ s.rate_4w }}%{% else %}—{% endif %}</span>
+      <span class="tile-label">4 semanas ({{ s.done_4w }} de {{ s.answered_4w }})</span>
+    </div>
+  </div>
+  {{ h.grid }}
+</section>
+{% endfor %}
+</div>
+
+<div class="panel-grid">
+{% for sc in scales %}
+{% set series = sc.series %}
+<section class="panel scale-chart">
+  <h2 class="section-title">{{ series.label }}
+    <small class="muted">média {% if series.average is not none %}{{ ("%.1f"|format(series.average)).replace('.', ',') }}{% else %}—{% endif %} · 30 dias</small>
+  </h2>
+  {{ sc.svg }}
+  <details class="table-view">
+    <summary>Ver tabela</summary>
+    <table>
+      <thead><tr><th>Dia</th><th>Valor</th></tr></thead>
+      <tbody>
+        {% for d, v in series.points|reverse %}
+        <tr><td>{{ short_date(d) }}</td><td>{{ v if v is not none else '—' }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </details>
+</section>
+{% endfor %}
+</div>
+{% endblock %}

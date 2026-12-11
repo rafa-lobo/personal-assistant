@@ -1,0 +1,119 @@
+"""Vault configuration (`_sistema/config.yaml`), with defaults and env overrides.
+
+Precedence (lowest to highest):
+  1. DEFAULTS below (generic, nothing personal);
+  2. the vault's `_sistema/config.yaml`;
+  3. environment variables `ASSISTANT_CONFIG__<KEY>[__<SUBKEY>...]`, whose value is
+     parsed as YAML. Example: `ASSISTANT_CONFIG__FUSO=Europe/Lisbon` or
+     `ASSISTANT_CONFIG__SILENCIO__INICIO="23:00"`.
+
+Keys stay in Portuguese because the file lives in the user's vault.
+"""
+
+from __future__ import annotations
+
+import copy
+import os
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from .frontmatter import FrontmatterError, parse_yaml
+
+CONFIG_PATH = "_sistema/config.yaml"
+ENV_PREFIX = "ASSISTANT_CONFIG__"
+
+DEFAULTS: dict[str, Any] = {
+    "fuso": "America/Sao_Paulo",
+    "lembrar_padrao": "09:00",
+    "silencio": {"inicio": "23:00", "fim": "08:00"},
+    "notificacoes": {"max_por_hora": 6, "insistir_padrao": "3 horas", "insistir_max_padrao": 3},
+    "acompanhamento": {"cobrar_em_padrao": "3 dias"},
+    "sincronizacao": {"intervalo_segundos": 60, "nomes_maquinas": []},
+    "pastas": {
+        "tarefas_sem_area": "0. Inbox/Tarefas",
+        "lixeira": "_sistema/lixeira",
+        "checkins": "2. Areas/Hábitos/Check-ins/{ano}/{data}.md",
+        "reviews_habitos": "2. Areas/Hábitos/Reviews",
+        "schema_checkin": "_sistema/checkin/schema.json",
+        "feriados": "_sistema/feriados.md",
+        "rotinas": "_sistema/rotinas",
+        "tipos": "_sistema/tipos",
+        "instrucoes_ia": "_sistema/instrucoes-ia.md",
+    },
+    "habitos": [],
+    "escalas": [],
+}
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    out = copy.deepcopy(base)
+    for k, v in override.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def env_overrides(environ: dict[str, str] | None = None) -> dict[str, Any]:
+    environ = os.environ if environ is None else environ
+    result: dict[str, Any] = {}
+    for name, raw in environ.items():
+        if not name.startswith(ENV_PREFIX):
+            continue
+        parts = [p.lower() for p in name[len(ENV_PREFIX) :].split("__") if p]
+        if not parts:
+            continue
+        try:
+            value = parse_yaml(raw) if raw.strip() else None
+        except FrontmatterError:
+            value = raw
+        node = result
+        for p in parts[:-1]:
+            node = node.setdefault(p, {})
+        node[parts[-1]] = value
+    return result
+
+
+class VaultConfig:
+    def __init__(self, data: dict[str, Any]):
+        self.data = data
+        try:
+            self.tz = ZoneInfo(str(data["fuso"]))
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ConfigError(f"fuso inválido: {data.get('fuso')!r}") from None
+        if not isinstance(data.get("habitos"), list) or not isinstance(data.get("escalas"), list):
+            raise ConfigError("'habitos' e 'escalas' devem ser listas")
+
+    @classmethod
+    def load(cls, yaml_text: str | None, environ: dict[str, str] | None = None) -> VaultConfig:
+        file_data: dict[str, Any] = {}
+        if yaml_text is not None and yaml_text.strip():
+            try:
+                parsed = parse_yaml(yaml_text)
+            except FrontmatterError as exc:
+                raise ConfigError(f"config.yaml inválido: {exc}") from None
+            if not isinstance(parsed, dict):
+                raise ConfigError("config.yaml deve ser um mapa de chaves")
+            file_data = parsed
+        merged = deep_merge(deep_merge(DEFAULTS, file_data), env_overrides(environ))
+        return cls(merged)
+
+    def folder(self, name: str) -> str:
+        return str(self.data["pastas"][name]).strip("/")
+
+    @property
+    def habits(self) -> list[dict[str, Any]]:
+        return list(self.data["habitos"])
+
+    @property
+    def scales(self) -> list[str]:
+        return [str(s) for s in self.data["escalas"]]
+
+    @property
+    def machine_names(self) -> list[str]:
+        return [str(n) for n in self.data["sincronizacao"].get("nomes_maquinas") or []]

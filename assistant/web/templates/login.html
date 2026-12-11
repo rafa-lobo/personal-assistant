@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Entrar · Assistente{% endblock %}
+{% block content %}
+<section class="login">
+  <h1>Assistente</h1>
+  <p class="muted">Seus hábitos, tarefas e notas num lugar só.</p>
+  {% if dev_mode %}
+  <form method="post" action="/login/dev">
+    <button class="btn primary big" type="submit">Entrar (modo desenvolvimento)</button>
+  </form>
+  {% else %}
+  <a class="btn primary big" href="/auth/login">Entrar com Microsoft</a>
+  {% endif %}
+</section>
+{% endblock %}

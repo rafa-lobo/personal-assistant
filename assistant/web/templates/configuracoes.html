@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Ajustes · Assistente{% endblock %}
+{% block content %}
+<header class="head"><h1>Ajustes</h1></header>
+<section class="panel">
+  <p>Conectado como <strong>{{ user.name or user.email }}</strong></p>
+  <p class="muted">{{ user.email }}</p>
+  <form method="post" action="/logout"><button class="btn" type="submit">Sair</button></form>
+</section>
+{% endblock %}

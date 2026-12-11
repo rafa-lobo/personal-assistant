@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Atenção · Assistente{% endblock %}
+{% block content %}
+<header class="head"><h1>Atenção</h1></header>
+<section class="panel">
+  <h2 class="section-title">Sincronização</h2>
+  {% if sync %}
+  <p>Última sincronização: <time>{{ sync.last_sync }}</time> (UTC)</p>
+  {% if sync.last_error %}<p class="flash warn">Último erro: {{ sync.last_error }}</p>{% endif %}
+  {% else %}
+  <p class="muted">Ainda não sincronizou.</p>
+  {% endif %}
+</section>
+<section>
+  <h2 class="section-title">Problemas ({{ problems|length }})</h2>
+  {% if problems %}
+  <ul class="problems">
+    {% for p in problems %}
+    <li class="problem {{ p.kind }}">
+      <span class="badge">{{ {'validacao': 'validação', 'conflito': 'conflito', 'leitura': 'leitura'}.get(p.kind, p.kind) }}</span>
+      <code class="path">{{ p.path }}</code>
+      <span>{{ p.message }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">Nenhum problema. 🎉</p>
+  {% endif %}
+</section>
+{% endblock %}

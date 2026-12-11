@@ -1,0 +1,257 @@
+"""Pages (Portuguese UI) and JSON API."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
+
+from ..auth.sessions import (
+    COOKIE_NAME,
+    DEV_USER,
+    LoginRequired,
+    create_session,
+    current_user,
+    delete_session,
+    set_session_cookie,
+    upsert_user,
+)
+from ..checkin import stats as habit_stats
+from ..checkin.daily import COMPLETE
+from ..checkin.form import AnswerError
+from ..checkin.service import CheckinError
+from ..checkin.stats import DONE, MISSED, NO_DATA
+from ..storage.base import StorageError, VersionConflict
+from . import charts
+from .formatting import long_date, relative_day, short_date
+
+templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+templates.env.globals.update(short_date=short_date, long_date=long_date)
+templates.env.filters["tojson_attr"] = lambda v: json.dumps(v, ensure_ascii=False, default=str)
+
+router = APIRouter()
+
+
+def page_user(request: Request) -> dict:
+    user = current_user(request)
+    if user is None:
+        raise LoginRequired()
+    return user
+
+
+def api_user(request: Request) -> dict:
+    user = current_user(request)
+    if user is None:
+        raise HTTPException(status_code=401, detail="sessão expirada, entre de novo")
+    return user
+
+
+def render(request: Request, name: str, status_code: int = 200, **ctx: Any) -> HTMLResponse:
+    ctx.setdefault("nav", name.split(".")[0])
+    return templates.TemplateResponse(request, name, ctx, status_code=status_code)
+
+
+# ---- health and login ---------------------------------------------------
+
+
+@router.get("/health")
+def health() -> dict:
+    return {"status": "ok"}
+
+
+@router.get("/login", response_class=HTMLResponse)
+def login_page(request: Request):
+    if current_user(request):
+        return RedirectResponse("/", status_code=303)
+    return render(request, "login.html", dev_mode=request.app.state.settings.dev_mode, nav=None)
+
+
+@router.post("/login/dev")
+def login_dev(request: Request):
+    settings = request.app.state.settings
+    if not settings.dev_mode:
+        raise HTTPException(status_code=404)
+    db = request.app.state.db
+    upsert_user(db, DEV_USER["id"], DEV_USER["email"], DEV_USER["name"])
+    token = create_session(db, DEV_USER["id"], request.headers.get("user-agent"))
+    response = RedirectResponse("/", status_code=303)
+    set_session_cookie(response, token, settings.secure_cookies)
+    return response
+
+
+@router.post("/logout")
+def logout(request: Request):
+    delete_session(request.app.state.db, request.cookies.get(COOKIE_NAME))
+    response = RedirectResponse("/login", status_code=303)
+    response.delete_cookie(COOKIE_NAME, path="/")
+    return response
+
+
+# ---- pages ---------------------------------------------------------------
+
+
+@router.get("/", response_class=HTMLResponse)
+def today_page(request: Request):
+    page_user(request)
+    svc = request.app.state.checkins
+    today = svc.today()
+    cards = []
+    schema = svc.runtime.schema
+    if schema:
+        for day in (today - dt.timedelta(days=1), today):
+            for kind in schema.kind_names:
+                complete = svc.is_complete(day, kind)
+                if day < today and complete:
+                    continue
+                cards.append(
+                    {
+                        "day": day,
+                        "day_label": relative_day(day, today),
+                        "kind": kind,
+                        "title": schema.kind(kind).title,
+                        "complete": complete,
+                    }
+                )
+    return render(
+        request,
+        "hoje.html",
+        today=today,
+        cards=cards,
+        saved=request.query_params.get("salvo"),
+        schema_ok=schema is not None,
+    )
+
+
+@router.get("/checkin", response_class=HTMLResponse)
+def checkin_page(request: Request, d: str | None = None, t: str | None = None):
+    page_user(request)
+    svc = request.app.state.checkins
+    try:
+        day = dt.date.fromisoformat(d) if d else svc.today()
+        kind = t or svc.default_kind()
+        if day > svc.today():
+            raise CheckinError("não é possível preencher check-in de data futura")
+        state = svc.load(day, kind)
+    except (ValueError, CheckinError) as exc:
+        return render(request, "erro.html", message=str(exc), status_code=400)
+    schema = svc.schema
+    fields_json = [
+        {
+            "name": f.name,
+            "type": f.type,
+            "condition": f.condition,
+            "skippable": f.skippable,
+            "question": f.question,
+            "restQuestion": f.rest_question,
+            "dropRange": list(f.drop_range),
+        }
+        for f in state.fields
+    ]
+    config = {
+        "date": day.isoformat(),
+        "kind": kind,
+        "fields": fields_json,
+        "answers": state.answers,
+        "dayMode": state.day_mode,
+        "modeKey": schema.mode_key,
+    }
+    other_kinds = [k for k in schema.kind_names if k != kind]
+    return render(
+        request,
+        "checkin.html",
+        state=state,
+        schema=schema,
+        config=config,
+        relative=relative_day(day, svc.today()),
+        prev_day=(day - dt.timedelta(days=1)).isoformat(),
+        next_day=(day + dt.timedelta(days=1)).isoformat() if day < svc.today() else None,
+        other_kinds=[(k, schema.kind(k).title) for k in other_kinds],
+    )
+
+
+@router.get("/habitos", response_class=HTMLResponse)
+def habits_page(request: Request):
+    page_user(request)
+    app = request.app
+    svc = app.state.checkins
+    runtime = svc.runtime
+    today = svc.today()
+    data = habit_stats.load_checkins(app.state.db)
+    habits = []
+    for h in runtime.config.habits:
+        if not isinstance(h, dict) or "campo" not in h:
+            continue
+        st = habit_stats.habit_stats(h, data, today)
+        habits.append({"stats": st, "grid": charts.habit_grid(st, today)})
+    scales = []
+    schema = runtime.schema
+    for name in runtime.config.scales:
+        label = name
+        if schema:
+            for k in schema.kinds.values():
+                for f in k.fields:
+                    if f.name == name:
+                        label = f.question.rstrip("?")
+        series = habit_stats.scale_series(name, label, data, today)
+        scales.append({"series": series, "svg": charts.scale_line(series)})
+    kinds = schema.kind_names if schema else []
+    adh = habit_stats.adherence(data, kinds, today)
+    return render(
+        request,
+        "habitos.html",
+        habits=habits,
+        scales=scales,
+        adherence=adh,
+        kind_titles={k: schema.kind(k).title for k in kinds} if schema else {},
+        states={"done": DONE, "missed": MISSED, "no_data": NO_DATA},
+    )
+
+
+@router.get("/atencao", response_class=HTMLResponse)
+def attention_page(request: Request):
+    page_user(request)
+    db = request.app.state.db
+    problems = db.query("SELECT path, kind, message, detected_at FROM problems ORDER BY kind, path")
+    sync = db.query_one("SELECT last_sync, last_error FROM sync_state WHERE id = 1")
+    return render(request, "atencao.html", problems=problems, sync=sync)
+
+
+@router.get("/configuracoes", response_class=HTMLResponse)
+def settings_page(request: Request):
+    user = page_user(request)
+    return render(request, "configuracoes.html", user=user)
+
+
+# ---- API -----------------------------------------------------------------
+
+
+class CheckinIn(BaseModel):
+    date: dt.date
+    kind: str
+    answers: dict[str, Any]
+
+
+@router.post("/api/checkin")
+def api_checkin(request: Request, body: CheckinIn):
+    api_user(request)
+    svc = request.app.state.checkins
+    try:
+        path = svc.submit(body.date, body.kind, body.answers, actor="app")
+    except AnswerError as exc:
+        return JSONResponse({"ok": False, "errors": exc.errors}, status_code=422)
+    except CheckinError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    except VersionConflict:
+        return JSONResponse(
+            {"ok": False, "error": "o arquivo do dia mudou enquanto salvava; tente de novo"},
+            status_code=409,
+        )
+    except StorageError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=502)
+    return {"ok": True, "path": path, "status": COMPLETE}

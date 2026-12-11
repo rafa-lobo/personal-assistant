@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}{{ state.title }} · Assistente{% endblock %}
+{% block head %}<script defer src="/static/checkin.js"></script>{% endblock %}
+{% block content %}
+<script type="application/json" id="checkin-config">{{ config | tojson }}</script>
+<div class="narrow" x-data="checkinForm()" x-cloak>
+  <header class="head">
+    <h1>{{ state.title }}</h1>
+    <p class="muted">
+      {% if relative != short_date(state.day) %}{{ relative }} · {% endif %}{{ short_date(state.day) }}
+      {% if state.holiday %} · {{ state.holiday }}{% elif not state.workday %} · dia não útil{% endif %}
+      {% if state.status == 'completo' %} · <span class="ok-text">já preenchido</span>{% endif %}
+    </p>
+    <nav class="subnav">
+      <a href="/checkin?d={{ prev_day }}&t={{ state.kind }}">← dia anterior</a>
+      {% for k, title in other_kinds %}<a href="/checkin?d={{ state.day.isoformat() }}&t={{ k }}">{{ title }}</a>{% endfor %}
+      {% if next_day %}<a href="/checkin?d={{ next_day }}&t={{ state.kind }}">dia seguinte →</a>{% endif %}
+    </nav>
+  </header>
+
+  <p class="flash warn" x-show="draftRestored" x-transition>Respostas não enviadas foram recuperadas deste aparelho.</p>
+
+  <form @submit.prevent="submit" novalidate>
+    {% for f in state.fields %}
+    <section class="q" x-show="visible('{{ f.name }}')" id="q-{{ f.name }}">
+      <h2 class="q-title">
+        {% if f.rest_question %}
+        <span x-text="isRest() ? {{ f.rest_question | tojson | forceescape }} : {{ f.question | tojson | forceescape }}">{{ f.question }}</span>
+        {% else %}{{ f.question }}{% endif %}
+        {% if f.skippable %}<small class="muted">(opcional)</small>{% endif %}
+      </h2>
+
+      {% if f.type == 'pick' %}
+      <div class="choices">
+        {% for o in f.options %}
+        <button type="button" class="choice" :class="{ on: is('{{ f.name }}', {{ o.v | tojson | forceescape }}) }"
+                :aria-pressed="is('{{ f.name }}', {{ o.v | tojson | forceescape }})"
+                @click="toggle('{{ f.name }}', {{ o.v | tojson | forceescape }})">{{ o.l }}</button>
+        {% endfor %}
+      </div>
+
+      {% elif f.type == 'escala1a5' %}
+      <div class="choices scale">
+        {% for s in schema.scale %}
+        <button type="button" class="choice" :class="{ on: is('{{ f.name }}', {{ s.v }}) }"
+                :aria-pressed="is('{{ f.name }}', {{ s.v }})"
+                aria-label="{{ s.v }}{% if f.anchors.get(s.v|string) %}: {{ f.anchors.get(s.v|string) }}{% endif %}"
+                @click="toggle('{{ f.name }}', {{ s.v }})"><span class="emoji">{{ s.e }}</span><span class="num">{{ s.v }}</span></button>
+        {% endfor %}
+      </div>
+      {% if f.anchors %}
+      <p class="anchor muted" x-text="anchor('{{ f.name }}')"></p>
+      <script type="application/json" data-anchors="{{ f.name }}">{{ f.anchors | tojson }}</script>
+      {% endif %}
+
+      {% elif f.type == 'binario' %}
+      <div class="choices two">
+        <button type="button" class="choice" :class="{ on: is('{{ f.name }}', 'sim') }" :aria-pressed="is('{{ f.name }}', 'sim')" @click="toggle('{{ f.name }}', 'sim')">Sim</button>
+        <button type="button" class="choice" :class="{ on: is('{{ f.name }}', 'não') }" :aria-pressed="is('{{ f.name }}', 'não')" @click="toggle('{{ f.name }}', 'não')">Não</button>
+      </div>
+
+      {% elif f.type == 'gotas' %}
+      <div class="choices">
+        {% for s in f.shortcuts %}
+        <button type="button" class="choice" :class="{ on: is('{{ f.name }}', {{ s | tojson | forceescape }}) }" @click="toggle('{{ f.name }}', {{ s | tojson | forceescape }})">{{ s }}</button>
+        {% endfor %}
+      </div>
+      <div class="stepper" aria-label="Outra quantidade de gotas">
+        <button type="button" class="btn" @click="step('{{ f.name }}', -1)" aria-label="menos uma gota">−</button>
+        <output x-text="dropsLabel('{{ f.name }}')"></output>
+        <button type="button" class="btn" @click="step('{{ f.name }}', 1)" aria-label="mais uma gota">+</button>
+      </div>
+
+      {% elif f.type == 'texto' %}
+      <textarea class="text" rows="2" x-model="answers['{{ f.name }}']" @input="save()"
+                placeholder="{% if f.skippable %}Pode deixar em branco{% endif %}"></textarea>
+      {% endif %}
+
+      <p class="field-error" x-show="errors['{{ f.name }}']" x-text="errors['{{ f.name }}']"></p>
+    </section>
+    {% endfor %}
+
+    <div class="submit-bar">
+      <p class="flash warn" x-show="message" x-text="message"></p>
+      <button class="btn primary big" type="submit" :disabled="sending" x-text="sending ? 'Enviando…' : 'Enviar'">Enviar</button>
+    </div>
+  </form>
+</div>
+{% endblock %}
