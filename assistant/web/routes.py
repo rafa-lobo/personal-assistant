@@ -55,6 +55,11 @@ def api_user(request: Request) -> dict:
 
 def render(request: Request, name: str, status_code: int = 200, **ctx: Any) -> HTMLResponse:
     ctx.setdefault("nav", name.split(".")[0])
+    if ctx["nav"]:
+        state = request.app.state
+        row = state.db.query_one("SELECT COUNT(*) AS n FROM problems")
+        ctx.setdefault("problem_count", row["n"] if row else 0)
+        ctx.setdefault("today_iso", state.checkins.today().isoformat())
     return templates.TemplateResponse(request, name, ctx, status_code=status_code)
 
 
@@ -207,14 +212,18 @@ def habits_page(request: Request):
     runtime = svc.runtime
     today = svc.today()
     data = habit_stats.load_checkins(app.state.db)
+    schema = runtime.schema
+    field_kind = (
+        {f.name: k for k in schema.kind_names for f in schema.kind(k).fields} if schema else {}
+    )
     habits = []
     for h in runtime.config.habits:
         if not isinstance(h, dict) or "campo" not in h:
             continue
         st = habit_stats.habit_stats(h, data, today)
-        habits.append({"stats": st, "grid": charts.habit_grid(st, today)})
+        grid = charts.habit_grid(st, today, field_kind.get(h["campo"]))
+        habits.append({"stats": st, "grid": grid})
     scales = []
-    schema = runtime.schema
     for name in runtime.config.scales:
         label = name
         if schema:

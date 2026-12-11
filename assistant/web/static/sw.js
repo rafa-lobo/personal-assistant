@@ -1,5 +1,7 @@
 // Service worker: push notifications with actions, and an offline shell for Hoje and Check-in.
-const CACHE = "assistente-v1";
+// The server replaces __VERSION__ with a hash of the static files, so a deploy
+// that changes any of them installs a new worker and drops the old cache.
+const CACHE = "assistente-__VERSION__";
 const SHELL = [
   "/static/app.css",
   "/static/app.js",

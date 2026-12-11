@@ -17,6 +17,8 @@
   --nodata: #c4c4c2;       /* outline for "no record" */
   --grid: #ececea;
   --radius: 14px;
+  --badge: #c62828;
+  --badge-text: #ffffff;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -36,6 +38,8 @@
     --miss: #333333;
     --nodata: #4a4a4a;
     --grid: #262626;
+    --badge: #ff6b6b;
+    --badge-text: #111111;
   }
 }
 
@@ -53,7 +57,7 @@ code { font-size: 0.85em; }
 .page {
   max-width: 640px;
   margin: 0 auto;
-  padding: 16px 16px calc(96px + env(safe-area-inset-bottom));
+  padding: 16px 16px calc(150px + env(safe-area-inset-bottom));
 }
 .head { margin: 8px 0 16px; }
 .head h1 { margin: 0; font-size: 1.6rem; }
@@ -179,22 +183,69 @@ svg .hit { fill: transparent; }
 
 /* Tab bar */
 .tabbar {
-  position: fixed; left: 0; right: 0; bottom: 0;
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
   display: flex; justify-content: space-around;
   background: var(--surface); border-top: 1px solid var(--border);
   padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
 }
-.tabbar a {
+.tabbar > a, .more-btn {
   flex: 1; display: flex; flex-direction: column; align-items: center;
-  font-size: 0.68rem; color: var(--text-2); text-decoration: none; padding: 4px 0; min-width: 0;
+  font: inherit; font-size: 0.72rem; color: var(--text-2); text-decoration: none;
+  padding: 4px 0; min-width: 0; background: none; border: 0; cursor: pointer;
 }
-.tabbar a .ico { font-size: 1.25rem; line-height: 1.2; filter: grayscale(1); opacity: 0.7; }
-.tabbar a[aria-current="page"] { color: var(--accent); font-weight: 600; }
-.tabbar a[aria-current="page"] .ico { filter: none; opacity: 1; }
+.tabbar .ico { position: relative; font-size: 1.25rem; line-height: 1.2; filter: grayscale(1); opacity: 0.7; }
+.more-btn .ico { filter: none; }
+.tabbar [aria-current="page"] { color: var(--accent); font-weight: 600; }
+.tabbar [aria-current="page"] .ico { filter: none; opacity: 1; }
+.badge {
+  display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 99px;
+  background: var(--badge); color: var(--badge-text);
+  font: 700 0.7rem/18px system-ui, sans-serif; text-align: center;
+}
+.ico .badge { position: absolute; top: -4px; left: 70%; }
+
+/* "Mais": bottom sheet on phones, the lower part of the sidebar on desktop */
+.backdrop { position: fixed; inset: 0; z-index: 20; background: rgb(0 0 0 / 0.45); }
+.more-sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 21;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px;
+  padding: 10px 12px calc(16px + env(safe-area-inset-bottom));
+  background: var(--surface); border-top: 1px solid var(--border);
+  border-radius: 18px 18px 0 0;
+  transform: translateY(100%); visibility: hidden;
+  transition: transform 0.2s ease, visibility 0.2s;
+}
+.more-sheet.open { transform: none; visibility: visible; }
+.more-sheet > a, .other-day label {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px; border-radius: 10px; color: var(--text); text-decoration: none;
+}
+.more-sheet .ico { font-size: 1.2rem; filter: none; opacity: 1; }
+.more-sheet > a .badge { margin-left: auto; }
+.more-sheet > a[aria-current="page"] { background: var(--on-bg); color: var(--accent); }
+.other-day { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 4px; }
+.other-day-row { display: flex; gap: 8px; padding: 0 12px 4px 12px; }
+.other-day-row input { flex: 1; min-width: 0; width: 100%; }
+
+/* New-task button: floating on phones, a header button on desktop */
+.fab {
+  position: fixed; right: 16px; bottom: calc(80px + env(safe-area-inset-bottom)); z-index: 5;
+  display: flex; align-items: center; justify-content: center;
+  width: 56px; height: 56px; border-radius: 18px;
+  background: var(--accent); color: var(--accent-text); text-decoration: none;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.25);
+}
+.fab-plus { font-size: 1.9rem; line-height: 1; font-weight: 300; }
+.fab-label {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.legend-hint { font-size: 0.85rem; margin: -6px 0 12px; }
+svg.grid a { cursor: pointer; }
+svg.grid a:focus-visible rect { outline: 2px solid var(--accent); }
 
 /* Tooltip */
 .tip {
-  position: fixed; z-index: 10; pointer-events: none;
+  position: fixed; z-index: 30; pointer-events: none;
   background: var(--text); color: var(--bg);
   padding: 4px 8px; border-radius: 6px; font-size: 0.8rem; white-space: nowrap;
   transform: translate(-50%, calc(-100% - 10px));
@@ -294,7 +345,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
     font-size: 1.15rem;
     padding: 0 12px 18px;
   }
-  .tabbar a {
+  .tabbar > a {
     flex: none;
     flex-direction: row;
     gap: 12px;
@@ -302,8 +353,26 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
     border-radius: 10px;
     font-size: 0.95rem;
   }
-  .tabbar a .ico { font-size: 1.1rem; }
-  .tabbar a[aria-current="page"] { background: var(--on-bg); }
+  .tabbar .ico { font-size: 1.1rem; }
+  .tabbar > a[aria-current="page"] { background: var(--on-bg); }
+  .more-btn, .backdrop { display: none !important; }
+  .more-sheet {
+    position: static; transform: none; visibility: visible; transition: none;
+    margin-top: auto; padding: 12px 0 0; gap: 2px;
+    background: none; border-radius: 0; border-top: 1px solid var(--border);
+  }
+  .more-sheet > a, .other-day label { padding: 8px 12px; font-size: 0.88rem; color: var(--text-2); }
+  .more-sheet .ico { font-size: 1rem; }
+  .other-day { border-top: 0; margin-top: 0; padding-top: 0; }
+  .other-day-row { flex-wrap: wrap; gap: 6px; }
+  .other-day-row input { flex: 1 1 100%; font-size: 0.85rem; padding: 6px 8px; min-height: 0; }
+  .other-day-row .btn { flex: 1; min-height: 34px; }
+  .fab {
+    position: static; width: auto; height: auto; min-height: 44px; padding: 0 18px;
+    border-radius: 12px; box-shadow: none; gap: 6px; font-weight: 600;
+  }
+  .fab-plus { font-size: 1.3rem; }
+  .fab-label { position: static; width: auto; height: auto; clip-path: none; }
   .head h1 { font-size: 1.9rem; }
 
   .narrow { max-width: 720px; }
@@ -322,5 +391,6 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
   .choice:hover { border-color: var(--accent); }
   .card:hover { border-color: var(--accent); }
   .btn:hover { filter: brightness(0.96); }
-  .tabbar a:hover { color: var(--text); }
+  .tabbar > a:hover, .more-sheet > a:hover, .more-btn:hover { color: var(--text); }
+  .fab:hover { filter: brightness(1.08); }
 }

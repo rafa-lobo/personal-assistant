@@ -2,10 +2,16 @@
 {% from "_tasks.html" import task_item %}
 {% block title %}Hoje · Assistente{% endblock %}
 {% block content %}
-<header class="head">
-  <h1>Hoje</h1>
-  <p class="muted">{{ long_date(today) }}</p>
+<header class="head head-row">
+  <div>
+    <h1>Hoje</h1>
+    <p class="muted">{{ long_date(today) }}</p>
+  </div>
+  <a class="fab" href="/tarefas/nova" aria-label="Nova tarefa"><span class="fab-plus" aria-hidden="true">+</span><span class="fab-label">Nova tarefa</span></a>
 </header>
+{% if problem_count %}
+<p class="flash warn"><a href="/atencao">⚠️ {{ problem_count }} {{ "arquivo precisa" if problem_count == 1 else "arquivos precisam" }} de atenção</a></p>
+{% endif %}
 {% if saved %}<p class="flash ok">Check-in salvo. ✨</p>{% endif %}
 {% if not schema_ok %}
 <p class="flash warn">O schema do check-in não pôde ser lido. Veja <a href="/atencao">Atenção</a>.</p>
@@ -40,8 +46,7 @@
   {% endif %}
 </section>
 
-<p class="row-links block">
-  {% if waiting %}<a href="/tarefas?f=aguardando">⏳ {{ waiting|length }} aguardando</a>{% endif %}
-  <a class="btn" href="/tarefas/nova">+ Nova tarefa</a>
-</p>
+{% if waiting %}
+<p class="row-links block"><a href="/tarefas?f=aguardando">⏳ {{ waiting|length }} aguardando</a></p>
+{% endif %}
 {% endblock %}

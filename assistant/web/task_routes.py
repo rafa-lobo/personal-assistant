@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import datetime as dt
+import functools
+import hashlib
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+)
 from pydantic import BaseModel
 
 from ..tasks.service import TaskError, description_of, history_entries
@@ -78,11 +86,23 @@ def _record_notification_action(request: Request, task_id: str, action: str) -> 
 
 @router.get("/sw.js", include_in_schema=False)
 def service_worker():
-    return FileResponse(
-        STATIC / "sw.js",
+    body = (STATIC / "sw.js").read_text(encoding="utf-8").replace("__VERSION__", static_version())
+    return Response(
+        body,
         media_type="text/javascript",
         headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
     )
+
+
+@functools.cache
+def static_version() -> str:
+    """Hash of every static file: changes whenever any of them does."""
+    digest = hashlib.sha256()
+    for path in sorted(STATIC.rglob("*")):
+        if path.is_file():
+            digest.update(path.relative_to(STATIC).as_posix().encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:12]
 
 
 @router.get("/manifest.webmanifest", include_in_schema=False)

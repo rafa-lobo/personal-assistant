@@ -18,7 +18,8 @@ STATE_LABELS = {DONE: "feito", MISSED: "não feito", NO_DATA: "sem registro"}
 WEEKDAY_INITIALS = ["S", "T", "Q", "Q", "S", "S", "D"]
 
 
-def habit_grid(stats: HabitStats, today: dt.date) -> Markup:
+def habit_grid(stats: HabitStats, today: dt.date, kind: str | None = None) -> Markup:
+    """Cells link to that day's check-in (of `kind`, when known)."""
     cell, gap, left, top = 22, 4, 16, 2
     cols = len(stats.grid[0]) if stats.grid else 0
     width = left + cols * (cell + gap)
@@ -38,10 +39,14 @@ def habit_grid(stats: HabitStats, today: dt.date) -> Markup:
             x, y = left + c * (cell + gap), top + r * (cell + gap)
             tip = f"{short_date(item['date'])}: {STATE_LABELS[state]}"
             today_cls = " today" if item["date"] == today else ""
+            href = f"/checkin?d={item['date'].isoformat()}" + (
+                f"&amp;t={escape(kind)}" if kind else ""
+            )
             out.append(
+                f'<a href="{href}" aria-label="{escape(tip)} (abrir check-in)">'
                 f'<rect class="cell {state}{today_cls}" x="{x}" y="{y}" width="{cell}" '
                 f'height="{cell}" rx="4" data-tip="{escape(tip)}">'
-                f"<title>{escape(tip)}</title></rect>"
+                f"<title>{escape(tip)}</title></rect></a>"
             )
     out.append("</svg>")
     return Markup("".join(out))

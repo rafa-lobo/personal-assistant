@@ -148,3 +148,30 @@ def test_api_checkin_roundtrip(logged_client, vault_dir):
         "/api/checkin", json={"date": day, "kind": "matinal", "answers": {"sono": 0}}
     )
     assert bad.status_code == 422 and "sono" in bad.json()["errors"]
+
+
+def test_navigation_has_three_tabs_and_more(logged_client):
+    html = logged_client.get("/").text
+    nav = html[html.index('<nav class="tabbar"') : html.index("</nav>")]
+    assert nav.count('href="/"') == 1
+    assert 'href="/checkin"' not in nav.split('id="more-sheet"')[0]
+    for href in ('href="/tarefas"', 'href="/habitos"', 'href="/atencao"', 'href="/configuracoes"'):
+        assert href in nav
+    # The example vault has a broken note, so the badge and the Hoje warning show.
+    assert 'class="badge"' in nav
+    assert "de atenção" in html
+    assert 'class="fab"' in html
+    # Check-in pages highlight Hoje; Ajustes highlights the "Mais" button.
+    checkin = logged_client.get("/checkin?d=2026-12-01&t=matinal").text
+    assert '<a href="/" aria-current="page">' in checkin
+    settings = logged_client.get("/configuracoes").text
+    assert (
+        'aria-controls="more-sheet" @click="more = !more"\n            aria-current="page"'
+        in settings
+    )
+
+
+def test_habit_grid_cells_link_to_checkin(logged_client):
+    html = logged_client.get("/habitos").text
+    assert '<a href="/checkin?d=' in html
+    assert "&amp;t=" in html

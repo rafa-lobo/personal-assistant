@@ -18,14 +18,31 @@
 <body class="{% if nav %}has-nav{% endif %}">
   <main class="page">{% block content %}{% endblock %}</main>
   {% if nav %}
-  <nav class="tabbar" aria-label="Navegação principal">
+  {% set section = {'checkin': 'hoje', 'tarefa': 'tarefas', 'tarefa_form': 'tarefas'}.get(nav, nav) %}
+  {% set in_more = section in ('atencao', 'configuracoes') %}
+  <nav class="tabbar" aria-label="Navegação principal" x-data="{ more: false }" @keydown.escape.window="more = false">
     <span class="brand">Assistente</span>
-    <a href="/" {% if nav == 'hoje' %}aria-current="page"{% endif %}><span class="ico">☀️</span>Hoje</a>
-    <a href="/checkin" {% if nav == 'checkin' %}aria-current="page"{% endif %}><span class="ico">✅</span>Check-in</a>
-    <a href="/tarefas" {% if nav == 'tarefas' %}aria-current="page"{% endif %}><span class="ico">📋</span>Tarefas</a>
-    <a href="/habitos" {% if nav == 'habitos' %}aria-current="page"{% endif %}><span class="ico">📈</span>Hábitos</a>
-    <a href="/atencao" {% if nav == 'atencao' %}aria-current="page"{% endif %}><span class="ico">⚠️</span>Atenção</a>
-    <a href="/configuracoes" {% if nav == 'configuracoes' %}aria-current="page"{% endif %}><span class="ico">⚙️</span>Ajustes</a>
+    <a href="/" {% if section == 'hoje' %}aria-current="page"{% endif %}><span class="ico">☀️</span>Hoje</a>
+    <a href="/tarefas" {% if section == 'tarefas' %}aria-current="page"{% endif %}><span class="ico">📋</span>Tarefas</a>
+    <a href="/habitos" {% if section == 'habitos' %}aria-current="page"{% endif %}><span class="ico">📈</span>Hábitos</a>
+    <button type="button" class="more-btn" :aria-expanded="more" aria-controls="more-sheet" @click="more = !more"
+            {% if in_more %}aria-current="page"{% endif %}>
+      <span class="ico">☰{% if problem_count %}<span class="badge" aria-label="{{ problem_count }} problemas">{{ problem_count }}</span>{% endif %}</span>Mais
+    </button>
+    <div class="backdrop" x-show="more" x-transition.opacity x-cloak @click="more = false"></div>
+    <div id="more-sheet" class="more-sheet" :class="more && 'open'">
+      <a href="/atencao" {% if section == 'atencao' %}aria-current="page"{% endif %}>
+        <span class="ico">⚠️</span>Atenção{% if problem_count %}<span class="badge">{{ problem_count }}</span>{% endif %}
+      </a>
+      <a href="/configuracoes" {% if section == 'configuracoes' %}aria-current="page"{% endif %}><span class="ico">⚙️</span>Ajustes</a>
+      <form class="other-day" action="/checkin" method="get">
+        <label for="other-day"><span class="ico">🗓️</span>Check-in de outro dia</label>
+        <span class="other-day-row">
+          <input id="other-day" type="date" name="d" required max="{{ today_iso }}">
+          <button class="btn small" type="submit">Abrir</button>
+        </span>
+      </form>
+    </div>
   </nav>
   {% endif %}
   <div id="tip" class="tip" role="status" hidden></div>

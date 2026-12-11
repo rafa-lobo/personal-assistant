@@ -123,6 +123,7 @@ def test_pwa_files(client):
     sw = client.get("/sw.js")
     assert sw.status_code == 200 and "notificationclick" in sw.text
     assert sw.headers["service-worker-allowed"] == "/"
+    assert "__VERSION__" not in sw.text and 'const CACHE = "assistente-' in sw.text
     manifest = client.get("/manifest.webmanifest").json()
     assert manifest["display"] == "standalone" and manifest["lang"] == "pt-BR"
     for icon in manifest["icons"]:
