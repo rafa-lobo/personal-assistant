@@ -18,7 +18,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     # ASSISTANT_ENV_FILE picks another env file (e.g. .env.onedrive) for local runs.
     model_config = SettingsConfigDict(
-        env_file=os.environ.get("ASSISTANT_ENV_FILE", ".env"), extra="ignore"
+        env_file=os.environ.get("ASSISTANT_ENV_FILE", ".env"),
+        extra="ignore",
+        hide_input_in_errors=True,  # never echo secrets in startup errors
     )
 
     base_url: str = "http://localhost:8000"
