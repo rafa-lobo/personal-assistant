@@ -8,6 +8,7 @@
 
 # Runtime data
 data/
+/data-*/
 *.db
 *.db-*
 *.sqlite

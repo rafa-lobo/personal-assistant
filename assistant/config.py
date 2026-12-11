@@ -6,6 +6,7 @@ the environment or from the vault's `_sistema/config.yaml`.
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -15,7 +16,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # ASSISTANT_ENV_FILE picks another env file (e.g. .env.onedrive) for local runs.
+    model_config = SettingsConfigDict(
+        env_file=os.environ.get("ASSISTANT_ENV_FILE", ".env"), extra="ignore"
+    )
 
     base_url: str = "http://localhost:8000"
     storage: Literal["local", "onedrive"] = "local"
