@@ -175,3 +175,11 @@ def test_habit_grid_cells_link_to_checkin(logged_client):
     html = logged_client.get("/habitos").text
     assert '<a href="/checkin?d=' in html
     assert "&amp;t=" in html
+
+
+def test_indented_frontmatter_is_reported(services, vault_dir):
+    note = vault_dir / "0. Inbox" / "Colada.md"
+    note.write_text("  ---\n  tipo: tarefa\n  titulo: Colada\n  ---\nTexto\n", encoding="utf-8")
+    services.sync_once()
+    rows = services.db.query("SELECT message FROM problems WHERE path = '0. Inbox/Colada.md'")
+    assert rows and "sem espaços" in rows[0]["message"]
