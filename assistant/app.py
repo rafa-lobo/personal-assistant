@@ -20,6 +20,7 @@ from .checkin.service import CheckinService
 from .config import Settings, get_settings
 from .db import Database
 from .index.indexer import Indexer
+from .mcp_server.server import AssistantMCP
 from .reminders.engine import ReminderEngine
 from .reminders.push import PushSender
 from .runtime import Runtime
@@ -28,6 +29,7 @@ from .tasks.indexing import make_task_handler
 from .tasks.service import TaskService
 from .vault.service import Vault
 from .web.auth_routes import router as auth_router
+from .web.mcp_routes import router as mcp_router
 from .web.routes import SetupRequired, router
 from .web.task_routes import router as task_router
 
@@ -84,6 +86,7 @@ class Services:
         self._sync_lock = threading.Lock()
         self.first_sync_running = False
         self.connection_problem: str | None = None
+        self.after_sync: list = []  # callbacks run after each successful sync
         if self.storage_ready:
             self._load_runtime()
         self.indexer = Indexer(self.db, self.storage, self.runtime)
@@ -167,6 +170,8 @@ class Services:
                 self._load_runtime()
             n = self.indexer.sync()
             self.tasks.ensure_ids()
+            for callback in self.after_sync:
+                callback()
             error = None
             self.connection_problem = None
         except NotConnected as exc:
@@ -224,12 +229,16 @@ def create_app(
 ) -> FastAPI:
     settings = settings or get_settings()
     services = services or Services(settings)
+    mcp = AssistantMCP(services, settings.base_url)
+    services.after_sync.append(mcp.refresh_instructions)
+    mcp_app = mcp.asgi_app()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         await asyncio.to_thread(services.sync_once)
         scheduler = start_scheduler(services) if background_jobs else None
-        yield
+        async with mcp.lifespan():
+            yield
         if scheduler:
             scheduler.shutdown(wait=False)
 
@@ -239,6 +248,7 @@ def create_app(
     app.state.db = services.db
     app.state.checkins = services.checkins
     app.state.tasks = services.tasks
+    app.state.mcp = mcp
 
     @app.exception_handler(LoginRequired)
     async def _login_required(request: Request, exc: LoginRequired):
@@ -252,5 +262,9 @@ def create_app(
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
     app.include_router(router)
     app.include_router(auth_router)
+    app.include_router(mcp_router)
     app.include_router(task_router)
+    # Last: /mcp, the OAuth endpoints (/register, /authorize, /token, /revoke) and
+    # the .well-known discovery documents, served by the MCP SDK.
+    app.mount("/", mcp_app)
     return app

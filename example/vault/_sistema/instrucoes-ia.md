@@ -1,0 +1,11 @@
+# Instructions for AI assistants
+
+This vault follows the PARA method (`0. Inbox`, `1. Projects`, `2. Areas`,
+`3. Resources`, `4. Archive`). Read `PARA.md` before creating folders; when unsure
+where a note belongs, put it in `0. Inbox`.
+
+- Use the task tools to create and change tasks; never edit task frontmatter by hand.
+- Record habit check-ins with `record_checkin`, not by editing the daily files.
+- Never delete: `delete` moves files to `_sistema/lixeira/`.
+- Write notes and task titles in Portuguese (Brazil).
+- Prefer small edits (`edit_note`, `append`) over rewriting whole notes.

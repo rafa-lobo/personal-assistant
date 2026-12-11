@@ -1,0 +1,491 @@
+"""The MCP tools, as plain synchronous methods (the server wraps them).
+
+Every write goes through `Vault` (version check, immediate reindex, audit log
+with the connection's name). Errors are raised as `ToolError` with a Portuguese
+message naming the field and what was expected, so the AI can fix its call.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import io
+import json
+import posixpath
+import re
+from typing import Any
+
+from mcp.server.mcpserver.exceptions import ToolError
+
+from ..checkin import stats as habit_stats
+from ..checkin.form import AnswerError
+from ..checkin.service import CheckinError
+from ..storage.base import (
+    AlreadyExists,
+    InvalidPath,
+    NotFound,
+    StorageError,
+    VersionConflict,
+    is_ignored,
+    is_text_path,
+    normalize_path,
+)
+from ..tasks.service import ActionResult, TaskError
+from ..vault.frontmatter import Document, FrontmatterError, to_jsonable
+
+LIST_LIMIT = 500
+READ_LIMIT_MAX = 100_000
+TASK_FILTERS = ("today", "overdue", "waiting", "upcoming", "recurring", "done", "all")
+
+
+def _err(message: str) -> ToolError:
+    return ToolError(message)
+
+
+class VaultTools:
+    def __init__(self, services):
+        self.services = services
+        self.vault = services.vault
+        self.db = services.db
+        self.tasks = services.tasks
+        self.checkins = services.checkins
+        self.runtime = services.runtime
+
+    # ---- paths --------------------------------------------------------------
+
+    def _trash(self) -> str:
+        return self.runtime.config.folder("lixeira").strip("/")
+
+    def _path(self, path: str, *, writing: bool = False) -> str:
+        try:
+            rel = normalize_path(path)
+        except InvalidPath as exc:
+            raise _err(f"caminho inválido: {exc}") from None
+        if is_ignored(rel):
+            raise _err(f"caminho fora do alcance do vault (pastas ocultas como .obsidian): {rel}")
+        if writing and (rel == self._trash() or rel.startswith(self._trash() + "/")):
+            raise _err(
+                f"a lixeira ({self._trash()}) é só leitura; para apagar, use a ferramenta delete"
+            )
+        return rel
+
+    def _folder(self, folder: str | None) -> str:
+        if folder in (None, "", ".", "/"):
+            return ""
+        return self._path(folder.strip("/"))
+
+    # ---- files ------------------------------------------------------------------
+
+    def list_files(self, folder: str = "", recursive: bool = False) -> dict[str, Any]:
+        base = self._folder(folder)
+        prefix = f"{base}/" if base else ""
+        rows = self.db.query(
+            "SELECT path, size, modified_at, type, title, is_text FROM files"
+            " WHERE path LIKE ? ESCAPE '\\' ORDER BY path",
+            (prefix.replace("%", "\\%").replace("_", "\\_") + "%",),
+        )
+        files, folders = [], set()
+        for r in rows:
+            rest = r["path"][len(prefix) :]
+            if "/" in rest and not recursive:
+                folders.add(prefix + rest.split("/", 1)[0])
+                continue
+            files.append(
+                {
+                    "path": r["path"],
+                    "size": r["size"],
+                    "modified_at": r["modified_at"],
+                    "type": r["type"],
+                    "title": r["title"],
+                    "text": bool(r["is_text"]),
+                }
+            )
+        if base and not files and not folders:
+            raise _err(f"pasta não encontrada ou vazia: {base}")
+        items = sorted(folders)
+        truncated = len(items) + len(files) > LIST_LIMIT
+        files = files[: max(0, LIST_LIMIT - len(items))]
+        return {
+            "folder": base,
+            "folders": items[:LIST_LIMIT],
+            "files": files,
+            "truncated": truncated,
+        }
+
+    def read_file(self, path: str, offset: int = 0, limit: int = 20000) -> dict[str, Any]:
+        rel = self._path(path)
+        if not is_text_path(rel):
+            raise _err(f"{rel} não é um arquivo de texto; para PDFs use read_document")
+        offset, limit = max(0, int(offset)), max(1, min(int(limit), READ_LIMIT_MAX))
+        text, meta = self._read(rel)
+        frontmatter = None
+        if rel.endswith(".md"):
+            doc = Document.parse(text)
+            if doc.has_frontmatter:
+                try:
+                    frontmatter = to_jsonable(doc.data())
+                except FrontmatterError as exc:
+                    frontmatter = {"_erro": str(exc)}
+        chunk = text[offset : offset + limit]
+        end = offset + len(chunk)
+        return {
+            "path": meta.path,
+            "version": meta.version,
+            "frontmatter": frontmatter,
+            "content": chunk,
+            "total_chars": len(text),
+            "next_offset": end if end < len(text) else None,
+        }
+
+    def _read(self, rel: str):
+        try:
+            return self.vault.read_text(rel)
+        except NotFound:
+            raise _err(f"arquivo não encontrado: {rel}") from None
+        except UnicodeDecodeError:
+            raise _err(f"{rel} não está em UTF-8") from None
+
+    def search(self, query: str, folder: str | None = None, limit: int = 20) -> dict[str, Any]:
+        terms = re.findall(r"\w+", query or "")
+        if not terms:
+            raise _err("informe palavras para buscar em 'query'")
+        match = " ".join(f'"{t}"*' for t in terms)
+        base = self._folder(folder)
+        sql = (
+            "SELECT path, title, snippet(notes_fts, 2, '«', '»', '…', 14) AS snippet"
+            " FROM notes_fts WHERE notes_fts MATCH ?"
+        )
+        params: list[Any] = [match]
+        if base:
+            sql += " AND path LIKE ?"
+            params.append(base + "/%")
+        sql += " ORDER BY bm25(notes_fts, 0, 5, 1) LIMIT ?"
+        params.append(max(1, min(int(limit), 100)))
+        rows = self.db.query(sql, tuple(params))
+        return {"query": query, "results": [dict(r) for r in rows]}
+
+    def create_note(self, path: str, content: str, *, actor: str) -> dict[str, Any]:
+        rel = self._path(path, writing=True)
+        if not is_text_path(rel):
+            raise _err(f"só arquivos de texto podem ser criados (.md, .txt...): {rel}")
+        try:
+            meta = self.vault.write_text(rel, content, None, actor=actor, action="create_note")
+        except AlreadyExists:
+            raise _err(f"já existe um arquivo em {rel}; leia e use edit_note ou append") from None
+        return {"path": meta.path, "version": meta.version, "created": True}
+
+    def edit_note(self, path: str, old_text: str, new_text: str, *, actor: str) -> dict[str, Any]:
+        rel = self._path(path, writing=True)
+        if not old_text:
+            raise _err("'old_text' não pode ser vazio")
+
+        def transform(text: str) -> str:
+            count = text.count(old_text)
+            if count == 0:
+                raise _err(f"o trecho de 'old_text' não existe em {rel}; leia o arquivo de novo")
+            if count > 1:
+                raise _err(
+                    f"o trecho de 'old_text' aparece {count} vezes em {rel};"
+                    " inclua mais contexto para ele ser único"
+                )
+            return text.replace(old_text, new_text, 1)
+
+        meta = self._update(rel, transform, actor, "edit_note")
+        return {"path": meta.path, "version": meta.version}
+
+    def append(
+        self, path: str, text: str, section: str | None = None, *, actor: str
+    ) -> dict[str, Any]:
+        rel = self._path(path, writing=True)
+        if not text:
+            raise _err("'text' não pode ser vazio")
+
+        def transform(current: str) -> str:
+            return append_text(current, text, section, rel)
+
+        meta = self._update(rel, transform, actor, "append")
+        return {"path": meta.path, "version": meta.version}
+
+    def _update(self, rel: str, transform, actor: str, action: str):
+        try:
+            return self.vault.update_text(rel, transform, actor=actor, action=action)
+        except NotFound:
+            raise _err(f"arquivo não encontrado: {rel}") from None
+        except VersionConflict:
+            raise _err(f"{rel} mudou enquanto era editado; leia de novo e repita") from None
+
+    def rewrite_note(self, path: str, content: str, version: str, *, actor: str) -> dict[str, Any]:
+        rel = self._path(path, writing=True)
+        if not version:
+            raise _err("informe a 'version' devolvida por read_file")
+        try:
+            meta = self.vault.write_text(rel, content, version, actor=actor, action="rewrite_note")
+        except NotFound:
+            raise _err(f"arquivo não encontrado: {rel}; para criar use create_note") from None
+        except VersionConflict:
+            raise _err(
+                f"o arquivo mudou desde a leitura: {rel}; leia de novo (read_file) e repita"
+            ) from None
+        return {"path": meta.path, "version": meta.version}
+
+    def move(self, source: str, destination: str, *, actor: str) -> dict[str, Any]:
+        src = self._path(source)  # restoring from the trash is allowed
+        dst = self._path(destination, writing=True)
+        try:
+            meta = self.vault.move(src, dst, actor=actor)
+        except NotFound:
+            raise _err(f"arquivo não encontrado: {src}") from None
+        except AlreadyExists:
+            raise _err(f"já existe um arquivo em {dst}") from None
+        return {"path": meta.path, "from": src}
+
+    def delete(self, path: str, *, actor: str) -> dict[str, Any]:
+        rel = self._path(path, writing=True)
+        try:
+            meta = self.vault.trash(rel, actor=actor)
+        except NotFound:
+            raise _err(f"arquivo não encontrado: {rel}") from None
+        return {"path": rel, "moved_to": meta.path}
+
+    def read_document(self, path: str, pages: str | None = None) -> dict[str, Any]:
+        rel = self._path(path)
+        if is_text_path(rel):
+            raise _err(f"{rel} é texto; use read_file")
+        if not rel.lower().endswith(".pdf"):
+            raise _err(f"formato não suportado ainda: {posixpath.splitext(rel)[1] or rel} (só PDF)")
+        try:
+            data, _ = self.services.storage.read(rel)
+        except NotFound:
+            raise _err(f"arquivo não encontrado: {rel}") from None
+        from pypdf import PdfReader
+        from pypdf.errors import PdfReadError
+
+        try:
+            reader = PdfReader(io.BytesIO(data))
+            total = len(reader.pages)
+            wanted = parse_pages(pages, total)
+            text = [
+                {"page": n, "text": (reader.pages[n - 1].extract_text() or "").strip()}
+                for n in wanted
+            ]
+        except PdfReadError as exc:
+            raise _err(f"não foi possível ler o PDF {rel}: {exc}") from None
+        return {"path": rel, "total_pages": total, "pages": text}
+
+    # ---- tasks ----------------------------------------------------------------------
+
+    @staticmethod
+    def _result(result: ActionResult) -> dict[str, Any]:
+        return {"id": result.task_id, "path": result.path, "result": result.message}
+
+    def _task_call(self, fn, *args, **kwargs) -> dict[str, Any]:
+        try:
+            return self._result(fn(*args, **kwargs))
+        except TaskError as exc:
+            raise _err(str(exc)) from None
+        except VersionConflict:
+            raise _err("a tarefa mudou enquanto era editada; tente de novo") from None
+
+    def create_task(self, *, actor: str, **fields: Any) -> dict[str, Any]:
+        return self._task_call(self.tasks.create, fields.pop("title", ""), actor=actor, **fields)
+
+    def list_tasks(self, filter: str = "today", limit: int = 50) -> dict[str, Any]:
+        if filter not in TASK_FILTERS:
+            raise _err(f"filtro inválido: {filter}; use um de {', '.join(TASK_FILTERS)}")
+        try:
+            items = self.tasks.list(filter, limit=max(1, min(int(limit), 200)))
+        except TaskError as exc:
+            raise _err(str(exc)) from None
+        keys = (
+            "id", "path", "title", "status", "mode", "when_value", "remind_at", "due_at",
+            "repeat", "interval_after_done", "follow_up", "waiting_since", "area", "project",
+        )  # fmt: skip
+        return {"filter": filter, "tasks": [{k: t.get(k) for k in keys} for t in items]}
+
+    def complete_task(self, task: str, note: str | None = None, *, actor: str):
+        return self._task_call(self.tasks.complete, task, note, actor=actor)
+
+    def snooze_task(self, task: str, until: str, *, actor: str):
+        return self._task_call(self.tasks.snooze, task, until, actor=actor)
+
+    def mark_waiting(
+        self, task: str, follow_up_in: str | None = None, note: str | None = None, *, actor: str
+    ):
+        return self._task_call(self.tasks.mark_waiting, task, follow_up_in, note, actor=actor)
+
+    def resume_task(self, task: str, note: str | None = None, *, actor: str):
+        return self._task_call(self.tasks.resume, task, note, actor=actor)
+
+    def update_task(self, task: str, fields: dict[str, Any], *, actor: str):
+        fields = dict(fields or {})
+        description = fields.pop("descricao", None)
+        return self._task_call(self.tasks.update, task, fields, description, actor=actor)
+
+    def cancel_task(self, task: str, reason: str, *, actor: str):
+        return self._task_call(self.tasks.cancel, task, reason, actor=actor)
+
+    # ---- habits and system -------------------------------------------------------------
+
+    def record_checkin(
+        self, date: str, kind: str, answers: dict[str, Any], *, actor: str
+    ) -> dict[str, Any]:
+        try:
+            day = dt.date.fromisoformat(date)
+        except (TypeError, ValueError):
+            raise _err(f"'date' deve ser AAAA-MM-DD, recebido: {date}") from None
+        try:
+            path = self.checkins.submit(day, kind, answers or {}, actor=actor)
+        except AnswerError as exc:
+            raise _err(
+                "respostas inválidas: " + "; ".join(f"{k}: {v}" for k, v in exc.errors.items())
+            ) from None
+        except CheckinError as exc:
+            raise _err(str(exc)) from None
+        except VersionConflict:
+            raise _err("o arquivo do dia mudou enquanto salvava; tente de novo") from None
+        return {"path": path, "date": date, "kind": kind, "status": "completo"}
+
+    def get_checkins(self, start: str, end: str, fields: list[str] | None = None) -> dict[str, Any]:
+        try:
+            a, b = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
+        except (TypeError, ValueError):
+            raise _err("'start' e 'end' devem ser datas AAAA-MM-DD") from None
+        if b < a:
+            raise _err("'end' deve ser igual ou depois de 'start'")
+        if (b - a).days > 400:
+            raise _err("intervalo grande demais: no máximo 400 dias por chamada")
+        rows = self.db.query(
+            "SELECT date, path, mode, workday, statuses, fields FROM checkins"
+            " WHERE date BETWEEN ? AND ? ORDER BY date",
+            (a.isoformat(), b.isoformat()),
+        )
+        days = []
+        for r in rows:
+            values = json.loads(r["fields"])
+            if fields:
+                values = {k: values.get(k) for k in fields}
+            days.append(
+                {
+                    "date": r["date"],
+                    "path": r["path"],
+                    "mode": r["mode"],
+                    "workday": None if r["workday"] is None else bool(r["workday"]),
+                    "statuses": json.loads(r["statuses"]),
+                    "fields": values,
+                }
+            )
+        return {"start": start, "end": end, "days": days}
+
+    def habits_summary(self, weeks: int = 4) -> dict[str, Any]:
+        weeks = max(1, min(int(weeks), 52))
+        data = habit_stats.load_checkins(self.db)
+        today = self.checkins.today()
+        days = [today - dt.timedelta(days=i) for i in range(weeks * 7)]
+        habits = []
+        for h in self.runtime.config.habits:
+            if not isinstance(h, dict) or "campo" not in h:
+                continue
+            st = habit_stats.habit_stats(h, data, today)
+            states = [habit_stats.habit_state(h, (data.get(d) or {}).get("fields")) for d in days]
+            done = states.count(habit_stats.DONE)
+            answered = done + states.count(habit_stats.MISSED)
+            habits.append(
+                {
+                    "field": st.field,
+                    "label": st.label,
+                    "current_streak": st.current_streak,
+                    "best_streak": st.best_streak,
+                    "done": done,
+                    "answered": answered,
+                    "rate_percent": round(100 * done / answered) if answered else None,
+                }
+            )
+        scales = []
+        for name in self.runtime.config.scales:
+            series = habit_stats.scale_series(name, name, data, today, days=weeks * 7)
+            values = [v for _, v in series.points if v is not None]
+            scales.append(
+                {
+                    "field": name,
+                    "average": round(sum(values) / len(values), 2) if values else None,
+                    "days_answered": len(values),
+                }
+            )
+        return {"weeks": weeks, "until": today.isoformat(), "habits": habits, "scales": scales}
+
+    def status(self) -> dict[str, Any]:
+        sync = self.db.query_one("SELECT last_sync, last_error FROM sync_state WHERE id = 1")
+        problems = self.db.query(
+            "SELECT path, kind, message FROM problems ORDER BY kind, path LIMIT 30"
+        )
+        upcoming = self.db.query(
+            "SELECT id, title, due_at FROM tasks WHERE status IN ('aberta', 'aguardando')"
+            " AND due_at IS NOT NULL ORDER BY due_at LIMIT 10"
+        )
+        return {
+            "now": self.tasks.now().strftime("%Y-%m-%d %H:%M"),
+            "timezone": str(self.runtime.tz),
+            "last_sync": sync["last_sync"] if sync else None,
+            "sync_error": sync["last_error"] if sync else None,
+            "problems": [dict(r) for r in problems],
+            "task_counts": self.tasks.counts(),
+            "next_reminders": [dict(r) for r in upcoming],
+            "routines": self.checkins.routine_times(),
+        }
+
+
+# ---- helpers ---------------------------------------------------------------------
+
+
+HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+
+
+def append_text(current: str, text: str, section: str | None, path: str) -> str:
+    """Append at the end of the file, or at the end of a section (heading text)."""
+    addition = text if text.endswith("\n") else text + "\n"
+    if not section:
+        sep = "" if not current or current.endswith("\n") else "\n"
+        return current + sep + addition
+    wanted = section.strip().lstrip("#").strip().lower()
+    lines = current.split("\n")
+    start = level = None
+    for i, line in enumerate(lines):
+        m = HEADING.match(line)
+        if m and m.group(2).strip().lower() == wanted:
+            start, level = i, len(m.group(1))
+            break
+    if start is None:
+        raise ToolError(f"seção não encontrada em {path}: {section}")
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        m = HEADING.match(lines[j])
+        if m and len(m.group(1)) <= level:
+            end = j
+            break
+    # Insert after the section's last non-blank line.
+    insert_at = end
+    while insert_at > start + 1 and not lines[insert_at - 1].strip():
+        insert_at -= 1
+    new_lines = addition.rstrip("\n").split("\n")
+    if end < len(lines) and insert_at == end:
+        new_lines.append("")
+    return "\n".join(lines[:insert_at] + new_lines + lines[insert_at:])
+
+
+def parse_pages(pages: str | None, total: int) -> list[int]:
+    """'1-3,5' -> [1, 2, 3, 5]; None -> every page (at most 50)."""
+    if not pages:
+        return list(range(1, min(total, 50) + 1))
+    out: list[int] = []
+    for part in str(pages).split(","):
+        part = part.strip()
+        m = re.fullmatch(r"(\d+)(?:\s*-\s*(\d+))?", part)
+        if not m:
+            raise ToolError(f"'pages' inválido: {pages}; use por exemplo '1-3,5'")
+        a, b = int(m.group(1)), int(m.group(2) or m.group(1))
+        if a < 1 or b > total or a > b:
+            raise ToolError(f"páginas fora do intervalo 1-{total}: {part}")
+        out.extend(range(a, b + 1))
+    return out[:200]
+
+
+__all__ = ["VaultTools", "StorageError"]

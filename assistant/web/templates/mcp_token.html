@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Token gerado · Assistente{% endblock %}
+{% block content %}
+<div class="narrow">
+<header class="head"><h1>Token gerado</h1></header>
+<section class="panel" x-data="{ copied: false }">
+  <p>Token <strong>{{ token_name }}</strong>. Copie agora: ele não será mostrado de novo.</p>
+  <input class="token-box" type="text" readonly value="{{ token }}" x-ref="tok" @focus="$el.select()">
+  <div class="row-actions token-actions">
+    <button class="btn primary" type="button" @click="navigator.clipboard.writeText($refs.tok.value); copied = true" x-text="copied ? 'Copiado ✓' : 'Copiar token'">Copiar token</button>
+    <a class="btn" href="/configuracoes#ia">Voltar para Ajustes</a>
+  </div>
+  <h2 class="section-title">Como usar</h2>
+  <p class="muted">Endereço do servidor MCP: <code>{{ mcp_url }}</code></p>
+  <p class="muted">Claude Code:</p>
+  <pre class="code">claude mcp add --transport http assistente {{ mcp_url }} --header "Authorization: Bearer &lt;token&gt;"</pre>
+  <p class="muted">Codex (<code>~/.codex/config.toml</code>, com o token na variável <code>ASSISTENTE_TOKEN</code>):</p>
+  <pre class="code">[mcp_servers.assistente]
+url = "{{ mcp_url }}"
+bearer_token_env_var = "ASSISTENTE_TOKEN"</pre>
+</section>
+</div>
+{% endblock %}

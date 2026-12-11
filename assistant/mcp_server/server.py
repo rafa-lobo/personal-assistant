@@ -1,0 +1,259 @@
+"""MCP server at /mcp (streamable HTTP), with OAuth for Claude and bearer tokens
+for Claude Code / Codex. Tool names and descriptions are in English; results and
+errors carry vault content and Portuguese messages."""
+
+from __future__ import annotations
+
+import functools
+import inspect
+import logging
+from typing import Any
+
+import anyio
+from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
+from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
+
+from ..storage.base import NotFound, StorageError
+from .oauth import OAuthStore
+from .tools import VaultTools
+
+log = logging.getLogger(__name__)
+# One line per stateless request ("Terminating session: None") is noise.
+logging.getLogger("mcp.server.streamable_http").setLevel(logging.WARNING)
+logging.getLogger("mcp.server.streamable_http_manager").setLevel(logging.WARNING)
+
+READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
+
+DEFAULT_INSTRUCTIONS = """\
+Personal vault (Obsidian, PARA method) with tasks, reminders and daily habit check-ins.
+Paths are relative to the vault root. Use the task tools for tasks; never delete files
+(delete moves them to the trash). Write notes in Portuguese. Call `status` for the
+current date, time zone and open problems.
+"""
+
+
+def actor() -> str:
+    """Name of the connection making the call (audit log, `criada_por`)."""
+    token = get_access_token()
+    name = (token.claims or {}).get("name") if token else None
+    return str(name or "mcp")
+
+
+class AssistantMCP:
+    def __init__(self, services, base_url: str):
+        self.services = services
+        self.base_url = base_url.rstrip("/")
+        self.oauth = OAuthStore(services.db, self.base_url)
+        self.tools = VaultTools(services)
+        self.server = MCPServer(
+            name="assistente",
+            title="Assistente pessoal",
+            instructions=DEFAULT_INSTRUCTIONS,
+            auth_server_provider=self.oauth,
+            auth=AuthSettings(
+                issuer_url=self.base_url,
+                resource_server_url=f"{self.base_url}/mcp",
+                validate_token_resource=False,  # one resource: every token we issue is for it
+                client_registration_options=ClientRegistrationOptions(enabled=True),
+                revocation_options=RevocationOptions(enabled=True),
+            ),
+        )
+        self._register()
+        self.refresh_instructions()
+
+    def asgi_app(self):
+        # Stateless JSON: no per-session state to lose on redeploys. DNS-rebinding
+        # protection is for servers on localhost; this one is public and authenticated.
+        return self.server.streamable_http_app(
+            streamable_http_path="/mcp", stateless_http=True, json_response=True, host="0.0.0.0"
+        )
+
+    def lifespan(self):
+        return self.server.session_manager.run()
+
+    def refresh_instructions(self) -> None:
+        """Serve `_sistema/instrucoes-ia.md` (re-read on every vault change to it)."""
+        path = self.services.runtime.config.folder("instrucoes_ia")
+        text = None
+        if self.services.storage_ready:
+            try:
+                text, _ = self.services.vault.read_text(path)
+            except (NotFound, StorageError, UnicodeDecodeError):
+                text = None
+        self.server._lowlevel_server.instructions = (text or "").strip() or DEFAULT_INSTRUCTIONS
+
+    # ---- tools -------------------------------------------------------------
+
+    def _register(self) -> None:
+        t = self.tools
+
+        def tool(annotations: ToolAnnotations):
+            def decorate(fn):
+                description = inspect.cleandoc(fn.__doc__ or "")
+                return self.server.tool(description=description, annotations=annotations)(fn)
+
+            return decorate
+
+        def run(fn, *args, **kwargs):
+            return anyio.to_thread.run_sync(functools.partial(fn, *args, **kwargs))
+
+        def writing(fn, *args, **kwargs):
+            return run(fn, *args, actor=actor(), **kwargs)
+
+        @tool(annotations=READ)
+        async def list_files(folder: str = "", recursive: bool = False) -> dict[str, Any]:
+            """List files and subfolders of a vault folder ("" is the root). Up to 500
+            items; recursive=true lists every file below the folder."""
+            return await run(t.list_files, folder, recursive)
+
+        @tool(annotations=READ)
+        async def read_file(path: str, offset: int = 0, limit: int = 20000) -> dict[str, Any]:
+            """Read a text file: content (from `offset`, at most `limit` characters),
+            parsed frontmatter and `version` (needed by rewrite_note). For PDFs use
+            read_document."""
+            return await run(t.read_file, path, offset, limit)
+
+        @tool(annotations=READ)
+        async def search(query: str, folder: str | None = None, limit: int = 20) -> dict[str, Any]:
+            """Full-text search over notes (accent-insensitive, prefix matching), with
+            snippets. Optionally restricted to a folder."""
+            return await run(t.search, query, folder, limit)
+
+        @tool(annotations=WRITE)
+        async def create_note(path: str, content: str) -> dict[str, Any]:
+            """Create a new text file. Fails if it already exists. Read PARA.md before
+            creating folders; for tasks use create_task instead."""
+            return await writing(t.create_note, path, content)
+
+        @tool(annotations=WRITE)
+        async def edit_note(path: str, old_text: str, new_text: str) -> dict[str, Any]:
+            """Replace an exact snippet that occurs exactly once in the file. Include
+            enough surrounding text to make old_text unique."""
+            return await writing(t.edit_note, path, old_text, new_text)
+
+        @tool(annotations=WRITE)
+        async def append(path: str, text: str, section: str | None = None) -> dict[str, Any]:
+            """Append text at the end of a file, or at the end of a section given by its
+            heading text (e.g. "Histórico")."""
+            return await writing(t.append, path, text, section)
+
+        @tool(annotations=WRITE)
+        async def rewrite_note(path: str, content: str, version: str) -> dict[str, Any]:
+            """Replace a whole file, only if `version` (from read_file) is still current.
+            Prefer edit_note or append for small changes."""
+            return await writing(t.rewrite_note, path, content, version)
+
+        @tool(annotations=WRITE)
+        async def move(source: str, destination: str) -> dict[str, Any]:
+            """Move or rename a file. Fails if the destination exists."""
+            return await writing(t.move, source, destination)
+
+        @tool(annotations=WRITE)
+        async def delete(path: str) -> dict[str, Any]:
+            """'Delete' a file: it is moved to the vault's trash folder, never erased."""
+            return await writing(t.delete, path)
+
+        @tool(annotations=READ)
+        async def read_document(path: str, pages: str | None = None) -> dict[str, Any]:
+            """Extract text from a PDF, optionally only some pages ("1-3,5")."""
+            return await run(t.read_document, path, pages)
+
+        @tool(annotations=WRITE)
+        async def create_task(
+            title: str,
+            when: str | None = None,
+            remind_at: str | None = None,
+            repeat: str | None = None,
+            interval_after_done: str | None = None,
+            area: str | None = None,
+            project: str | None = None,
+            description: str | None = None,
+            nag_every: str | None = None,
+        ) -> dict[str, Any]:
+            """Create a task (a push reminder is sent when it is due).
+            when: "AAAA-MM-DD" or "AAAA-MM-DD HH:MM" (vault time zone).
+            remind_at: "HH:MM" for date-only tasks. repeat: RRULE (e.g.
+            "FREQ=WEEKLY;BYDAY=MO"). interval_after_done: e.g. "6 meses" (repeats that
+            long after each completion). area/project: wiki link like
+            "[[2. Areas/Casa/_Casa|Casa]]" (the task is filed in its Tarefas folder).
+            nag_every: repeat the reminder, e.g. "2 horas", or "não"."""
+            return await writing(
+                t.create_task,
+                title=title,
+                when=when,
+                remind_at=remind_at,
+                repeat=repeat,
+                interval_after_done=interval_after_done,
+                area=area,
+                project=project,
+                description=description,
+                nag_every=nag_every,
+            )
+
+        @tool(annotations=READ)
+        async def list_tasks(filter: str = "today", limit: int = 50) -> dict[str, Any]:
+            """List tasks. filter: today, overdue, waiting, upcoming, recurring, done, all."""
+            return await run(t.list_tasks, filter, limit)
+
+        @tool(annotations=WRITE)
+        async def complete_task(task: str, note: str | None = None) -> dict[str, Any]:
+            """Mark a task done (task = id or path). Recurring tasks move to their next
+            occurrence."""
+            return await writing(t.complete_task, task, note)
+
+        @tool(annotations=WRITE)
+        async def snooze_task(task: str, until: str) -> dict[str, Any]:
+            """Postpone a task to a date ("AAAA-MM-DD") or date-time ("AAAA-MM-DD HH:MM")."""
+            return await writing(t.snooze_task, task, until)
+
+        @tool(annotations=WRITE)
+        async def mark_waiting(
+            task: str, follow_up_in: str | None = None, note: str | None = None
+        ) -> dict[str, Any]:
+            """Mark a task as waiting on someone; a follow-up reminder comes after
+            follow_up_in (e.g. "3 dias")."""
+            return await writing(t.mark_waiting, task, follow_up_in, note)
+
+        @tool(annotations=WRITE)
+        async def resume_task(task: str, note: str | None = None) -> dict[str, Any]:
+            """Move a waiting task back to open."""
+            return await writing(t.resume_task, task, note)
+
+        @tool(annotations=WRITE)
+        async def update_task(task: str, fields: dict[str, Any]) -> dict[str, Any]:
+            """Change task frontmatter fields, using their Portuguese names (titulo,
+            quando, lembrar, repetir, insistir, area, projeto...); null removes a field.
+            "descricao" replaces the description text."""
+            return await writing(t.update_task, task, fields)
+
+        @tool(annotations=WRITE)
+        async def cancel_task(task: str, reason: str) -> dict[str, Any]:
+            """Cancel a task, recording the reason in its history."""
+            return await writing(t.cancel_task, task, reason)
+
+        @tool(annotations=WRITE)
+        async def record_checkin(date: str, kind: str, answers: dict[str, Any]) -> dict[str, Any]:
+            """Record a habit check-in ("matinal" or "noturno") for a date (AAAA-MM-DD),
+            validated against _sistema/checkin/schema.json; errors name each field."""
+            return await writing(t.record_checkin, date, kind, answers)
+
+        @tool(annotations=READ)
+        async def get_checkins(
+            start: str, end: str, fields: list[str] | None = None
+        ) -> dict[str, Any]:
+            """Check-in data per day between start and end (AAAA-MM-DD, inclusive)."""
+            return await run(t.get_checkins, start, end, fields)
+
+        @tool(annotations=READ)
+        async def habits_summary(weeks: int = 4) -> dict[str, Any]:
+            """Streaks, completion rates and scale averages over the last `weeks` weeks."""
+            return await run(t.habits_summary, weeks)
+
+        @tool(annotations=READ)
+        async def status() -> dict[str, Any]:
+            """Current date/time and time zone, last sync, open problems, task counts and
+            the next reminders."""
+            return await run(t.status)

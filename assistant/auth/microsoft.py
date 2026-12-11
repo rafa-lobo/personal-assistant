@@ -30,6 +30,13 @@ FLOW_TTL_SECONDS = 15 * 60
 AppFactory = Callable[[msal.SerializableTokenCache], Any]
 
 
+def safe_next(url: str | None) -> str | None:
+    """Only local paths: never redirect to another site after sign-in."""
+    if not url or not url.startswith("/") or url.startswith("//") or "\\" in url:
+        return None
+    return url
+
+
 class AuthError(Exception):
     """Sign-in failed; the message is shown to the user (Portuguese)."""
 
@@ -40,6 +47,7 @@ class SignIn:
     email: str
     name: str | None
     cache: msal.SerializableTokenCache
+    next_url: str | None = None
 
 
 class MicrosoftAuth:
@@ -71,12 +79,13 @@ class MicrosoftAuth:
 
     # ---- sign-in ---------------------------------------------------------------
 
-    def begin(self) -> str:
+    def begin(self, next_url: str | None = None) -> str:
         """Start a flow and return the Microsoft URL to send the browser to."""
         app = self._factory(msal.SerializableTokenCache())
         flow = app.initiate_auth_code_flow(
             SCOPES, redirect_uri=self.redirect_uri, prompt="select_account"
         )
+        flow = dict(flow, _next=safe_next(next_url))
         now = time.time()
         with self.db.connect() as conn:
             conn.execute("DELETE FROM oauth_flows WHERE created_at < ?", (now - FLOW_TTL_SECONDS,))
@@ -99,8 +108,10 @@ class MicrosoftAuth:
             raise AuthError("O link de entrada expirou. Tente de novo.")
         cache = msal.SerializableTokenCache()
         app = self._factory(cache)
+        flow = json.loads(row["flow_json"])
+        next_url = flow.pop("_next", None)
         try:
-            result = app.acquire_token_by_auth_code_flow(json.loads(row["flow_json"]), params)
+            result = app.acquire_token_by_auth_code_flow(flow, params)
         except ValueError as exc:  # state mismatch and similar
             raise AuthError("Não foi possível confirmar a entrada. Tente de novo.") from exc
         if "error" in result or "id_token_claims" not in result:
@@ -111,7 +122,9 @@ class MicrosoftAuth:
         if not email:
             raise AuthError("A conta Microsoft não informou um e-mail.")
         user_id = str(claims.get("oid") or claims.get("sub"))
-        return SignIn(user_id=user_id, email=email, name=claims.get("name"), cache=cache)
+        return SignIn(
+            user_id=user_id, email=email, name=claims.get("name"), cache=cache, next_url=next_url
+        )
 
     # ---- OneDrive owner tokens ---------------------------------------------------
 

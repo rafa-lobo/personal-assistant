@@ -60,6 +60,7 @@ See [`example/vault/`](example/vault) for a complete fictional vault:
 | `_sistema/feriados.md` | Holidays (`feriados_AAAA`, `pessoais_AAAA`) used for working days |
 | `_sistema/rotinas/*.md` | Check-in routines (recurring tasks with `formulario`) |
 | `_sistema/tipos/tarefa.json` | JSON Schema for task files (a default is bundled) |
+| `_sistema/instrucoes-ia.md` | Instructions sent to AI clients by the MCP server |
 | `2. Areas/Hábitos/Check-ins/AAAA/AAAA-MM-DD.md` | One file per day, answers in frontmatter |
 | `**/Tarefas/*.md`, Inbox | Task notes: frontmatter `tipo: tarefa` plus a description and history |
 
@@ -105,6 +106,43 @@ is not open to anyone holding the URL, and use the example vault.
 The first allowed account to sign in owns the OneDrive connection; its tokens are
 stored encrypted in SQLite. The vault folder can also be fixed with
 `ONEDRIVE_VAULT_PATH` (e.g. `Documentos/MyVault`). A deployment serves one vault.
+
+## AI access (MCP)
+
+The app serves an MCP server (streamable HTTP) at `<BASE_URL>/mcp`, so AI clients can
+read and edit the vault, manage tasks and reminders, and record check-ins. Every
+write goes through the same code as the web app (validation, eTag checks, audit
+log with the connection's name), deletes move files to `_sistema/lixeira/`, and
+`.obsidian/` and the trash are never writable. Tools: `list_files`, `read_file`,
+`search`, `read_document` (PDF text), `create_note`, `edit_note`, `append`,
+`rewrite_note`, `move`, `delete`; `create_task`, `list_tasks`, `update_task`,
+`complete_task`, `snooze_task`, `mark_waiting`, `resume_task`, `cancel_task`;
+`record_checkin`, `get_checkins`, `habits_summary`, `status`.
+
+- **Claude (web, desktop, mobile):** add a custom connector with the URL
+  `<BASE_URL>/mcp`. The app is its own OAuth authorization server (dynamic client
+  registration, PKCE): Claude opens a consent page where you sign in with the
+  usual account and press *Permitir*. Access tokens last 1 hour; refresh tokens
+  rotate and expire after 90 days without use.
+- **Claude Code, Codex and other clients with a fixed header:** generate a token
+  in *Ajustes → Conexões de IA*. It is shown once and lasts until revoked:
+
+  ```bash
+  claude mcp add --transport http assistente <BASE_URL>/mcp \
+    --header "Authorization: Bearer <token>"
+  ```
+
+  ```toml
+  # ~/.codex/config.toml (token in the ASSISTENTE_TOKEN environment variable)
+  [mcp_servers.assistente]
+  url = "<BASE_URL>/mcp"
+  bearer_token_env_var = "ASSISTENTE_TOKEN"
+  ```
+
+Every connection is listed in *Ajustes* with its last use and can be revoked
+there. Only token hashes are stored. The server's instructions to the AI come from
+`_sistema/instrucoes-ia.md` in the vault (reloaded on each sync), with a built-in
+default when the file is missing.
 
 ## Deploy (Railway or any container host)
 

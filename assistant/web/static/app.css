@@ -405,3 +405,14 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 }
 .folder.up { margin-bottom: 8px; border-style: dashed; }
 @media (hover: hover) { .folder:hover { border-color: var(--accent); } }
+
+/* AI connections */
+.connections { list-style: none; padding: 0; margin: 0 0 14px; display: grid; gap: 8px; }
+.connections li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
+.connections li div { display: grid; gap: 2px; min-width: 0; }
+.small { font-size: 0.85rem; }
+.token-box { width: 100%; font-family: ui-monospace, monospace; font-size: 0.85rem; margin-bottom: 10px; }
+.token-actions { margin-bottom: 24px; }
+pre.code { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; overflow-x: auto; font-size: 0.82rem; white-space: pre-wrap; word-break: break-all; }
+.consent ul { margin: 0 0 12px; padding-left: 20px; }
+.consent h1 { font-size: 1.35rem; margin-top: 0; }

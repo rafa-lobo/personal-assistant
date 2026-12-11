@@ -6,10 +6,11 @@
   <p class="muted">Seus hábitos, tarefas e notas num lugar só.</p>
   {% if error %}<p class="flash warn">{{ error }}</p>{% endif %}
   {% if ms_enabled %}
-  <a class="btn primary big" href="/auth/login">Entrar com Microsoft</a>
+  <a class="btn primary big" href="/auth/login{% if next_url %}?next={{ next_url|urlencode }}{% endif %}">Entrar com Microsoft</a>
   {% endif %}
   {% if dev_mode %}
   <form method="post" action="/login/dev" class="stack">
+    {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
     {% if dev_code %}<input type="password" name="code" placeholder="Código de acesso" required {% if not ms_enabled %}autofocus{% endif %}>{% endif %}
     <button class="btn {% if not ms_enabled %}primary{% endif %} big" type="submit">Entrar (modo desenvolvimento)</button>
   </form>

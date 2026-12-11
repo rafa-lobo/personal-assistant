@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Autorizar acesso · Assistente{% endblock %}
+{% block content %}
+<div class="narrow">
+<section class="panel consent">
+  <h1>Permitir acesso ao seu vault?</h1>
+  <p><strong>{{ pending.client_name }}</strong> quer se conectar ao Assistente como <strong>{{ user.email }}</strong>.</p>
+  <p>Com o acesso, ele poderá:</p>
+  <ul>
+    <li>ler, buscar, criar e editar notas do vault;</li>
+    <li>criar, concluir e alterar tarefas e lembretes;</li>
+    <li>registrar check-ins e ver o resumo dos hábitos.</li>
+  </ul>
+  <p class="muted">Nada é apagado de verdade: o que for removido vai para a lixeira. Tudo fica no registro de auditoria, e você pode revogar o acesso em Ajustes.</p>
+  <p class="muted small">Depois de permitir, você volta para <code>{{ redirect_host }}</code>.</p>
+  <form method="post" action="/mcp/autorizar" class="row-actions">
+    <input type="hidden" name="req" value="{{ pending.id }}">
+    <button class="btn primary" type="submit" name="decision" value="permitir">Permitir</button>
+    <button class="btn" type="submit" name="decision" value="recusar">Recusar</button>
+  </form>
+</section>
+</div>
+{% endblock %}

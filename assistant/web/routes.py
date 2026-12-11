@@ -13,6 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
+from ..auth.microsoft import safe_next
 from ..auth.sessions import (
     COOKIE_NAME,
     DEV_USER,
@@ -80,13 +81,18 @@ def health() -> dict:
 
 
 @router.get("/login", response_class=HTMLResponse)
-def login_page(request: Request):
+def login_page(request: Request, next: str | None = None):
     if current_user(request):
-        return RedirectResponse("/", status_code=303)
-    return login_render(request)
+        return RedirectResponse(safe_next(next) or "/", status_code=303)
+    return login_render(request, next_url=safe_next(next))
 
 
-def login_render(request: Request, error: str | None = None, status_code: int = 200):
+def login_render(
+    request: Request,
+    error: str | None = None,
+    status_code: int = 200,
+    next_url: str | None = None,
+):
     settings = request.app.state.settings
     return render(
         request,
@@ -96,6 +102,7 @@ def login_render(request: Request, error: str | None = None, status_code: int = 
         dev_code=bool(settings.dev_login_code),
         ms_enabled=settings.microsoft_enabled,
         error=error,
+        next_url=next_url,
         nav=None,
     )
 
@@ -105,14 +112,15 @@ async def login_dev(request: Request):
     settings = request.app.state.settings
     if not settings.dev_mode:
         raise HTTPException(status_code=404)
+    form = await request.form()
     if settings.dev_login_code:
-        code = (await request.form()).get("code", "")
+        code = form.get("code", "")
         if not secrets.compare_digest(str(code), settings.dev_login_code):
             return login_render(request, "Código incorreto.", 403)
     db = request.app.state.db
     upsert_user(db, DEV_USER["id"], DEV_USER["email"], DEV_USER["name"])
     token = create_session(db, DEV_USER["id"], request.headers.get("user-agent"))
-    response = RedirectResponse("/", status_code=303)
+    response = RedirectResponse(safe_next(str(form.get("next") or "")) or "/", status_code=303)
     set_session_cookie(response, token, settings.secure_cookies)
     return response
 
@@ -282,6 +290,10 @@ def settings_page(request: Request):
         location=location,
         owner=services.auth.owner_email() if services.auth else None,
         vault_from_env=bool(services.settings.onedrive_vault_path),
+        connections=request.app.state.mcp.oauth.connections(),
+        mcp_url=services.settings.base_url.rstrip("/") + "/mcp",
+        msg=request.query_params.get("msg"),
+        erro=request.query_params.get("erro"),
     )
 
 

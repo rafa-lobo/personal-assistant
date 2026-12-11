@@ -27,8 +27,8 @@ def _auth(request: Request):
 
 
 @router.get("/auth/login")
-def microsoft_login(request: Request):
-    return RedirectResponse(_auth(request).begin(), status_code=303)
+def microsoft_login(request: Request, next: str | None = None):
+    return RedirectResponse(_auth(request).begin(next), status_code=303)
 
 
 @router.get("/auth/callback")
@@ -52,7 +52,7 @@ def microsoft_callback(request: Request):
             auth.save_owner(sign_in.email, sign_in.cache)
             services.connection_problem = None
     token = create_session(db, sign_in.user_id, request.headers.get("user-agent"))
-    response = RedirectResponse("/", status_code=303)
+    response = RedirectResponse(sign_in.next_url or "/", status_code=303)
     set_session_cookie(response, token, settings.secure_cookies)
     return response
 
