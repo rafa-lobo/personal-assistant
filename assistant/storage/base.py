@@ -30,6 +30,10 @@ class InvalidPath(StorageError):
     pass
 
 
+class NotConnected(StorageError):
+    """Remote storage is not usable yet: no account connected or no vault chosen."""
+
+
 @dataclass(frozen=True)
 class FileMeta:
     path: str

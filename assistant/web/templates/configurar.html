@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Configurar OneDrive · Assistente{% endblock %}
+{% block content %}
+<div class="narrow">
+<header class="head">
+  <h1>{% if ready %}Trocar pasta do vault{% else %}Configurar{% endif %}</h1>
+  <p class="muted">Escolha a pasta do OneDrive que guarda o seu vault.</p>
+</header>
+
+{% if not owner %}
+<section class="panel">
+  <h2 class="section-title">Conectar o OneDrive</h2>
+  <p>Entre com a conta Microsoft dona do OneDrive para a app ler e gravar o vault.</p>
+  <a class="btn primary" href="/auth/login">Conectar OneDrive</a>
+</section>
+
+{% elif not is_owner %}
+<section class="panel">
+  <p>O OneDrive está conectado à conta <strong>{{ owner }}</strong>. Só essa conta escolhe a pasta do vault.</p>
+  {% if not ready %}<p class="muted">Peça para essa conta entrar e escolher a pasta.</p>{% endif %}
+</section>
+
+{% elif env_path %}
+<section class="panel">
+  <p>A pasta do vault vem da variável <code>ONEDRIVE_VAULT_PATH</code>: <strong>{{ env_path }}</strong>.</p>
+  {% if location %}<p class="muted">Em uso: {{ location.path }}</p>{% else %}<p class="muted">Aguardando a primeira sincronização.</p>{% endif %}
+</section>
+
+{% else %}
+{% if error %}<p class="flash warn">{{ error }}</p>{% endif %}
+{% if location %}<p class="muted">Em uso agora: <strong>{{ location.path }}</strong></p>{% endif %}
+{% if current %}
+<section class="panel picker">
+  <nav class="crumbs" aria-label="Pasta atual">
+    <a href="/configurar">OneDrive</a>
+    {% if current.path %}<span aria-hidden="true">/</span> <span>{{ current.path }}</span>{% endif %}
+  </nav>
+  {% if current.path %}
+  <a class="folder up" href="/configurar{% if current.parent_id %}?pasta={{ current.parent_id }}{% endif %}">⬆️ Voltar</a>
+  {% endif %}
+  <ul class="folders">
+    {% for f in folders %}
+    <li><a class="folder" href="/configurar?pasta={{ f.id }}">📁 {{ f.name }}</a></li>
+    {% else %}
+    <li class="muted">Nenhuma subpasta.</li>
+    {% endfor %}
+  </ul>
+  {% if current.path %}
+  <form method="post" action="/configurar/vault" class="stack">
+    <input type="hidden" name="item_id" value="{{ current.id }}">
+    <p class="muted">A app vai ler e gravar notas em <strong>{{ current.path }}</strong>. Nada é apagado: o que for removido vai para <code>_sistema/lixeira/</code>.</p>
+    <button class="btn primary" type="submit">Usar esta pasta</button>
+  </form>
+  {% else %}
+  <p class="muted">Abra a pasta do vault para escolhê-la.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endif %}
+</div>
+{% endblock %}

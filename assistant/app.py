@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
+import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -13,6 +14,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from .auth.microsoft import MicrosoftAuth
 from .auth.sessions import LoginRequired
 from .checkin.service import CheckinService
 from .config import Settings, get_settings
@@ -21,34 +23,69 @@ from .index.indexer import Indexer
 from .reminders.engine import ReminderEngine
 from .reminders.push import PushSender
 from .runtime import Runtime
-from .storage.base import Storage
+from .storage.base import NotConnected, Storage, StorageError
 from .tasks.indexing import make_task_handler
 from .tasks.service import TaskService
 from .vault.service import Vault
-from .web.routes import router
+from .web.auth_routes import router as auth_router
+from .web.routes import SetupRequired, router
 from .web.task_routes import router as task_router
 
 log = logging.getLogger(__name__)
 
 
-def build_storage(settings: Settings) -> Storage:
+def build_auth(settings: Settings, db: Database, app_factory=None) -> MicrosoftAuth | None:
+    if not settings.microsoft_enabled:
+        return None
+    return MicrosoftAuth(
+        db,
+        client_id=settings.ms_client_id,
+        client_secret=settings.ms_client_secret,
+        authority=settings.ms_authority,
+        encryption_key=settings.encryption_key,
+        redirect_uri=settings.redirect_uri,
+        app_factory=app_factory,
+    )
+
+
+def build_storage(settings: Settings, db: Database, auth: MicrosoftAuth | None, http=None):
     if settings.storage == "local":
         from .storage.local import LocalStorage
 
         return LocalStorage(settings.local_vault_path)
-    raise NotImplementedError("STORAGE=onedrive ainda não implementado")
+    from .storage.graph import GraphClient
+    from .storage.onedrive import OneDriveStorage
+
+    assert auth is not None  # enforced by Settings validation
+    return OneDriveStorage(db, GraphClient(auth.access_token, http=http), settings.mirror_dir)
 
 
 class Services:
-    """Everything the app needs, built once. Also used by the CLI."""
+    """Everything the app needs, built once. Also used by the CLI.
 
-    def __init__(self, settings: Settings, environ: dict[str, str] | None = None):
+    `graph_http` and `auth_app_factory` let tests replace Graph and msal.
+    """
+
+    def __init__(
+        self,
+        settings: Settings,
+        environ: dict[str, str] | None = None,
+        *,
+        graph_http=None,
+        auth_app_factory=None,
+    ):
         self.settings = settings
         self.db = Database(settings.db_path)
         self.db.migrate()
-        self.storage = build_storage(settings)
+        self.auth = build_auth(settings, self.db, auth_app_factory)
+        self.storage: Storage = build_storage(settings, self.db, self.auth, graph_http)
         self.runtime = Runtime(self.storage, environ)
-        self.runtime.reload()
+        self._runtime_loaded = False
+        self._sync_lock = threading.Lock()
+        self.first_sync_running = False
+        self.connection_problem: str | None = None
+        if self.storage_ready:
+            self._load_runtime()
         self.indexer = Indexer(self.db, self.storage, self.runtime)
         handler, remove = make_task_handler(self.runtime)
         self.indexer.type_handlers["tarefa"] = handler
@@ -62,14 +99,88 @@ class Services:
         self.reminders = ReminderEngine(self.db, self.runtime, self.push, self.checkins)
         self._last_sync: float = 0.0
 
-    def sync_once(self) -> int:
+    # ---- storage state -------------------------------------------------------
+
+    @property
+    def remote(self) -> bool:
+        return self.settings.storage == "onedrive"
+
+    @property
+    def storage_ready(self) -> bool:
+        """Local storage always is; OneDrive needs a connected account and a vault folder."""
+        if not self.remote:
+            return True
+        return self.auth is not None and self.auth.connected and self.storage.location() is not None
+
+    def _load_runtime(self) -> None:
         try:
+            self.runtime.reload()
+            self._runtime_loaded = True
+        except StorageError as exc:
+            log.warning("could not load vault configuration: %s", type(exc).__name__)
+
+    def ensure_vault(self) -> None:
+        """Apply ONEDRIVE_VAULT_PATH when set and different from the current folder."""
+        wanted = self.settings.onedrive_vault_path.strip().strip("/")
+        if not (self.remote and wanted and self.auth and self.auth.connected):
+            return
+        loc = self.storage.location()
+        if loc is not None and loc.path.lower() == wanted.lower():
+            return
+        drive_id = self.storage.my_drive_id()
+        folder = self.storage.folder_by_path(drive_id, wanted)
+        self.connect_vault(drive_id, folder.id, folder.path)
+
+    def connect_vault(self, drive_id: str, item_id: str, path: str) -> None:
+        """Use another OneDrive folder as the vault: forget the old index and mirror."""
+        log.info("vault folder set to %s", path)
+        self.storage.configure(drive_id, item_id, path)
+        self.indexer.clear()
+        self._runtime_loaded = False
+
+    def start_background_sync(self) -> None:
+        self.first_sync_running = True
+        threading.Thread(target=self.sync_once, name="first-sync", daemon=True).start()
+
+    # ---- jobs ------------------------------------------------------------------
+
+    def sync_once(self) -> int:
+        with self._sync_lock:
+            return self._sync()
+
+    def _sync(self) -> int:
+        if self.remote:
+            try:
+                self.ensure_vault()
+            except StorageError as exc:
+                self._record_sync(0, f"{type(exc).__name__}: {exc}")
+                return 0
+        if not self.storage_ready:
+            return 0
+        # First download of a OneDrive vault: Hoje says so while it runs.
+        self.first_sync_running = self.remote and (
+            self.db.query_one("SELECT 1 FROM sync_state WHERE id = 1 AND delta_link IS NOT NULL")
+            is None
+        )
+        try:
+            if not self._runtime_loaded:
+                self._load_runtime()
             n = self.indexer.sync()
             self.tasks.ensure_ids()
             error = None
+            self.connection_problem = None
+        except NotConnected as exc:
+            n, error = 0, str(exc)
+            self.connection_problem = str(exc)
         except Exception as exc:  # keep the loop alive; show the error on Atenção
             log.exception("sync failed")
             n, error = 0, f"{type(exc).__name__}: {exc}"
+        finally:
+            self.first_sync_running = False
+        self._record_sync(n, error)
+        return n
+
+    def _record_sync(self, n: int, error: str | None) -> None:
         now = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.db.execute(
             "INSERT INTO sync_state (id, last_sync, last_error) VALUES (1, ?, ?)"
@@ -77,7 +188,6 @@ class Services:
             " last_error = excluded.last_error",
             (now, error),
         )
-        return n
 
     def sync_if_due(self) -> None:
         """Called every few seconds; syncs at the vault's configured interval."""
@@ -106,9 +216,14 @@ def start_scheduler(services: Services):
     return scheduler
 
 
-def create_app(settings: Settings | None = None, *, background_jobs: bool = True) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    background_jobs: bool = True,
+    services: Services | None = None,
+) -> FastAPI:
     settings = settings or get_settings()
-    services = Services(settings)
+    services = services or Services(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -129,8 +244,13 @@ def create_app(settings: Settings | None = None, *, background_jobs: bool = True
     async def _login_required(request: Request, exc: LoginRequired):
         return RedirectResponse("/login", status_code=303)
 
+    @app.exception_handler(SetupRequired)
+    async def _setup_required(request: Request, exc: SetupRequired):
+        return RedirectResponse("/configurar", status_code=303)
+
     static_dir = Path(__file__).parent / "web" / "static"
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
     app.include_router(router)
+    app.include_router(auth_router)
     app.include_router(task_router)
     return app

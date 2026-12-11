@@ -6,7 +6,7 @@ A personal assistant that runs as a PWA on your phone and uses a markdown vault
 - **Daily check-ins** by touch, with forms generated from a JSON schema in the vault.
 - **Habit dashboards**: streaks, 8-week maps, 30-day trends.
 - **Tasks and nagging reminders** with web push (one-off, recurring, waiting-for).
-- *(in progress)* **OneDrive** storage and Microsoft sign-in.
+- **OneDrive** storage and Microsoft sign-in (the vault stays editable in Obsidian).
 - *(in progress)* An **MCP server** so AI assistants (Claude, Codex…) can read and
   manage the vault, tasks and reminders.
 
@@ -34,6 +34,7 @@ writes check-ins to the vault.
 ```
 vault (local folder or OneDrive)
    └─ storage/   one interface: list changes, read, write with version check, move
+                 (OneDrive: Graph delta, eTag/If-Match, local mirror of text files)
         └─ index/    SQLite: files, full-text search, check-ins, problems
         └─ vault/    the single write path: version check, reindex, audit log, trash
              └─ checkin/  schema → form → daily file merge; habit stats
@@ -87,6 +88,35 @@ uv run python -m assistant vapid-keys   # prints VAPID_PUBLIC_KEY / VAPID_PRIVAT
 Put them in `.env`, set `BASE_URL`, then enable notifications in *Ajustes*. To
 test on a phone through a temporary tunnel, set `DEV_LOGIN_CODE` so the dev login
 is not open to anyone holding the URL, and use the example vault.
+
+## OneDrive and Microsoft sign-in
+
+1. Register an app in Microsoft Entra (Azure portal → App registrations) with
+   **Personal Microsoft accounts only**, a **Web** redirect URI
+   `<BASE_URL>/auth/callback` (add `http://localhost:8000/auth/callback` for local
+   runs), delegated Microsoft Graph permissions `Files.ReadWrite`,
+   `offline_access` and `User.Read`, and a client secret.
+2. Generate the secrets: `uv run python -m assistant secrets`.
+3. In `.env`: `STORAGE=onedrive`, `DEV_MODE=false`, `MS_CLIENT_ID`,
+   `MS_CLIENT_SECRET`, `ALLOWED_USERS` (your Microsoft e-mail), `ENCRYPTION_KEY`
+   and `SESSION_SECRET`.
+4. Start the app, choose "Entrar com Microsoft", then pick the vault folder.
+
+The first allowed account to sign in owns the OneDrive connection; its tokens are
+stored encrypted in SQLite. The vault folder can also be fixed with
+`ONEDRIVE_VAULT_PATH` (e.g. `Documentos/MyVault`). A deployment serves one vault.
+
+## Deploy (Railway or any container host)
+
+The `Dockerfile` runs the app on `$PORT`. Requirements:
+
+- **One replica**: reminders and sync run inside the process.
+- A **volume at `/data`** with `DATA_DIR=/data` (SQLite index, tokens, mirror).
+- HTTPS (push notifications need it); health check on `/health`.
+- Environment: the variables in [`.env.example`](.env.example), with
+  `BASE_URL=https://<your domain>`, `STORAGE=onedrive` and `DEV_MODE=false`.
+
+Losing the volume loses no notes: sign in again, pick the folder, re-enable push.
 
 ## Configuration
 

@@ -39,10 +39,16 @@ templates.env.filters["tojson_attr"] = lambda v: json.dumps(v, ensure_ascii=Fals
 router = APIRouter()
 
 
+class SetupRequired(Exception):
+    """OneDrive not connected or no vault folder chosen: redirect to /configurar."""
+
+
 def page_user(request: Request) -> dict:
     user = current_user(request)
     if user is None:
         raise LoginRequired()
+    if not request.app.state.services.storage_ready:
+        raise SetupRequired()
     return user
 
 
@@ -50,6 +56,8 @@ def api_user(request: Request) -> dict:
     user = current_user(request)
     if user is None:
         raise HTTPException(status_code=401, detail="sessão expirada, entre de novo")
+    if not request.app.state.services.storage_ready:
+        raise HTTPException(status_code=503, detail="OneDrive ainda não conectado")
     return user
 
 
@@ -75,12 +83,19 @@ def health() -> dict:
 def login_page(request: Request):
     if current_user(request):
         return RedirectResponse("/", status_code=303)
+    return login_render(request)
+
+
+def login_render(request: Request, error: str | None = None, status_code: int = 200):
     settings = request.app.state.settings
     return render(
         request,
         "login.html",
+        status_code=status_code,
         dev_mode=settings.dev_mode,
         dev_code=bool(settings.dev_login_code),
+        ms_enabled=settings.microsoft_enabled,
+        error=error,
         nav=None,
     )
 
@@ -93,15 +108,7 @@ async def login_dev(request: Request):
     if settings.dev_login_code:
         code = (await request.form()).get("code", "")
         if not secrets.compare_digest(str(code), settings.dev_login_code):
-            return render(
-                request,
-                "login.html",
-                status_code=403,
-                dev_mode=True,
-                dev_code=True,
-                error="Código incorreto.",
-                nav=None,
-            )
+            return login_render(request, "Código incorreto.", 403)
     db = request.app.state.db
     upsert_user(db, DEV_USER["id"], DEV_USER["email"], DEV_USER["name"])
     token = create_session(db, DEV_USER["id"], request.headers.get("user-agent"))
@@ -154,6 +161,8 @@ def today_page(request: Request):
         waiting=tasks.list("waiting"),
         saved=request.query_params.get("salvo"),
         schema_ok=schema is not None,
+        first_sync=request.app.state.services.first_sync_running,
+        connection_problem=request.app.state.services.connection_problem,
     )
 
 
@@ -262,12 +271,17 @@ def settings_page(request: Request):
     devices = services.db.query(
         "SELECT endpoint, device, created_at FROM push_subscriptions ORDER BY created_at"
     )
+    location = services.storage.location() if services.remote else None
     return render(
         request,
         "configuracoes.html",
         user=user,
         push_enabled=services.push.enabled,
         devices=devices,
+        remote=services.remote,
+        location=location,
+        owner=services.auth.owner_email() if services.auth else None,
+        vault_from_env=bool(services.settings.onedrive_vault_path),
     )
 
 

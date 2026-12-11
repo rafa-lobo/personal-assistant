@@ -25,6 +25,14 @@ class Settings(BaseSettings):
     session_secret: str = ""
     allowed_users: str = ""
     dev_login_code: str = ""
+    # Microsoft sign-in and OneDrive (one Entra app registration)
+    ms_client_id: str = ""
+    ms_client_secret: str = ""
+    ms_authority: str = "https://login.microsoftonline.com/consumers"
+    encryption_key: str = ""
+    # Optional: drive-relative vault folder ("Documentos/MyVault"). When unset,
+    # the folder is chosen in the app after the first sign-in.
+    onedrive_vault_path: str = ""
     vapid_public_key: str = ""
     vapid_private_key: str = ""
     vapid_subject: str = ""
@@ -41,6 +49,18 @@ class Settings(BaseSettings):
     def db_path(self) -> Path:
         return self.data_dir / "assistant.db"
 
+    @property
+    def mirror_dir(self) -> Path:
+        return self.data_dir / "espelho"
+
+    @property
+    def microsoft_enabled(self) -> bool:
+        return bool(self.ms_client_id and self.ms_client_secret)
+
+    @property
+    def redirect_uri(self) -> str:
+        return self.base_url.rstrip("/") + "/auth/callback"
+
     @model_validator(mode="after")
     def _check(self) -> Settings:
         if self.dev_mode and self.storage != "local":
@@ -49,6 +69,25 @@ class Settings(BaseSettings):
             raise ValueError("LOCAL_VAULT_PATH is required when STORAGE=local")
         if not self.dev_mode and not self.session_secret:
             raise ValueError("SESSION_SECRET is required outside DEV_MODE")
+        if not self.dev_mode and not self.microsoft_enabled:
+            raise ValueError("MS_CLIENT_ID and MS_CLIENT_SECRET are required outside DEV_MODE")
+        if self.microsoft_enabled and not self.allowed_user_list:
+            raise ValueError("ALLOWED_USERS is required with Microsoft sign-in")
+        if self.storage == "onedrive":
+            if not self.microsoft_enabled:
+                raise ValueError("STORAGE=onedrive requires MS_CLIENT_ID and MS_CLIENT_SECRET")
+            if not self.encryption_key:
+                raise ValueError("STORAGE=onedrive requires ENCRYPTION_KEY")
+        if self.encryption_key:
+            from cryptography.fernet import Fernet
+
+            try:
+                Fernet(self.encryption_key.encode())
+            except ValueError as exc:
+                raise ValueError(
+                    "ENCRYPTION_KEY is not a valid Fernet key"
+                    " (generate one with: python -m assistant secrets)"
+                ) from exc
         return self
 
 

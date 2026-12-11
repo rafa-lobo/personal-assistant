@@ -32,6 +32,9 @@ def cmd_reindex(args: argparse.Namespace) -> int:
     from .config import get_settings
 
     services = Services(get_settings())
+    if not services.storage_ready:
+        print("OneDrive not connected yet: sign in and choose the vault folder in the app first.")
+        return 1
     counts = services.indexer.reindex_all()
     for table, n in counts.items():
         print(f"{table}: {n}")
@@ -148,6 +151,24 @@ def cmd_vapid_keys(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_secrets(args: argparse.Namespace) -> int:
+    """Fresh values for every secret the deployment needs, as .env lines."""
+    import secrets
+
+    from cryptography.fernet import Fernet
+
+    from .reminders.push import generate_vapid_keys
+
+    public, private = generate_vapid_keys()
+    print("# Generated secrets: keep them out of git and out of chats.")
+    print(f"SESSION_SECRET={secrets.token_urlsafe(32)}")
+    print(f"ENCRYPTION_KEY={Fernet.generate_key().decode()}")
+    print(f"VAPID_PUBLIC_KEY={public}")
+    print(f"VAPID_PRIVATE_KEY={private}")
+    print("VAPID_SUBJECT=mailto:<your e-mail>")
+    return 0
+
+
 def _show(data: dict, key: str) -> str:
     if key not in data:
         return "ausente"
@@ -178,6 +199,9 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("vapid-keys", help="generate a VAPID key pair for web push")
     p.set_defaults(func=cmd_vapid_keys)
+
+    p = sub.add_parser("secrets", help="generate SESSION_SECRET, ENCRYPTION_KEY and VAPID keys")
+    p.set_defaults(func=cmd_secrets)
 
     args = parser.parse_args(argv)
     return args.func(args)

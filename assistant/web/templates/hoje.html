@@ -9,6 +9,12 @@
   </div>
   <a class="fab" href="/tarefas/nova" aria-label="Nova tarefa"><span class="fab-plus" aria-hidden="true">+</span><span class="fab-label">Nova tarefa</span></a>
 </header>
+{% if connection_problem %}
+<p class="flash warn">{{ connection_problem }} <a href="/auth/login">Entrar de novo</a></p>
+{% endif %}
+{% if first_sync %}
+<p class="flash ok">Baixando o vault do OneDrive… os dados aparecem em instantes. <a href="/">Atualizar</a></p>
+{% endif %}
 {% if problem_count %}
 <p class="flash warn"><a href="/atencao">⚠️ {{ problem_count }} {{ "arquivo precisa" if problem_count == 1 else "arquivos precisam" }} de atenção</a></p>
 {% endif %}

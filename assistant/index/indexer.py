@@ -47,7 +47,16 @@ class Indexer:
         """Apply storage changes since the last call. Returns the number applied."""
         changes = self.storage.changes()
         self.apply_changes(changes)
+        ack = getattr(self.storage, "ack", None)  # remote storage re-delivers unacked changes
+        if ack is not None:
+            ack(changes)
         return len(changes)
+
+    def clear(self) -> None:
+        """Forget the whole index (used when the vault folder changes)."""
+        with self.db.connect() as conn:
+            for table in INDEX_TABLES:
+                conn.execute(f"DELETE FROM {table}")
 
     def apply_changes(self, changes: list[Change]) -> None:
         watched = self.runtime.watched_paths()
@@ -73,6 +82,9 @@ class Indexer:
         for meta in metas:
             if not is_ignored(meta.path):
                 self.index(meta, reload_runtime=False)
+        mark = getattr(self.storage, "mark_indexed", None)
+        if mark is not None:
+            mark(metas)
         with self.db.connect() as conn:
             self._record_runtime_problems(conn)
         self.refresh_conflicts()

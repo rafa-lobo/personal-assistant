@@ -35,6 +35,24 @@
 </section>
 
 <section class="panel">
+  <h2 class="section-title">Vault</h2>
+  {% if remote %}
+  <p>OneDrive · <strong>{{ location.path if location else '—' }}</strong></p>
+  {% if owner %}<p class="muted">Conta do OneDrive: {{ owner }}</p>{% endif %}
+  <div class="row-actions">
+    {% if vault_from_env %}
+    <p class="muted">A pasta vem da variável <code>ONEDRIVE_VAULT_PATH</code>.</p>
+    {% elif owner == user.email %}
+    <a class="btn" href="/configurar">Trocar pasta</a>
+    {% endif %}
+    <a class="btn" href="/auth/login">Reconectar conta</a>
+  </div>
+  {% else %}
+  <p>Pasta local no servidor.</p>
+  {% endif %}
+</section>
+
+<section class="panel">
   <h2 class="section-title">Conta</h2>
   <p>Conectado como <strong>{{ user.name or user.email }}</strong></p>
   <p class="muted">{{ user.email }}</p>

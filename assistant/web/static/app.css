@@ -394,3 +394,14 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
   .tabbar > a:hover, .more-sheet > a:hover, .more-btn:hover { color: var(--text); }
   .fab:hover { filter: brightness(1.08); }
 }
+
+/* OneDrive setup and Ajustes */
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.crumbs { font-size: 0.9rem; color: var(--text-2); margin-bottom: 10px; overflow-wrap: anywhere; }
+.folders { list-style: none; padding: 0; margin: 0 0 14px; display: grid; gap: 4px; }
+.folder {
+  display: block; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+  color: var(--text); text-decoration: none; background: var(--bg);
+}
+.folder.up { margin-bottom: 8px; border-style: dashed; }
+@media (hover: hover) { .folder:hover { border-color: var(--accent); } }
