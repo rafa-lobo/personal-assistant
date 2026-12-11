@@ -116,6 +116,10 @@ The `Dockerfile` runs the app on `$PORT`. Requirements:
 - Environment: the variables in [`.env.example`](.env.example), with
   `BASE_URL=https://<your domain>`, `STORAGE=onedrive` and `DEV_MODE=false`.
 
+On Railway, `railway.toml` sets the build and health check; add the variable
+`RAILWAY_RUN_UID=0` (Railway mounts volumes as root) and the redirect URI
+`https://<domain>/auth/callback` in Entra.
+
 Losing the volume loses no notes: sign in again, pick the folder, re-enable push.
 
 ## Configuration

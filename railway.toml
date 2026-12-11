@@ -1,0 +1,10 @@
+# Railway: build from the Dockerfile, one replica (the scheduler runs in-process).
+# Also set the variable RAILWAY_RUN_UID=0: Railway mounts volumes as root.
+[build]
+builder = "DOCKERFILE"
+
+[deploy]
+numReplicas = 1
+healthcheckPath = "/health"
+healthcheckTimeout = 120
+restartPolicyType = "ON_FAILURE"
