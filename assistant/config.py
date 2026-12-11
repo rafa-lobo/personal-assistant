@@ -84,6 +84,12 @@ class Settings(BaseSettings):
                 raise ValueError("STORAGE=onedrive requires MS_CLIENT_ID and MS_CLIENT_SECRET")
             if not self.encryption_key:
                 raise ValueError("STORAGE=onedrive requires ENCRYPTION_KEY")
+        volume = os.environ.get("RAILWAY_VOLUME_MOUNT_PATH")
+        if volume and not self.data_dir.resolve().is_relative_to(Path(volume).resolve()):
+            raise ValueError(
+                f"DATA_DIR ({self.data_dir}) is outside the Railway volume ({volume}),"
+                f" so the database would be lost on every deploy. Set DATA_DIR={volume}"
+            )
         if self.encryption_key:
             from cryptography.fernet import Fernet
 

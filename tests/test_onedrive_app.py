@@ -212,3 +212,11 @@ def test_settings_require_microsoft_outside_dev(tmp_path):
             allowed_users="a@b.c",
             encryption_key="not-a-key",
         )
+
+
+def test_data_dir_must_be_on_the_railway_volume(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAILWAY_VOLUME_MOUNT_PATH", str(tmp_path / "vol"))
+    common = dict(_env_file=None, storage="local", local_vault_path=tmp_path, dev_mode=True)
+    with pytest.raises(ValueError, match="outside the Railway volume"):
+        Settings(data_dir=tmp_path / "app" / "data", **common)
+    Settings(data_dir=tmp_path / "vol", **common)
