@@ -9,6 +9,19 @@ from .model import format_when
 from .schedule import due_moment
 
 
+def _held_before(conn: sqlite3.Connection, task_id: str) -> str | None:
+    """During a full reindex: the path that held this id before it started."""
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_temp_master WHERE name = 'previous_task_ids'"
+    ).fetchone()
+    if not exists:
+        return None
+    row = conn.execute(
+        "SELECT path FROM temp.previous_task_ids WHERE id = ?", (task_id,)
+    ).fetchone()
+    return row[0] if row else None
+
+
 def make_task_handler(runtime: Runtime):
     def handler(conn: sqlite3.Connection, path: str, fm: dict) -> list[str]:
         task, errors = runtime.task_validator.validate(path, fm)
@@ -20,7 +33,10 @@ def make_task_handler(runtime: Runtime):
             other = conn.execute(
                 "SELECT path FROM tasks WHERE id = ? AND path != ?", (task_id, path)
             ).fetchone()
-            if other:
+            if other and _held_before(conn, task_id) == path:
+                # Full reindex: this file had the id and a copy was indexed first.
+                conn.execute("UPDATE tasks SET id = NULL WHERE path = ?", (other[0],))
+            elif other:
                 # A copied file: the app gives this one a new id on the next sync.
                 warnings.append(f"id repetido ({task_id}) com {other[0]}; um novo id será gravado")
                 task_id = None

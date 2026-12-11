@@ -80,6 +80,13 @@ class Indexer:
 
     def reindex_all(self) -> dict[str, int]:
         with self.db.connect() as conn:
+            # Who held each task id, so a copy indexed first cannot take it over
+            # (see tasks.indexing). Temp table: lives on this thread's connection.
+            conn.execute("CREATE TEMP TABLE IF NOT EXISTS previous_task_ids (path TEXT, id TEXT)")
+            conn.execute("DELETE FROM temp.previous_task_ids")
+            conn.execute(
+                "INSERT INTO temp.previous_task_ids SELECT path, id FROM tasks WHERE id IS NOT NULL"
+            )
             for table in INDEX_TABLES:
                 conn.execute(f"DELETE FROM {table}")
         self.runtime.reload()
@@ -88,6 +95,8 @@ class Indexer:
         for meta in metas:
             if not is_ignored(meta.path):
                 self.index(meta, reload_runtime=False)
+        with self.db.connect() as conn:
+            conn.execute("DROP TABLE IF EXISTS temp.previous_task_ids")
         mark = getattr(self.storage, "mark_indexed", None)
         if mark is not None:
             mark(metas)

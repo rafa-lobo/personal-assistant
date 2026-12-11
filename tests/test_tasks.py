@@ -275,3 +275,19 @@ def test_list_filters(services):
     assert "Check-in matinal" not in {t["title"] for t in svc.list("all") if t["form"] is None}
     with pytest.raises(TaskError):
         svc.list("nada")
+
+
+def test_copied_task_gets_a_new_id_and_reindex_keeps_the_original(services, vault_dir):
+    inbox = vault_dir / "0. Inbox" / "Tarefas"
+    original = inbox / "Ligar para a assistência técnica.md"
+    copy = inbox / "A cópia.md"  # sorts before the original
+    copy.write_text(original.read_text(encoding="utf-8"), encoding="utf-8")
+    services.sync_once()
+    assert "id: l1g4r4st" in original.read_text(encoding="utf-8")
+    assert "id: l1g4r4st" not in copy.read_text(encoding="utf-8")
+
+    copy.write_text(original.read_text(encoding="utf-8"), encoding="utf-8")
+    services.indexer.reindex_all()
+    services.sync_once()
+    assert "id: l1g4r4st" in original.read_text(encoding="utf-8")
+    assert "id: l1g4r4st" not in copy.read_text(encoding="utf-8")
