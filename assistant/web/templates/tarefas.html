@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "_tasks.html" import task_item %}
+{% block title %}Tarefas · Assistente{% endblock %}
+{% block content %}
+<header class="head head-row">
+  <h1>Tarefas</h1>
+  <a class="btn primary" href="/tarefas/nova">+ Nova</a>
+</header>
+{% if msg %}<p class="flash ok">{{ msg }}</p>{% endif %}
+<nav class="chips" aria-label="Filtros">
+  {% for key, (label, _) in filters.items() %}
+  <a class="chip" href="/tarefas?f={{ key }}" {% if key == current %}aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+{% set ns = namespace(total=0) %}
+{% for title, items in groups %}
+  {% set ns.total = ns.total + items|length %}
+  {% if items %}
+  <section>
+    {% if title and groups|length > 1 %}<h2 class="section-title">{{ title }}</h2>{% endif %}
+    <ul class="tasks">{% for t in items %}{{ task_item(t, today, actions=(current != 'feitas')) }}{% endfor %}</ul>
+  </section>
+  {% endif %}
+{% endfor %}
+{% if ns.total == 0 %}<p class="muted">Nenhuma tarefa aqui.</p>{% endif %}
+{% endblock %}

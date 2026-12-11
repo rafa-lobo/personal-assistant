@@ -138,6 +138,16 @@ def cmd_check_daily(args: argparse.Namespace) -> int:
     return 1 if failures else 0
 
 
+def cmd_vapid_keys(args: argparse.Namespace) -> int:
+    from .reminders.push import generate_vapid_keys
+
+    public, private = generate_vapid_keys()
+    print(f"VAPID_PUBLIC_KEY={public}")
+    print(f"VAPID_PRIVATE_KEY={private}")
+    print("VAPID_SUBJECT=mailto:<your e-mail>")
+    return 0
+
+
 def _show(data: dict, key: str) -> str:
     if key not in data:
         return "ausente"
@@ -165,6 +175,9 @@ def main(argv: list[str] | None = None) -> int:
         help="also check that re-submitting each completed check-in changes nothing",
     )
     p.set_defaults(func=cmd_check_daily)
+
+    p = sub.add_parser("vapid-keys", help="generate a VAPID key pair for web push")
+    p.set_defaults(func=cmd_vapid_keys)
 
     args = parser.parse_args(argv)
     return args.func(args)

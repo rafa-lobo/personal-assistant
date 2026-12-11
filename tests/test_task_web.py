@@ -1,0 +1,214 @@
+import pytest
+
+from assistant.config import Settings
+from assistant.reminders.push import generate_vapid_keys
+from assistant.vault.frontmatter import Document
+
+
+def test_task_pages_render(logged_client):
+    for url in [
+        "/tarefas",
+        "/tarefas?f=proximas",
+        "/tarefas?f=aguardando",
+        "/tarefas?f=recorrentes",
+        "/tarefas?f=feitas",
+        "/tarefas/nova",
+        "/t/rg7pl4nt",
+        "/t/rg7pl4nt/editar",
+        "/t/m4rc3nar",
+    ]:
+        r = logged_client.get(url)
+        assert r.status_code == 200, url
+    page = logged_client.get("/t/rg7pl4nt").text
+    assert "toda qua, sáb" in page and "Casa" in page
+    assert logged_client.get("/t/naoexiste").status_code == 404
+    r = logged_client.get("/t/chkmatin", follow_redirects=False)  # routine -> check-in form
+    assert r.status_code == 303 and r.headers["location"] == "/checkin?t=matinal"
+    assert "Orçamento da marcenaria" in logged_client.get("/tarefas?f=aguardando").text
+
+
+def test_create_and_edit_task_via_form(logged_client, vault_dir):
+    r = logged_client.post(
+        "/tarefas/nova",
+        data={
+            "titulo": "Limpar a casa",
+            "data": "2026-12-12",
+            "hora": "",
+            "repeticao": "semanal",
+            "dias": ["FR"],
+            "onde": "area:[[2. Areas/Casa/_Casa|Casa]]",
+            "insistir": "2 horas",
+            "insistir_max": "2",
+            "descricao": "Cozinha e banheiros.",
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    task_id = r.headers["location"].split("/")[2].split("?")[0]
+    path = vault_dir / "2. Areas/Casa/Tarefas/Limpar a casa.md"
+    fm = Document.parse(path.read_text()).data()
+    assert fm["repetir"] == "FREQ=WEEKLY;BYDAY=FR" and fm["modo"] == "recorrente"
+    assert fm["insistir"] == "2 horas" and fm["insistir_max"] == 2 and fm["id"] == task_id
+    edit = logged_client.get(f"/t/{task_id}/editar").text
+    assert 'value="FR" checked' in edit
+    r = logged_client.post(
+        f"/t/{task_id}/editar",
+        data={
+            "titulo": "Limpar a casa",
+            "data": "2026-12-12",
+            "hora": "18:00",
+            "repeticao": "mensal_ultimo",
+            "ultimo_dia": "SU",
+            "onde": "",
+            "insistir": "",
+            "descricao": "Só a cozinha.",
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    doc = Document.parse(path.read_text())
+    fm = doc.data()
+    assert fm["repetir"] == "FREQ=MONTHLY;BYDAY=-1SU" and fm["quando"] == "2026-12-12 18:00"
+    assert "area" not in fm and "insistir" not in fm
+    assert doc.body.startswith("Só a cozinha.\n\n## Histórico")
+
+
+def test_form_validation_errors(logged_client):
+    r = logged_client.post("/tarefas/nova", data={"titulo": "", "repeticao": "semanal"})
+    assert r.status_code == 422
+    assert "informe o título" in r.text and "escolha pelo menos um dia" in r.text
+
+
+def test_htmx_and_form_actions(logged_client, vault_dir):
+    r = logged_client.post(
+        "/t/l1g4r4st/acao", data={"action": "done"}, headers={"HX-Request": "true"}
+    )
+    assert r.status_code == 200 and "Concluída" in r.text
+    r = logged_client.post(
+        "/t/l1g4r4st/acao", data={"action": "done"}, headers={"HX-Request": "true"}
+    )
+    assert "já está" in r.text  # error fragment, not an exception
+    r = logged_client.post(
+        "/t/rg7pl4nt/acao",
+        data={"action": "cancel", "reason": "vendi as plantas"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and "msg=" in r.headers["location"]
+    fm = Document.parse(
+        (vault_dir / "2. Areas/Casa/Tarefas/Regar as plantas.md").read_text()
+    ).data()
+    assert fm["status"] == "cancelada"
+
+
+def test_api_action_from_notification(logged_client, vault_dir):
+    r = logged_client.post("/api/tasks/m4rc3nar/action", json={"action": "still_waiting"})
+    assert r.status_code == 200 and r.json()["ok"]
+    r = logged_client.post("/api/tasks/m4rc3nar/action", json={"action": "resolved"})
+    assert r.json()["ok"]
+    fm = Document.parse(
+        (
+            vault_dir / "1. Projects/Reforma da cozinha/Tarefas/Orçamento da marcenaria.md"
+        ).read_text()
+    ).data()
+    assert fm["status"] == "feita"
+    assert logged_client.post("/api/tasks/m4rc3nar/action", json={"action": "x"}).status_code == 400
+
+
+def test_api_requires_session(client):
+    assert client.post("/api/tasks/m4rc3nar/action", json={"action": "done"}).status_code == 401
+    assert client.post("/api/push/test").status_code == 401
+
+
+def test_pwa_files(client):
+    sw = client.get("/sw.js")
+    assert sw.status_code == 200 and "notificationclick" in sw.text
+    assert sw.headers["service-worker-allowed"] == "/"
+    manifest = client.get("/manifest.webmanifest").json()
+    assert manifest["display"] == "standalone" and manifest["lang"] == "pt-BR"
+    for icon in manifest["icons"]:
+        assert client.get(icon["src"]).status_code == 200
+
+
+@pytest.fixture
+def push_client(tmp_path, vault_dir, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from assistant.app import create_app
+
+    public, private = generate_vapid_keys()
+    settings = Settings(
+        _env_file=None,
+        storage="local",
+        local_vault_path=vault_dir,
+        data_dir=tmp_path / "d",
+        dev_mode=True,
+        vapid_public_key=public,
+        vapid_private_key=private,
+        vapid_subject="mailto:teste@example.com",
+    )
+    calls = []
+    monkeypatch.setattr("assistant.reminders.push.webpush", lambda **kw: calls.append(kw))
+    with TestClient(create_app(settings, background_jobs=False)) as c:
+        c.post("/login/dev")
+        yield c, calls, public
+
+
+def test_push_subscribe_and_test(push_client):
+    client, calls, public = push_client
+    assert client.get("/api/push/key").json()["key"] == public
+    r = client.post("/api/push/test")
+    assert r.status_code == 400 and "Nenhum aparelho" in r.json()["message"]
+    sub = {
+        "endpoint": "https://push.example/abc",
+        "keys": {"p256dh": "k", "auth": "a"},
+        "device": "Pixel",
+    }
+    assert client.post("/api/push/subscribe", json=sub).json()["ok"]
+    r = client.post("/api/push/test")
+    assert r.status_code == 200 and len(calls) == 1
+    assert calls[0]["vapid_claims"] == {"sub": "mailto:teste@example.com"}
+    assert "Pixel" in client.get("/configuracoes").text
+    client.post("/api/push/unsubscribe", json={"endpoint": sub["endpoint"]})
+    assert client.post("/api/push/test").status_code == 400
+
+
+def test_expired_subscription_is_removed(push_client, monkeypatch):
+    from pywebpush import WebPushException
+
+    client, calls, _ = push_client
+
+    class Gone:
+        status_code = 410
+
+    def boom(**kw):
+        raise WebPushException("gone", response=Gone())
+
+    monkeypatch.setattr("assistant.reminders.push.webpush", boom)
+    client.post(
+        "/api/push/subscribe",
+        json={"endpoint": "https://e/1", "keys": {"p256dh": "k", "auth": "a"}},
+    )
+    assert client.post("/api/push/test").status_code == 400
+    assert "Pixel" not in client.get("/configuracoes").text
+    assert "Aparelhos com notificações" not in client.get("/configuracoes").text
+
+
+def test_dev_login_code(tmp_path, vault_dir):
+    from fastapi.testclient import TestClient
+
+    from assistant.app import create_app
+
+    settings = Settings(
+        _env_file=None,
+        storage="local",
+        local_vault_path=vault_dir,
+        data_dir=tmp_path / "d",
+        dev_mode=True,
+        dev_login_code="s3gredo",
+    )
+    with TestClient(create_app(settings, background_jobs=False)) as c:
+        assert 'name="code"' in c.get("/login").text
+        assert c.post("/login/dev", data={"code": "errado"}).status_code == 403
+        assert c.get("/", follow_redirects=False).status_code == 303
+        c.post("/login/dev", data={"code": "s3gredo"})
+        assert c.get("/", follow_redirects=False).status_code == 200

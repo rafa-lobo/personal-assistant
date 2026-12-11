@@ -4,10 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#2370cd">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
   <title>{% block title %}Assistente{% endblock %}</title>
   <link rel="stylesheet" href="/static/app.css">
   <script defer src="/static/app.js"></script>
   {% block head %}{% endblock %}
+  <script defer src="/static/vendor/htmx.min.js"></script>
   <script defer src="/static/vendor/alpine.min.js"></script>
 </head>
 <body class="{% if nav %}has-nav{% endif %}">
@@ -17,6 +22,7 @@
     <span class="brand">Assistente</span>
     <a href="/" {% if nav == 'hoje' %}aria-current="page"{% endif %}><span class="ico">☀️</span>Hoje</a>
     <a href="/checkin" {% if nav == 'checkin' %}aria-current="page"{% endif %}><span class="ico">✅</span>Check-in</a>
+    <a href="/tarefas" {% if nav == 'tarefas' %}aria-current="page"{% endif %}><span class="ico">📋</span>Tarefas</a>
     <a href="/habitos" {% if nav == 'habitos' %}aria-current="page"{% endif %}><span class="ico">📈</span>Hábitos</a>
     <a href="/atencao" {% if nav == 'atencao' %}aria-current="page"{% endif %}><span class="ico">⚠️</span>Atenção</a>
     <a href="/configuracoes" {% if nav == 'configuracoes' %}aria-current="page"{% endif %}><span class="ico">⚙️</span>Ajustes</a>

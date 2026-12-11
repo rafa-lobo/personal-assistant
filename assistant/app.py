@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import datetime as dt
 import logging
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -18,10 +18,15 @@ from .checkin.service import CheckinService
 from .config import Settings, get_settings
 from .db import Database
 from .index.indexer import Indexer
+from .reminders.engine import ReminderEngine
+from .reminders.push import PushSender
 from .runtime import Runtime
 from .storage.base import Storage
+from .tasks.indexing import make_task_handler
+from .tasks.service import TaskService
 from .vault.service import Vault
 from .web.routes import router
+from .web.task_routes import router as task_router
 
 log = logging.getLogger(__name__)
 
@@ -45,12 +50,22 @@ class Services:
         self.runtime = Runtime(self.storage, environ)
         self.runtime.reload()
         self.indexer = Indexer(self.db, self.storage, self.runtime)
+        handler, remove = make_task_handler(self.runtime)
+        self.indexer.type_handlers["tarefa"] = handler
+        self.indexer.remove_hooks.append(remove)
         self.vault = Vault(self.storage, self.db, self.indexer, self.runtime)
         self.checkins = CheckinService(self.vault)
+        self.tasks = TaskService(self.vault)
+        self.push = PushSender(
+            self.db, settings.vapid_public_key, settings.vapid_private_key, settings.vapid_subject
+        )
+        self.reminders = ReminderEngine(self.db, self.runtime, self.push, self.checkins)
+        self._last_sync: float = 0.0
 
     def sync_once(self) -> int:
         try:
             n = self.indexer.sync()
+            self.tasks.ensure_ids()
             error = None
         except Exception as exc:  # keep the loop alive; show the error on Atenção
             log.exception("sync failed")
@@ -64,33 +79,51 @@ class Services:
         )
         return n
 
+    def sync_if_due(self) -> None:
+        """Called every few seconds; syncs at the vault's configured interval."""
+        interval = int(self.runtime.config.data["sincronizacao"]["intervalo_segundos"])
+        if time.monotonic() - self._last_sync >= max(5, interval):
+            self._last_sync = time.monotonic()
+            self.sync_once()
 
-async def _sync_loop(services: Services) -> None:
-    while True:
-        interval = int(services.runtime.config.data["sincronizacao"]["intervalo_segundos"])
-        await asyncio.sleep(max(5, interval))
-        await asyncio.to_thread(services.sync_once)
+    def run_reminders(self) -> None:
+        try:
+            self.reminders.run()
+        except Exception:
+            log.exception("reminder run failed")
 
 
-def create_app(settings: Settings | None = None, *, background_sync: bool = True) -> FastAPI:
+def start_scheduler(services: Services):
+    """In-process jobs. The service must run as a single replica."""
+    from apscheduler.schedulers.background import BackgroundScheduler
+    from apscheduler.triggers.cron import CronTrigger
+
+    scheduler = BackgroundScheduler(timezone="UTC")
+    opts = {"max_instances": 1, "coalesce": True, "misfire_grace_time": 30}
+    scheduler.add_job(services.sync_if_due, "interval", seconds=5, id="sync", **opts)
+    scheduler.add_job(services.run_reminders, CronTrigger(second=2), id="reminders", **opts)
+    scheduler.start()
+    return scheduler
+
+
+def create_app(settings: Settings | None = None, *, background_jobs: bool = True) -> FastAPI:
     settings = settings or get_settings()
     services = Services(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         await asyncio.to_thread(services.sync_once)
-        task = asyncio.create_task(_sync_loop(services)) if background_sync else None
+        scheduler = start_scheduler(services) if background_jobs else None
         yield
-        if task:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        if scheduler:
+            scheduler.shutdown(wait=False)
 
     app = FastAPI(title="assistant", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.settings = settings
     app.state.services = services
     app.state.db = services.db
     app.state.checkins = services.checkins
+    app.state.tasks = services.tasks
 
     @app.exception_handler(LoginRequired)
     async def _login_required(request: Request, exc: LoginRequired):
@@ -99,4 +132,5 @@ def create_app(settings: Settings | None = None, *, background_sync: bool = True
     static_dir = Path(__file__).parent / "web" / "static"
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
     app.include_router(router)
+    app.include_router(task_router)
     return app

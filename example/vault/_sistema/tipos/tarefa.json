@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "Default schema of the 'tarefa' type. A vault can override it at _sistema/tipos/tarefa.json. Dates are validated after YAML parsing, as text.",
+  "title": "tarefa",
+  "type": "object",
+  "required": ["tipo", "titulo", "status", "modo"],
+  "properties": {
+    "tipo": { "const": "tarefa" },
+    "id": { "type": "string", "pattern": "^[a-z0-9]{8}$" },
+    "titulo": { "type": "string", "minLength": 1 },
+    "status": { "enum": ["aberta", "aguardando", "feita", "cancelada"] },
+    "modo": { "enum": ["unica", "recorrente"] },
+    "quando": {
+      "type": ["string", "null"],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{1,2}:\\d{2})?$"
+    },
+    "lembrar": { "type": ["string", "null"], "pattern": "^\\d{1,2}:\\d{2}$" },
+    "repetir": { "type": ["string", "null"], "minLength": 1 },
+    "intervalo_apos_conclusao": { "type": ["string", "null"] },
+    "insistir": { "type": ["string", "null"] },
+    "insistir_max": { "type": ["integer", "null"], "minimum": 1 },
+    "aguardando_desde": {
+      "type": ["string", "null"],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{1,2}:\\d{2})?$"
+    },
+    "cobrar_em": { "type": ["string", "null"] },
+    "ultima_conclusao": {
+      "type": ["string", "null"],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{1,2}:\\d{2})?$"
+    },
+    "area": { "type": ["string", "null"] },
+    "projeto": { "type": ["string", "null"] },
+    "espaco": { "type": ["string", "null"] },
+    "formulario": { "type": ["string", "null"] },
+    "ignorar_silencio": { "enum": ["sim", "não", true, false, null] },
+    "criada_em": { "type": ["string", "null"] },
+    "criada_por": { "type": ["string", "null"] }
+  }
+}

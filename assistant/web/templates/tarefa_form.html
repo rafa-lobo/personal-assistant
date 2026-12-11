@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% block title %}{% if editing %}Editar tarefa{% else %}Nova tarefa{% endif %} · Assistente{% endblock %}
+{% macro err(name) %}{% if errors.get(name) %}<p class="field-error">{{ errors[name] }}</p>{% endif %}{% endmacro %}
+{% block content %}
+<div class="narrow">
+<header class="head">
+  <p class="muted"><a href="{% if editing %}/t/{{ editing.id }}{% else %}/tarefas{% endif %}">← Voltar</a></p>
+  <h1>{% if editing %}Editar tarefa{% else %}Nova tarefa{% endif %}</h1>
+</header>
+{% if errors.get('geral') %}<p class="flash warn">{{ errors.geral }}</p>{% endif %}
+
+<form method="post" class="task-form" x-data="{ rep: {{ form.repeticao | tojson | forceescape }} }">
+  <label class="field">
+    <span>Título</span>
+    <input type="text" name="titulo" value="{{ form.titulo }}" required autofocus>
+    {{ err('titulo') }}
+  </label>
+
+  <div class="field-row">
+    <label class="field">
+      <span>Data</span>
+      <input type="date" name="data" value="{{ form.data }}">
+      {{ err('data') }}
+    </label>
+    <label class="field">
+      <span>Hora <small class="muted">(opcional)</small></span>
+      <input type="time" name="hora" value="{{ form.hora }}">
+    </label>
+  </div>
+
+  <label class="field">
+    <span>Repetição</span>
+    <select name="repeticao" x-model="rep">
+      {% for value, label in repeat_kinds %}
+      <option value="{{ value }}" {% if value == form.repeticao %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+
+  <fieldset class="field" x-show="rep === 'semanal'" x-cloak>
+    <legend>Dias</legend>
+    <div class="choices">
+      {% for code, label in weekdays %}
+      <label class="check"><input type="checkbox" name="dias" value="{{ code }}" {% if code in form.dias %}checked{% endif %}> {{ label }}</label>
+      {% endfor %}
+    </div>
+    {{ err('dias') }}
+  </fieldset>
+
+  <label class="field" x-show="rep === 'mensal_dia'" x-cloak>
+    <span>Dia do mês</span>
+    <input type="number" name="dia_mes" min="1" max="31" value="{{ form.dia_mes }}" placeholder="igual à data">
+    {{ err('dia_mes') }}
+  </label>
+
+  <label class="field" x-show="rep === 'mensal_ultimo'" x-cloak>
+    <span>Último … do mês</span>
+    <select name="ultimo_dia">
+      {% for code, name in weekday_names.items() %}
+      <option value="{{ code }}" {% if code == form.ultimo_dia %}selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+
+  <div class="field-row" x-show="rep === 'intervalo'" x-cloak>
+    <label class="field">
+      <span>Volta depois de</span>
+      <input type="number" name="intervalo_n" min="1" value="{{ form.intervalo_n }}">
+      {{ err('intervalo_n') }}
+    </label>
+    <label class="field">
+      <span>&nbsp;</span>
+      <select name="intervalo_unidade">
+        {% for value, label in interval_units %}
+        <option value="{{ value }}" {% if value == form.intervalo_unidade %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </div>
+
+  <label class="field" x-show="rep === 'personalizada'" x-cloak>
+    <span>Regra RRULE</span>
+    <input type="text" name="rrule" value="{{ form.rrule }}" placeholder="FREQ=WEEKLY;BYDAY=MO,TH">
+    {{ err('rrule') }}
+  </label>
+
+  <label class="field">
+    <span>Área ou projeto</span>
+    <select name="onde">
+      <option value="">Inbox (sem área)</option>
+      {% for group, options in places %}
+      {% if options %}
+      <optgroup label="{{ group }}">
+        {% for value, label in options %}
+        <option value="{{ value }}" {% if value == form.onde %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </optgroup>
+      {% endif %}
+      {% endfor %}
+    </select>
+  </label>
+
+  <div class="field-row">
+    <label class="field">
+      <span>Insistência</span>
+      <select name="insistir">
+        {% for value, label in nag_choices %}
+        <option value="{{ value }}" {% if value == form.insistir %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="field">
+      <span>Máximo de avisos</span>
+      <input type="number" name="insistir_max" min="1" value="{{ form.insistir_max }}" placeholder="padrão">
+      {{ err('insistir_max') }}
+    </label>
+  </div>
+
+  <label class="field">
+    <span>Descrição</span>
+    <textarea name="descricao" rows="4">{{ form.descricao }}</textarea>
+  </label>
+
+  <button class="btn primary big" type="submit">{% if editing %}Salvar{% else %}Criar tarefa{% endif %}</button>
+</form>
+</div>
+{% endblock %}

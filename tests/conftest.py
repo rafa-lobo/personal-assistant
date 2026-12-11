@@ -41,7 +41,7 @@ def services(settings: Settings, monkeypatch) -> Services:
 
 @pytest.fixture
 def client(settings: Settings) -> TestClient:
-    app = create_app(settings, background_sync=False)
+    app = create_app(settings, background_jobs=False)
     with TestClient(app) as c:
         yield c
 

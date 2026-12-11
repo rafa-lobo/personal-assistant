@@ -31,6 +31,8 @@ DEFAULTS: dict[str, Any] = {
     "sincronizacao": {"intervalo_segundos": 60, "nomes_maquinas": []},
     "pastas": {
         "tarefas_sem_area": "0. Inbox/Tarefas",
+        "projetos": "1. Projects",
+        "areas": "2. Areas",
         "lixeira": "_sistema/lixeira",
         "checkins": "2. Areas/Hábitos/Check-ins/{ano}/{data}.md",
         "reviews_habitos": "2. Areas/Hábitos/Reviews",

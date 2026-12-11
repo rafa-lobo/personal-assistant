@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_tasks.html" import task_item %}
 {% block title %}Hoje · Assistente{% endblock %}
 {% block content %}
 <header class="head">
@@ -22,4 +23,25 @@
     {% endfor %}
   </ul>
 </section>
+
+{% if overdue %}
+<section>
+  <h2 class="section-title">Atrasadas</h2>
+  <ul class="tasks">{% for t in overdue %}{{ task_item(t, today) }}{% endfor %}</ul>
+</section>
+{% endif %}
+
+<section>
+  <h2 class="section-title">Tarefas de hoje</h2>
+  {% if due_today %}
+  <ul class="tasks">{% for t in due_today %}{{ task_item(t, today) }}{% endfor %}</ul>
+  {% else %}
+  <p class="muted">Nada marcado para hoje.</p>
+  {% endif %}
+</section>
+
+<p class="row-links">
+  {% if waiting %}<a href="/tarefas?f=aguardando">⏳ {{ waiting|length }} aguardando</a>{% endif %}
+  <a class="btn" href="/tarefas/nova">+ Nova tarefa</a>
+</p>
 {% endblock %}

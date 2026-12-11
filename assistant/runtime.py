@@ -6,12 +6,16 @@ problem and the last valid version stays in use.
 
 from __future__ import annotations
 
+import json
 import os
 import threading
+
+from jsonschema.exceptions import SchemaError as SchemaValidationError
 
 from .checkin.schema import CheckinSchema, SchemaError
 from .checkin.workday import Holidays
 from .storage.base import NotFound, Storage
+from .tasks.model import TaskValidator
 from .vault.config import CONFIG_PATH, ConfigError, VaultConfig
 from .vault.frontmatter import Document, FrontmatterError, normalize_newlines
 
@@ -23,6 +27,7 @@ class Runtime:
         self.config = VaultConfig.load(None, self.environ)
         self.schema: CheckinSchema | None = None
         self.holidays = Holidays()
+        self.task_validator = TaskValidator()
         self.errors: dict[str, str] = {}
         self._lock = threading.Lock()
 
@@ -35,7 +40,12 @@ class Runtime:
             CONFIG_PATH,
             self.config.folder("schema_checkin"),
             self.config.folder("feriados"),
+            self.task_schema_path,
         }
+
+    @property
+    def task_schema_path(self) -> str:
+        return f"{self.config.folder('tipos')}/tarefa.json"
 
     def _read(self, path: str) -> str | None:
         try:
@@ -70,4 +80,9 @@ class Runtime:
                 )
             except (FrontmatterError, UnicodeDecodeError) as exc:
                 errors[holidays_path] = str(exc)
+            try:
+                text = self._read(self.task_schema_path)
+                self.task_validator = TaskValidator(json.loads(text) if text else None)
+            except (ValueError, SchemaValidationError, UnicodeDecodeError) as exc:
+                errors[self.task_schema_path] = f"schema de tarefa inválido: {exc}"
             self.errors = errors

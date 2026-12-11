@@ -20,7 +20,7 @@ from ..vault.frontmatter import Document, FrontmatterError, normalize_newlines, 
 
 log = logging.getLogger(__name__)
 
-INDEX_TABLES = ("files", "notes_fts", "checkins", "problems")
+INDEX_TABLES = ("files", "notes_fts", "checkins", "problems", "tasks")
 
 # Type handlers index typed files (e.g. tasks). They receive the connection,
 # path and parsed frontmatter and return validation messages (empty = valid).
@@ -145,7 +145,7 @@ class Indexer:
                 self._record_runtime_problems(conn)
 
         if schema_changed:
-            self._reindex_checkins()
+            self._reindex_dependents()
 
     def remove(self, path: str) -> None:
         with self.db.connect() as conn:
@@ -236,11 +236,14 @@ class Indexer:
             ),
         )
 
-    def _reindex_checkins(self) -> None:
+    def _reindex_dependents(self) -> None:
+        """Configuration changed: re-index files whose derived rows depend on it
+        (daily check-ins and typed files such as tasks)."""
         regex = daily_path_regex(self.runtime.config.folder("checkins"))
-        with self.db.connect() as conn:
-            rows = conn.execute("SELECT path, frontmatter FROM files WHERE is_text = 1").fetchall()
-            conn.execute("DELETE FROM checkins")
-            for row in rows:
-                if regex.match(row["path"]) and row["frontmatter"]:
-                    self._index_checkin(conn, row["path"], json.loads(row["frontmatter"]))
+        rows = self.db.query(
+            "SELECT path, item_id, version, size, type FROM files WHERE is_text = 1"
+        )
+        for row in rows:
+            if regex.match(row["path"]) or row["type"] in self.type_handlers:
+                meta = FileMeta(row["path"], row["version"], row["size"], item_id=row["item_id"])
+                self.index(meta, reload_runtime=False)

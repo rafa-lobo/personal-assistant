@@ -5,7 +5,7 @@ A personal assistant that runs as a PWA on your phone and uses a markdown vault
 
 - **Daily check-ins** by touch, with forms generated from a JSON schema in the vault.
 - **Habit dashboards**: streaks, 8-week maps, 30-day trends.
-- *(in progress)* **Tasks and nagging reminders** with web push.
+- **Tasks and nagging reminders** with web push (one-off, recurring, waiting-for).
 - *(in progress)* **OneDrive** storage and Microsoft sign-in.
 - *(in progress)* An **MCP server** so AI assistants (Claude, Codex…) can read and
   manage the vault, tasks and reminders.
@@ -37,6 +37,8 @@ vault (local folder or OneDrive)
         └─ index/    SQLite: files, full-text search, check-ins, problems
         └─ vault/    the single write path: version check, reindex, audit log, trash
              └─ checkin/  schema → form → daily file merge; habit stats
+             └─ tasks/    task files (`tipo: tarefa`), validation, schedules
+             └─ reminders/ due occurrences, nagging, quiet hours, web push
              └─ web/      FastAPI + Jinja + Alpine.js (no build step)
 ```
 
@@ -56,11 +58,35 @@ See [`example/vault/`](example/vault) for a complete fictional vault:
 | `_sistema/checkin/schema.json` | Check-in kinds, fields, conditions (`quando`), metadata keys |
 | `_sistema/feriados.md` | Holidays (`feriados_AAAA`, `pessoais_AAAA`) used for working days |
 | `_sistema/rotinas/*.md` | Check-in routines (recurring tasks with `formulario`) |
+| `_sistema/tipos/tarefa.json` | JSON Schema for task files (a default is bundled) |
 | `2. Areas/Hábitos/Check-ins/AAAA/AAAA-MM-DD.md` | One file per day, answers in frontmatter |
+| `**/Tarefas/*.md`, Inbox | Task notes: frontmatter `tipo: tarefa` plus a description and history |
 
 Field types: `pick`, `escala1a5`, `binario`, `gotas`, `texto`. A field with
 `quando: {campo, em}` is shown only when the other field's answer is in `em`;
 hidden fields write their `senao` value if they have one.
+
+### Tasks
+
+A task is any note with `tipo: tarefa`. Modes: `unica` (one-off, `quando`),
+`recorrente` (`repetir` as an RRULE, or `intervalo_apos_conclusao` such as
+`6 meses`) and `rotina` (check-in routines). Status `aguardando` tracks
+waiting-for items with `aguardando_desde` and `cobrar_em`. Reminders repeat every
+`insistir` (default `3 horas`) up to `insistir_max` times, never during quiet
+hours unless `ignorar_silencio: true`. Tasks created in Obsidian without an `id`
+get one on the next sync.
+
+## Push notifications
+
+Web push needs VAPID keys and HTTPS (localhost is fine on the same machine):
+
+```bash
+uv run python -m assistant vapid-keys   # prints VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY
+```
+
+Put them in `.env`, set `BASE_URL`, then enable notifications in *Ajustes*. To
+test on a phone through a temporary tunnel, set `DEV_LOGIN_CODE` so the dev login
+is not open to anyone holding the URL, and use the example vault.
 
 ## Configuration
 
@@ -81,6 +107,7 @@ The default timezone is `America/Sao_Paulo`.
 uv run python -m assistant serve [--reload]      # web app
 uv run python -m assistant reindex               # rebuild the index from the vault
 uv run python -m assistant check-daily <vault> [--reapply]
+uv run python -m assistant vapid-keys            # generate web push keys
 ```
 
 `check-daily` is read-only: it checks that every daily check-in file survives a

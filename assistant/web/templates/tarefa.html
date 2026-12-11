@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}{{ task.title }} · Assistente{% endblock %}
+{% block content %}
+<div class="narrow">
+<header class="head">
+  <p class="muted"><a href="/tarefas">← Tarefas</a></p>
+  <h1>{{ task.title }}</h1>
+  <p class="muted">
+    {{ due_label(task, today) }}
+    {% set rep = describe_repeat(task) %}{% if rep %} · 🔁 {{ rep }}{% endif %}
+    {% set place = place_label(task) %}{% if place %} · {{ place }}{% endif %}
+  </p>
+</header>
+{% if msg %}<p class="flash ok">{{ msg }}</p>{% endif %}
+{% if error %}<p class="flash warn">{{ error }}</p>{% endif %}
+
+{% if description %}<section class="panel"><p class="description">{{ description }}</p></section>{% endif %}
+
+{% if task.status in ('aberta', 'aguardando') %}
+<section class="panel actions-panel">
+  <div class="action-row">
+    {% if task.status == 'aguardando' %}
+    <form method="post" action="/t/{{ task.id }}/acao"><input type="hidden" name="action" value="resolved"><button class="btn primary">Resolvido</button></form>
+    <form method="post" action="/t/{{ task.id }}/acao"><input type="hidden" name="action" value="still_waiting"><button class="btn">Ainda esperando</button></form>
+    <form method="post" action="/t/{{ task.id }}/acao"><input type="hidden" name="action" value="resume"><button class="btn">Retomar</button></form>
+    {% else %}
+    <form method="post" action="/t/{{ task.id }}/acao"><input type="hidden" name="action" value="done"><button class="btn primary">Feito</button></form>
+    <form method="post" action="/t/{{ task.id }}/acao"><input type="hidden" name="action" value="snooze1h"><button class="btn">Adiar 1h</button></form>
+    <form method="post" action="/t/{{ task.id }}/acao"><input type="hidden" name="action" value="tomorrow"><button class="btn">Amanhã</button></form>
+    {% endif %}
+  </div>
+
+  <details>
+    <summary>Adiar para…</summary>
+    <form class="inline-form" method="post" action="/t/{{ task.id }}/acao">
+      <input type="hidden" name="action" value="snooze_to">
+      <input type="date" name="until_date" value="{{ tomorrow }}" required>
+      <input type="time" name="until_time">
+      <button class="btn">Adiar</button>
+    </form>
+  </details>
+  {% if task.status == 'aberta' %}
+  <details>
+    <summary>Estou esperando alguém…</summary>
+    <form class="inline-form" method="post" action="/t/{{ task.id }}/acao">
+      <input type="hidden" name="action" value="waiting">
+      <select name="follow_up">
+        <option value="">Cobrar no prazo padrão</option>
+        <option value="1 dia">Cobrar em 1 dia</option>
+        <option value="3 dias">Cobrar em 3 dias</option>
+        <option value="5 dias">Cobrar em 5 dias</option>
+        <option value="1 semana">Cobrar em 1 semana</option>
+        <option value="2 semanas">Cobrar em 2 semanas</option>
+      </select>
+      <input type="text" name="note" placeholder="Observação (opcional)">
+      <button class="btn">Marcar aguardando</button>
+    </form>
+  </details>
+  {% endif %}
+  <details>
+    <summary>Cancelar…</summary>
+    <form class="inline-form" method="post" action="/t/{{ task.id }}/acao">
+      <input type="hidden" name="action" value="cancel">
+      <input type="text" name="reason" placeholder="Motivo" required>
+      <button class="btn">Cancelar tarefa</button>
+    </form>
+  </details>
+</section>
+{% elif task.status in ('feita', 'cancelada') %}
+<section class="panel">
+  <form method="post" action="/t/{{ task.id }}/acao"><input type="hidden" name="action" value="resume"><button class="btn">Reabrir</button></form>
+</section>
+{% endif %}
+
+<p><a class="btn" href="/t/{{ task.id }}/editar">Editar</a></p>
+
+{% if history %}
+<section class="panel">
+  <h2 class="section-title">Histórico</h2>
+  <ul class="history">{% for h in history %}<li>{{ h }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+<p class="muted small">Arquivo: <code>{{ task.path }}</code></p>
+</div>
+{% endblock %}

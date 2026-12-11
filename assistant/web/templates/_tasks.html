@@ -1,0 +1,24 @@
+{# Task list item with one-tap actions (htmx). #}
+{% macro task_item(t, today, actions=True) %}
+<li class="task {{ t.status }}" id="task-{{ t.id }}">
+  <a class="task-main" href="/t/{{ t.id }}">
+    <span class="task-title">{{ t.title }}</span>
+    <span class="task-sub">
+      {{ due_label(t, today) }}
+      {% set rep = describe_repeat(t) %}{% if rep %} · 🔁 {{ rep }}{% endif %}
+      {% set place = place_label(t) %}{% if place %} · {{ place }}{% endif %}
+    </span>
+  </a>
+  {% if actions and t.id and t.status in ('aberta', 'aguardando') %}
+  <div class="task-actions">
+    {% if t.status == 'aguardando' %}
+    <button class="btn small" hx-post="/t/{{ t.id }}/acao" hx-vals='{"action": "resolved"}' hx-target="#task-{{ t.id }}" hx-swap="outerHTML">Resolvido</button>
+    <button class="btn small" hx-post="/t/{{ t.id }}/acao" hx-vals='{"action": "still_waiting"}' hx-target="#task-{{ t.id }}" hx-swap="outerHTML">Ainda esperando</button>
+    {% else %}
+    <button class="btn small primary" hx-post="/t/{{ t.id }}/acao" hx-vals='{"action": "done"}' hx-target="#task-{{ t.id }}" hx-swap="outerHTML">Feito</button>
+    <button class="btn small" hx-post="/t/{{ t.id }}/acao" hx-vals='{"action": "snooze1h"}' hx-target="#task-{{ t.id }}" hx-swap="outerHTML">Adiar 1h</button>
+    {% endif %}
+  </div>
+  {% endif %}
+</li>
+{% endmacro %}

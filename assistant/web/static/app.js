@@ -42,3 +42,8 @@
   document.addEventListener("pointerleave", hide, true);
   document.addEventListener("scroll", hide, { passive: true });
 })();
+
+// Register the service worker on every page (installable PWA, offline shell).
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+}

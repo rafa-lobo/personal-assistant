@@ -1,10 +1,44 @@
 {% extends "base.html" %}
 {% block title %}Ajustes · Assistente{% endblock %}
+{% block head %}<script defer src="/static/push.js"></script>{% endblock %}
 {% block content %}
+<div class="narrow">
 <header class="head"><h1>Ajustes</h1></header>
+
+<section class="panel" x-data="pushSettings()" x-cloak>
+  <h2 class="section-title">Notificações</h2>
+  {% if not push_enabled %}
+  <p class="flash warn">O push não está configurado no servidor (chaves VAPID ausentes).</p>
+  {% else %}
+  <template x-if="!supported">
+    <p class="flash warn">Este navegador não suporta notificações push. No Android, use o Chrome e instale o app na tela inicial.</p>
+  </template>
+  <template x-if="supported">
+    <div class="stack">
+      <p x-show="permission === 'denied'" class="flash warn">As notificações foram bloqueadas neste aparelho. Libere nas configurações do navegador.</p>
+      <p x-show="subscribed" class="ok-text">Notificações ativadas neste aparelho.</p>
+      <div class="action-row">
+        <button class="btn primary" x-show="!subscribed" @click="enable()" :disabled="busy">Ativar notificações neste aparelho</button>
+        <button class="btn" @click="test()" :disabled="busy">Enviar notificação de teste</button>
+        <button class="btn" x-show="subscribed" @click="disable()" :disabled="busy">Desativar neste aparelho</button>
+      </div>
+      <p class="muted" x-show="message" x-text="message"></p>
+    </div>
+  </template>
+  {% endif %}
+  {% if devices %}
+  <h3 class="subtitle">Aparelhos com notificações</h3>
+  <ul class="devices">
+    {% for d in devices %}<li>{{ d.device or 'aparelho' }} <span class="muted">· desde {{ d.created_at[:10] }}</span></li>{% endfor %}
+  </ul>
+  {% endif %}
+</section>
+
 <section class="panel">
+  <h2 class="section-title">Conta</h2>
   <p>Conectado como <strong>{{ user.name or user.email }}</strong></p>
   <p class="muted">{{ user.email }}</p>
   <form method="post" action="/logout"><button class="btn" type="submit">Sair</button></form>
 </section>
+</div>
 {% endblock %}

@@ -5,7 +5,9 @@
   <h1>Assistente</h1>
   <p class="muted">Seus hábitos, tarefas e notas num lugar só.</p>
   {% if dev_mode %}
-  <form method="post" action="/login/dev">
+  <form method="post" action="/login/dev" class="stack">
+    {% if error %}<p class="flash warn">{{ error }}</p>{% endif %}
+    {% if dev_code %}<input type="password" name="code" placeholder="Código de acesso" required autofocus>{% endif %}
     <button class="btn primary big" type="submit">Entrar (modo desenvolvimento)</button>
   </form>
   {% else %}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import secrets
 from pathlib import Path
 from typing import Any
 
@@ -69,14 +70,33 @@ def health() -> dict:
 def login_page(request: Request):
     if current_user(request):
         return RedirectResponse("/", status_code=303)
-    return render(request, "login.html", dev_mode=request.app.state.settings.dev_mode, nav=None)
+    settings = request.app.state.settings
+    return render(
+        request,
+        "login.html",
+        dev_mode=settings.dev_mode,
+        dev_code=bool(settings.dev_login_code),
+        nav=None,
+    )
 
 
 @router.post("/login/dev")
-def login_dev(request: Request):
+async def login_dev(request: Request):
     settings = request.app.state.settings
     if not settings.dev_mode:
         raise HTTPException(status_code=404)
+    if settings.dev_login_code:
+        code = (await request.form()).get("code", "")
+        if not secrets.compare_digest(str(code), settings.dev_login_code):
+            return render(
+                request,
+                "login.html",
+                status_code=403,
+                dev_mode=True,
+                dev_code=True,
+                error="Código incorreto.",
+                nav=None,
+            )
     db = request.app.state.db
     upsert_user(db, DEV_USER["id"], DEV_USER["email"], DEV_USER["name"])
     token = create_session(db, DEV_USER["id"], request.headers.get("user-agent"))
@@ -118,11 +138,15 @@ def today_page(request: Request):
                         "complete": complete,
                     }
                 )
+    tasks = request.app.state.tasks
     return render(
         request,
         "hoje.html",
         today=today,
         cards=cards,
+        overdue=tasks.list("overdue"),
+        due_today=tasks.list("today"),
+        waiting=tasks.list("waiting"),
         saved=request.query_params.get("salvo"),
         schema_ok=schema is not None,
     )
@@ -225,7 +249,17 @@ def attention_page(request: Request):
 @router.get("/configuracoes", response_class=HTMLResponse)
 def settings_page(request: Request):
     user = page_user(request)
-    return render(request, "configuracoes.html", user=user)
+    services = request.app.state.services
+    devices = services.db.query(
+        "SELECT endpoint, device, created_at FROM push_subscriptions ORDER BY created_at"
+    )
+    return render(
+        request,
+        "configuracoes.html",
+        user=user,
+        push_enabled=services.push.enabled,
+        devices=devices,
+    )
 
 
 # ---- API -----------------------------------------------------------------

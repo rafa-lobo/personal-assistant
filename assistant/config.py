@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     dev_mode: bool = False
     session_secret: str = ""
     allowed_users: str = ""
+    dev_login_code: str = ""
+    vapid_public_key: str = ""
+    vapid_private_key: str = ""
+    vapid_subject: str = ""
 
     @property
     def secure_cookies(self) -> bool:

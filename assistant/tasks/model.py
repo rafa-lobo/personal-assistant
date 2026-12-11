@@ -1,0 +1,215 @@
+"""The `tarefa` type: parsing and validation of a task file's frontmatter.
+
+Field names and values stay in Portuguese because they are vault data.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+import secrets
+import string
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from dateutil.rrule import rrulestr
+from jsonschema import Draft202012Validator
+
+from .durations import Duration, DurationError
+
+DEFAULT_SCHEMA = json.loads((Path(__file__).parent / "tarefa.schema.json").read_text("utf-8"))
+OPEN, WAITING, DONE, CANCELLED = "aberta", "aguardando", "feita", "cancelada"
+ONCE, RECURRING = "unica", "recorrente"
+NO = ("não", "nao", False)
+_ID_ALPHABET = string.ascii_lowercase + string.digits
+_DATETIME = re.compile(r"^(\d{4}-\d{2}-\d{2})(?: (\d{1,2}):(\d{2}))?$")
+
+
+def new_id() -> str:
+    return "".join(secrets.choice(_ID_ALPHABET) for _ in range(8))
+
+
+def parse_when(value: Any) -> dt.date | dt.datetime | None:
+    """'AAAA-MM-DD' -> date, 'AAAA-MM-DD HH:MM' -> naive datetime (vault timezone)."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, dt.datetime):
+        return value.replace(tzinfo=None, second=0, microsecond=0)
+    if isinstance(value, dt.date):
+        return value
+    m = _DATETIME.match(str(value).strip())
+    if not m:
+        raise ValueError(f"data inválida: {value!r} (use AAAA-MM-DD ou AAAA-MM-DD HH:MM)")
+    day = dt.date.fromisoformat(m.group(1))
+    if m.group(2) is None:
+        return day
+    return dt.datetime.combine(day, dt.time(int(m.group(2)), int(m.group(3))))
+
+
+def parse_time(value: Any) -> dt.time | None:
+    if value is None or value == "":
+        return None
+    m = re.match(r"^(\d{1,2}):(\d{2})$", str(value).strip())
+    if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+        raise ValueError(f"hora inválida: {value!r} (use HH:MM)")
+    return dt.time(int(m.group(1)), int(m.group(2)))
+
+
+def format_when(value: dt.date | dt.datetime | None) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, dt.datetime):
+        return value.strftime("%Y-%m-%d %H:%M")
+    return value.isoformat()
+
+
+def as_date(value: dt.date | dt.datetime) -> dt.date:
+    return value.date() if isinstance(value, dt.datetime) else value
+
+
+def parse_rrule(rule: str, dtstart: dt.datetime):
+    text = rule.strip()
+    if not text.upper().startswith("RRULE:"):
+        text = "RRULE:" + text
+    try:
+        return rrulestr(text, dtstart=dtstart)
+    except (ValueError, TypeError) as exc:
+        raise ValueError(f"regra de repetição inválida: {rule!r} ({exc})") from None
+
+
+@dataclass
+class Task:
+    path: str
+    id: str | None
+    title: str
+    status: str
+    mode: str
+    when: dt.date | dt.datetime | None = None
+    remind: dt.time | None = None
+    repeat: str | None = None
+    interval: Duration | None = None
+    nag: Duration | None = None
+    nag_off: bool = False
+    nag_max: int | None = None
+    waiting_since: dt.date | dt.datetime | None = None
+    follow_up: Duration | None = None
+    last_done: dt.date | dt.datetime | None = None
+    area: str | None = None
+    project: str | None = None
+    form: str | None = None
+    ignore_silence: bool = False
+    created_at: str | None = None
+    created_by: str | None = None
+
+    @property
+    def recurring(self) -> bool:
+        return self.mode == RECURRING
+
+    @property
+    def is_routine(self) -> bool:
+        return bool(self.form)
+
+    @property
+    def active(self) -> bool:
+        return self.status in (OPEN, WAITING)
+
+
+# ---- validation ----------------------------------------------------------
+
+
+def _schema_message(err) -> str:
+    field = ".".join(str(p) for p in err.absolute_path) or None
+    v = err.validator
+    if v == "required":
+        missing = err.message.split("'")[1] if "'" in err.message else err.message
+        return f"campo obrigatório ausente: '{missing}'"
+    label = f"campo '{field}'" if field else "frontmatter"
+    if v == "enum":
+        opts = ", ".join("null" if o is None else str(o) for o in err.validator_value)
+        return f"{label}: valor {err.instance!r} inválido; esperado um de: {opts}"
+    if v == "const":
+        return f"{label}: esperado {err.validator_value!r}"
+    if v == "pattern":
+        hint = {
+            "quando": "AAAA-MM-DD ou AAAA-MM-DD HH:MM",
+            "aguardando_desde": "AAAA-MM-DD",
+            "ultima_conclusao": "AAAA-MM-DD",
+            "lembrar": "HH:MM",
+            "id": "8 caracteres [a-z0-9]",
+        }.get(field or "", err.validator_value)
+        return f"{label}: valor {err.instance!r} fora do formato ({hint})"
+    if v == "type":
+        found = type(err.instance).__name__
+        return f"{label}: tipo inválido ({found}); esperado {err.validator_value}"
+    if v in ("minimum", "minLength"):
+        return f"{label}: valor {err.instance!r} abaixo do mínimo"
+    return f"{label}: {err.message}"
+
+
+class TaskValidator:
+    def __init__(self, schema: dict | None = None):
+        self.schema = schema or DEFAULT_SCHEMA
+        Draft202012Validator.check_schema(self.schema)
+        self._validator = Draft202012Validator(self.schema)
+
+    def validate(self, path: str, fm: dict[str, Any]) -> tuple[Task | None, list[str]]:
+        """Validate JSON-safe frontmatter (dates as text). Returns (task, errors)."""
+        errors = [
+            _schema_message(e)
+            for e in sorted(self._validator.iter_errors(fm), key=lambda e: list(e.absolute_path))
+        ]
+        if errors:
+            return None, errors
+        task = Task(
+            path=path,
+            id=fm.get("id"),
+            title=str(fm["titulo"]).strip(),
+            status=fm["status"],
+            mode=fm["modo"],
+            area=fm.get("area"),
+            project=fm.get("projeto"),
+            form=fm.get("formulario") or None,
+            ignore_silence=fm.get("ignorar_silencio") in ("sim", True),
+            created_at=fm.get("criada_em"),
+            created_by=fm.get("criada_por"),
+            nag_max=fm.get("insistir_max"),
+        )
+
+        def guard(fn):
+            try:
+                fn()
+            except (ValueError, DurationError) as exc:
+                errors.append(str(exc))
+
+        def set_dates():
+            task.when = parse_when(fm.get("quando"))
+            task.remind = parse_time(fm.get("lembrar"))
+            task.waiting_since = parse_when(fm.get("aguardando_desde"))
+            task.last_done = parse_when(fm.get("ultima_conclusao"))
+
+        guard(set_dates)
+        if fm.get("intervalo_apos_conclusao"):
+            guard(lambda: setattr(task, "interval", Duration.parse(fm["intervalo_apos_conclusao"])))
+        if fm.get("cobrar_em"):
+            guard(lambda: setattr(task, "follow_up", Duration.parse(fm["cobrar_em"])))
+        nag = fm.get("insistir")
+        if nag in NO:
+            task.nag_off = True
+        elif nag:
+            guard(lambda: setattr(task, "nag", Duration.parse(nag)))
+        if fm.get("repetir"):
+            task.repeat = str(fm["repetir"]).strip()
+            guard(lambda: parse_rrule(task.repeat, dt.datetime(2000, 1, 1)))
+
+        has_repeat, has_interval = bool(fm.get("repetir")), bool(fm.get("intervalo_apos_conclusao"))
+        if task.mode == RECURRING and has_repeat == has_interval:
+            errors.append(
+                "tarefa recorrente exige exatamente um entre 'repetir' e 'intervalo_apos_conclusao'"
+            )
+        if task.mode == ONCE and (has_repeat or has_interval):
+            errors.append("tarefa única não pode ter 'repetir' nem 'intervalo_apos_conclusao'")
+        if task.status == WAITING and not fm.get("aguardando_desde"):
+            errors.append("tarefa 'aguardando' exige 'aguardando_desde'")
+        return (None, errors) if errors else (task, [])
