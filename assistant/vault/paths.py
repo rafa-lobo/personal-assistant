@@ -59,8 +59,10 @@ def protected_roots(config: VaultConfig) -> list[str]:
     return [CONFIG_PATH, config.folder("instrucoes_ia"), finance_data(config)]
 
 
-def check_changeable(path: str, config: VaultConfig) -> str:
-    """Normalized path, or ProtectedPath if it must not be changed, moved or deleted."""
+def check_changeable(path: str, config: VaultConfig, *, finance: bool = False) -> str:
+    """Normalized path, or ProtectedPath if it must not be changed, moved or deleted.
+
+    `finance` is for the finance service alone, and opens only the finance data folder."""
     rel = normalize_path(path)
     if is_hidden(rel):
         raise ProtectedPath(f"caminho oculto é protegido (como .obsidian): {rel}")
@@ -69,7 +71,11 @@ def check_changeable(path: str, config: VaultConfig) -> str:
             f"a lixeira ({config.folder('lixeira')}) é só leitura;"
             " para apagar use delete, para restaurar use move"
         )
-    if any(within(rel, root) for root in protected_roots(config)):
+    data = finance_data(config)
+    roots = protected_roots(config)
+    if finance and within(rel, data):
+        roots = [root for root in roots if root != data]
+    if any(within(rel, root) for root in roots):
         raise ProtectedPath(
             f"caminho protegido: {rel}; as instruções da IA, a configuração e os dados"
             " financeiros não são editados como notas (peça ao dono do vault)"
@@ -77,9 +83,9 @@ def check_changeable(path: str, config: VaultConfig) -> str:
     return rel
 
 
-def check_writable(path: str, config: VaultConfig) -> str:
+def check_writable(path: str, config: VaultConfig, *, finance: bool = False) -> str:
     """`check_changeable`, plus a name OneDrive accepts: for files being written."""
-    rel = check_changeable(path, config)
+    rel = check_changeable(path, config, finance=finance)
     for part in rel.split("/"):
         if not part.strip(" .") or any(ord(c) < 32 or c in INVALID_CHARS for c in part):
             raise InvalidPath(f"nome inválido em {rel!r}")

@@ -58,8 +58,9 @@ class Vault:
         actor: str,
         action: str,
         summary: str = "",
+        finance: bool = False,
     ) -> FileMeta:
-        check_writable(path, self.runtime.config)
+        check_writable(path, self.runtime.config, finance=finance)
         data = normalize_newlines(text).encode("utf-8")
         meta = self.storage.write(path, data, expected_version)
         self.indexer.index(meta, data)
@@ -75,14 +76,16 @@ class Vault:
         action: str,
         summary: str = "",
         create: Callable[[], str] | None = None,
+        finance: bool = False,
     ) -> FileMeta:
         """Read-modify-write with optimistic concurrency.
 
         `transform` is reapplied once on a version conflict (re-reading the file),
         so it must only change what the operation is about. `create` builds the
-        initial text when the file does not exist.
+        initial text when the file does not exist. `finance` is only for the
+        finance service (see `paths.check_changeable`).
         """
-        check_writable(path, self.runtime.config)
+        check_writable(path, self.runtime.config, finance=finance)
         for attempt in range(2):
             try:
                 text, meta = self.read_text(path)
@@ -96,7 +99,13 @@ class Vault:
                 return meta
             try:
                 return self.write_text(
-                    path, new_text, version, actor=actor, action=action, summary=summary
+                    path,
+                    new_text,
+                    version,
+                    actor=actor,
+                    action=action,
+                    summary=summary,
+                    finance=finance,
                 )
             except (VersionConflict, AlreadyExists):
                 if attempt == 1:

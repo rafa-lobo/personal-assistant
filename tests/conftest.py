@@ -1,6 +1,7 @@
 import shutil
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -9,6 +10,21 @@ from assistant.config import Settings
 
 EXAMPLE_VAULT = Path(__file__).resolve().parent.parent / "example" / "vault"
 CHECKINS = "2. Areas/Hábitos/Check-ins"
+
+
+@pytest.fixture(autouse=True)
+def no_real_bank_api(monkeypatch):
+    """A developer's .env may hold real Pluggy keys: tests must never reach the real API."""
+    real = httpx.HTTPTransport.handle_request
+
+    def guarded(self, request):
+        if request.url.host.endswith("pluggy.ai"):
+            raise AssertionError("tests must use a fake Pluggy")
+        return real(self, request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", guarded)
+    for key in ("PLUGGY_CLIENT_ID", "PLUGGY_CLIENT_SECRET", "PLUGGY_ITEM_IDS"):
+        monkeypatch.delenv(key, raising=False)
 
 
 @pytest.fixture
