@@ -86,10 +86,13 @@ def make_note_handlers(runtime: Runtime):
             item = item if isinstance(item, dict) else {}
             category_id = str(item.get("id") or "")
             nature = item.get("natureza", "despesa")
+            own_bank = str(item.get("proprio_banco") or "")
             if not SLUG.fullmatch(category_id) or not item.get("nome"):
                 errors.append(f"categoria {position + 1}: precisa de 'id' e 'nome' válidos")
             elif nature not in tuple(NATURES):
                 errors.append(f"categoria {category_id}: natureza desconhecida")
+            elif own_bank and not (own_bank.isdecimal() and len(own_bank) <= 3):
+                errors.append(f"categoria {category_id}: 'proprio_banco' é o número do banco")
             elif conn.execute(
                 "SELECT 1 FROM finance_categories WHERE id = ?", (category_id,)
             ).fetchone():
@@ -97,8 +100,8 @@ def make_note_handlers(runtime: Runtime):
             else:
                 conn.execute(
                     "INSERT INTO finance_categories"
-                    " (path, id, label, grp, nature, essential, position)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    " (path, id, label, grp, nature, essential, position, own_bank)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         path,
                         category_id,
@@ -107,6 +110,7 @@ def make_note_handlers(runtime: Runtime):
                         nature,
                         int(item.get("essencial") is True),
                         position,
+                        own_bank.zfill(3) if own_bank else None,
                     ),
                 )
         return errors

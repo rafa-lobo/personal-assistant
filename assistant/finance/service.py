@@ -403,6 +403,7 @@ class FinanceService:
             "decidido_em": self.stamp(),
             "pergunta": "",
             "opcoes": "",
+            "aprovacao": "",
         }
 
     def create_transaction(

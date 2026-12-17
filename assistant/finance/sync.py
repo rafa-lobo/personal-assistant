@@ -33,6 +33,7 @@ from .model import (
     parse_date,
 )
 from .pluggy import PluggyClient, PluggyError
+from .review import FinanceReview
 from .service import RULE, FinanceService, is_user
 
 log = logging.getLogger(__name__)
@@ -71,6 +72,7 @@ class FinanceSync:
         transport=None,
     ):
         self.finance = finance
+        self.review = FinanceReview(finance)
         self.db = finance.db
         self.settings = settings
         self.refresh = refresh
@@ -253,7 +255,12 @@ class FinanceSync:
         return self._execute(import_rows=False)
 
     def run(self, *, accept_removals: str | None = None) -> dict[str, Any]:
-        return self._execute(import_rows=True, accept=accept_removals)
+        result = self._execute(import_rows=True, accept=accept_removals)
+        try:
+            self.review.refresh_suggestions()
+        except (FinanceError, StorageError) as exc:  # what was imported stays
+            log.warning("cannot suggest after the sync: %s", type(exc).__name__)
+        return result
 
     def _execute(self, *, import_rows: bool, accept: str | None = None) -> dict[str, Any]:
         if reason := self.blocked():
@@ -478,7 +485,8 @@ class FinanceSync:
                 "id": row_id,
                 "conta": conta,
                 "origem": "pluggy",
-                "lote": HISTORY if new.posted < history_before else "",
+                # By purchase date: installments still to come of an old purchase are history.
+                "lote": HISTORY if new.day < history_before else "",
                 "espaco": account["space"],
                 "estado": PENDING,
                 "alerta": "possivel_duplicata" if maybe_duplicate else "",

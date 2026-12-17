@@ -14,11 +14,13 @@ import anyio
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ..finance import money
+from ..finance import money, suggest
 from ..finance.model import (
     ACCOUNT_KINDS,
+    DOUBT,
     NATURES,
     STATES,
+    SUGGESTED,
     FinanceError,
     add_months,
     parse_date,
@@ -32,6 +34,11 @@ from .routes import page_user, render, templates
 
 NO_STORE = {"Cache-Control": "no-store"}
 PAGE_SIZE = 100
+ALERTS = {
+    "possivel_duplicata": "possível duplicata",
+    "valor_alterado": "o banco mudou o valor",
+    "valor_alterado_dividido": "o banco mudou o valor do que foi dividido",
+}
 log = logging.getLogger(__name__)
 
 
@@ -475,3 +482,116 @@ def _create_renewal_tasks(state) -> None:
             tasks.create(title, actor="app", when=when.isoformat())
         except (TaskError, StorageError) as exc:  # the connection matters more than the task
             log.warning("cannot create a renewal task: %s", type(exc).__name__)
+
+
+# ---- review queue ----------------------------------------------------------------
+
+
+def _groups(items: list[dict[str, Any]], key) -> list[dict[str, Any]]:
+    groups: dict[Any, dict[str, Any]] = {}
+    for row in items:
+        group = groups.setdefault(
+            key(row),
+            {
+                "title": row.get("descricao") or "Sem descrição",
+                "category": row.get("categoria") or "",
+                "rows": [],
+            },
+        )
+        group["rows"].append(row)
+    return list(groups.values())
+
+
+def _review_page(
+    request: Request,
+    vista: str = "",
+    inicio: int = 0,
+    error: str | None = None,
+    status_code: int = 200,
+):
+    svc = _svc(request)
+    review = request.app.state.services.finance_review
+    view = "historico" if vista == "historico" else ""
+    try:
+        rows = review.queue(history=bool(view), limit=PAGE_SIZE, offset=inicio)
+        counts, flags, recent = review.counts(), review.flags(), review.recent()
+    except FinanceError as exc:
+        return failed(request, exc)
+    suggested, alone, pending = [], [], []
+    for row in rows["items"]:
+        if row["estado"] == DOUBT or row.get("alerta"):
+            alone.append(row)
+        elif row["estado"] == SUGGESTED and row.get("categoria"):
+            suggested.append(row)
+        else:
+            pending.append(row)
+
+    def merchant(row):
+        # A row that doesn't say who was paid is never grouped with another.
+        return suggest.merchant(row) or row["id"]
+
+    def suggestion(row):
+        return (row["categoria"], merchant(row) if view else None)
+
+    return page(
+        request,
+        "financas_revisar.html",
+        status_code,
+        view=view,
+        rows=rows,
+        counts=counts,
+        flags=flags,
+        recent=recent,
+        alone=alone,
+        suggested=_groups(suggested, suggestion),
+        pending=_groups(pending, merchant),
+        alerts=ALERTS,
+        error=error,
+        msg=request.query_params.get("msg"),
+        **choices(svc),
+    )
+
+
+@router.get("/revisar", response_class=HTMLResponse)
+def review_page(request: Request, vista: str = "", inicio: int = 0):
+    page_user(request)
+    return _review_page(request, vista, inicio)
+
+
+@router.post("/revisar", response_class=HTMLResponse)
+async def review_submit(request: Request):
+    page_user(request)
+    form = await request.form(max_fields=2000)
+    items = []
+    for value in form.getlist("item"):
+        row_id, _, rest = str(value).partition("|")
+        version, _, category = rest.partition("|")
+        items.append({"id": row_id, "version": version, "category": category})
+    action, category = str(form.get("acao", "")), str(form.get("categoria", ""))
+    vista = "historico" if form.get("vista") == "historico" else ""
+    review = request.app.state.services.finance_review
+
+    def act() -> tuple[str, dict[str, Any]]:
+        if action == "aprovar":
+            return "confirmados", review.approve(items, who=USER)
+        if action == "escolher":
+            return "confirmados", review.choose(items, category, who=USER)
+        if action == "desfazer":
+            return "voltaram para a fila", review.undo(items, who=USER)
+        if action == "conferir" and len(items) == 1:
+            return "conferidos", review.acknowledge(items[0], who=USER)
+        raise FinanceError("ação desconhecida")
+
+    try:
+        done, result = await anyio.to_thread.run_sync(act)
+    except (FinanceError, StorageError) as exc:
+        return _review_page(request, vista, error=str(exc), status_code=422)
+    if refused := result["refused"]:
+        reasons = "; ".join(dict.fromkeys(r["reason"] for r in refused))
+        error = f"{len(result['done'])} {done}. {len(refused)} não mudaram: {reasons}"
+        return _review_page(request, vista, error=error, status_code=409)
+    query = "vista=historico&" if vista else ""
+    message = quote(f"{len(result['done'])} {done}")
+    return RedirectResponse(
+        f"/financas/revisar?{query}msg={message}", status_code=303, headers=NO_STORE
+    )

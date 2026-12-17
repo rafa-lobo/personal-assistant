@@ -45,6 +45,7 @@ COLUMNS = (
     "decidido_em",
     "pergunta",
     "opcoes",
+    "aprovacao",
     "nota",
     # relations
     "espaco",

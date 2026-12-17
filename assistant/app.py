@@ -20,6 +20,7 @@ from .checkin.service import CheckinService
 from .config import Settings, get_settings
 from .db import Database
 from .finance import indexing as finance_indexing
+from .finance.review import FinanceReview
 from .finance.service import FinanceService
 from .finance.sync import FinanceSync
 from .index.indexer import Indexer
@@ -108,6 +109,7 @@ class Services:
         self.checkins = CheckinService(self.vault)
         self.tasks = TaskService(self.vault)
         self.finance = FinanceService(self.vault)
+        self.finance_review = FinanceReview(self.finance)
         self.finance_sync = FinanceSync(
             self.finance, settings, refresh=self.sync_once, transport=pluggy_transport
         )

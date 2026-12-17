@@ -107,6 +107,27 @@ Files live in `pastas.financas` (default `2. Areas/Finanças Pessoais`):
 - Totals leave out removed rows and rows replaced by a split.
 - With finance on, the Finanças tab replaces Hábitos, which moves to Mais.
 
+#### Review
+
+*Finanças > Revisar* lists what isn't confirmed. Nothing is confirmed automatically.
+
+- The app suggests without AI, from confirmed history only: same description and
+  counterparty (digits and accents ignored) in the same direction. One category gives
+  `sugerida`, several give `duvida` with up to 3 options. A description like "Pix enviado"
+  without a counterparty gets no suggestion.
+- A category may have `proprio_banco: "001"` (edit `Categorias.md`): money sent to the
+  owner's own account at that bank gets that category suggested.
+- A batch approves only the suggestions shown. A row that changed meanwhile is refused.
+  Doubts and flagged rows are decided one at a time. Confirmations can be undone.
+- An AI confirms only through `confirm_transactions`, with the owner's words, recorded in
+  `aprovacao` and as `usuario via ia:<connection>`. The server can't verify that the owner
+  said them, hence the separate actor and the undo.
+- *Histórico* holds purchases from before a bank was connected, including installments of
+  them still to come.
+- Once a day at `financas.revisao.lembrar` (19:00), while something outside Histórico is
+  unconfirmed `financas.revisao.dias` (3) days after its date, a notification shows how many.
+  It respects quiet hours and the hourly limit.
+
 #### Bank sync (Pluggy)
 
 For personal use through [Meu Pluggy](https://docs.pluggy.ai/en/docs/guides/meu-pluggy-personal-use.md).
@@ -184,7 +205,8 @@ protected paths (see *How it works*) are never writable. Tools: `list_files`, `r
 `record_checkin`, `get_checkins`, `habits_summary`, `status`; finance:
 `finance_guide`, `list_accounts`, `save_account`, `record_balance`, `list_categories`,
 `save_category`, `list_transactions`, `create_transaction`, `update_transaction`,
-`split_transaction`, `finance_sync_status`, `sync_finance_now`, `map_account`.
+`split_transaction`, `finance_sync_status`, `sync_finance_now`, `map_account`, `review_queue`,
+`suggest_categories`, `flag_doubt`, `confirm_transactions`, `undo_confirmation`.
 
 - **Claude (web, desktop, mobile):** add a custom connector with the URL
   `<BASE_URL>/mcp`. The app is its own OAuth authorization server (dynamic client

@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% from "_financas.html" import category_options, flashes, sections %}
+{% block title %}Revisar · Assistente{% endblock %}
+{% macro facts(r) %}
+<a class="review-text" href="/financas/l/{{ r.id }}">
+  <span class="txn-title">{{ r.descricao or 'Sem descrição' }}</span>
+  <span class="task-sub">{{ r.data[8:10] }}/{{ r.data[5:7] }}/{{ r.data[:4] }} · {{ account_names.get(r.conta, r.conta) }}{% if r.parcelas %} · {{ r.parcela }}/{{ r.parcelas }}{% endif %}</span>
+  {% if r.contraparte %}<span class="task-sub">{{ r.contraparte }}</span>{% endif %}
+  {% if r.status_banco == 'pendente' %}<span class="task-sub">no banco: pendente</span>{% endif %}
+  {% if r.alerta %}<span class="state">{{ alerts.get(r.alerta, r.alerta) }}</span>{% endif %}
+</a>
+<span class="amount {% if r.centavos > 0 %}ok-text{% endif %}">{{ r.centavos | brl }}</span>
+{% endmacro %}
+{% macro hidden(action, r=None) %}
+<input type="hidden" name="acao" value="{{ action }}">
+<input type="hidden" name="vista" value="{{ view }}">
+{% if r %}<input type="hidden" name="item" value="{{ r.id }}|{{ r.versao }}|{{ r.categoria or '' }}">{% endif %}
+{% endmacro %}
+{% macro single(r, label) %}
+<details>
+  <summary>{{ label }}</summary>
+  <form method="post" action="/financas/revisar" class="inline-form">
+    {{ hidden('escolher', r) }}
+    <select name="categoria" required aria-label="Categoria">
+      <option value="">Categoria…</option>
+      {{ category_options(category_groups) }}
+    </select>
+    <button class="btn small">Confirmar</button>
+  </form>
+</details>
+{% endmacro %}
+{% block content %}
+<header class="head"><h1>Revisar</h1></header>
+{{ flashes(msg, error) }}
+{{ sections('revisar') }}
+<nav class="chips" aria-label="Fila">
+  <a class="chip" href="/financas/revisar" {% if not view %}aria-current="page"{% endif %}>Recentes ({{ counts.recentes }})</a>
+  <a class="chip" href="/financas/revisar?vista=historico" {% if view %}aria-current="page"{% endif %}>Histórico ({{ counts.historico }})</a>
+</nav>
+
+{% if flags and not view %}
+<section class="panel">
+  <h2 class="section-title">Conferir</h2>
+  <ul class="review">
+    {% for r in flags %}
+    <li>
+      <div class="review-row">{{ facts(r) }}</div>
+      <form method="post" action="/financas/revisar">{{ hidden('conferir', r) }}<button class="btn small">Conferi</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% for group in suggested %}
+<section class="panel">
+  <h2 class="section-title">{{ category_names.get(group.category, group.category) }}{% if view %} <small class="muted">{{ group.title }}</small>{% endif %}</h2>
+  <form method="post" action="/financas/revisar" id="aprovar-{{ loop.index }}">{{ hidden('aprovar') }}</form>
+  <ul class="review">
+    {% set form = 'aprovar-' ~ loop.index %}
+    {% for r in group['rows'] %}
+    <li>
+      <div class="review-row">
+        <input type="checkbox" name="item" form="{{ form }}" value="{{ r.id }}|{{ r.versao }}|{{ r.categoria }}" checked aria-label="Aprovar {{ r.descricao }}">
+        {{ facts(r) }}
+      </div>
+      {{ single(r, 'Outra categoria') }}
+    </li>
+    {% endfor %}
+  </ul>
+  <button class="btn primary" form="aprovar-{{ loop.index }}">Aprovar marcados</button>
+</section>
+{% endfor %}
+
+{% if alone %}
+<section class="panel">
+  <h2 class="section-title">Um por um</h2>
+  <ul class="review">
+    {% for r in alone %}
+    <li>
+      <div class="review-row">{{ facts(r) }}</div>
+      {% if r.pergunta %}<p class="wrap">{{ r.pergunta }}</p>{% endif %}
+      {% set choices_for = (r.opcoes or '').split() if r.estado == 'duvida' else ([r.categoria] if r.categoria else []) %}
+      <div class="row-actions">
+        {% for c in choices_for if c in category_names %}
+        <form method="post" action="/financas/revisar">
+          {{ hidden('escolher', r) }}<input type="hidden" name="categoria" value="{{ c }}">
+          <button class="btn small">{{ category_names[c] }}</button>
+        </form>
+        {% endfor %}
+      </div>
+      {{ single(r, 'Escolher categoria') }}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% for group in pending %}
+<section class="panel">
+  <h2 class="section-title wrap">{{ group.title }}</h2>
+  <form method="post" action="/financas/revisar">
+    {{ hidden('escolher') }}
+    <ul class="review">
+      {% for r in group['rows'] %}
+      <li>
+        <div class="review-row">
+          <input type="checkbox" name="item" value="{{ r.id }}|{{ r.versao }}|" checked aria-label="Selecionar {{ r.descricao }}">
+          {{ facts(r) }}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    <div class="inline-form gap-top">
+      <select name="categoria" required aria-label="Categoria">
+        <option value="">Categoria…</option>
+        {{ category_options(category_groups) }}
+      </select>
+      <button class="btn">Confirmar marcados</button>
+    </div>
+  </form>
+</section>
+{% endfor %}
+
+{% if not rows['items'] and not (flags and not view) %}<p class="muted">Nada para revisar aqui.</p>{% endif %}
+{% if rows.offset + rows['items'] | length < rows.total %}
+<a class="btn" href="/financas/revisar?{% if view %}vista={{ view }}&{% endif %}inicio={{ rows.offset + rows['items'] | length }}">Ver mais</a>
+{% endif %}
+
+{% if recent %}
+<details class="panel">
+  <summary>Confirmados recentemente</summary>
+  <form method="post" action="/financas/revisar">
+    {{ hidden('desfazer') }}
+    <ul class="review">
+      {% for r in recent %}
+      <li>
+        <div class="review-row">
+          <input type="checkbox" name="item" value="{{ r.id }}|{{ r.versao }}|{{ r.categoria }}" aria-label="Desfazer {{ r.descricao }}">
+          {{ facts(r) }}
+        </div>
+        <span class="task-sub">{{ category_names.get(r.categoria, r.categoria) }}{% if r.decidido_por and r.decidido_por != 'usuario' %} · {{ r.decidido_por }}{% endif %}{% if r.aprovacao %} · “{{ r.aprovacao }}”{% endif %}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    <button class="btn gap-top">Desfazer marcados</button>
+  </form>
+</details>
+{% endif %}
+{% endblock %}
