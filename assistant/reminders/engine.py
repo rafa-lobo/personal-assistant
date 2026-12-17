@@ -14,6 +14,8 @@ import logging
 from dataclasses import dataclass
 
 from ..checkin.service import CheckinService
+from ..finance.model import CONFIRMED, HISTORY
+from ..finance.service import LIVE
 from ..runtime import Runtime
 from ..tasks.model import WAITING, Task, as_date
 from ..tasks.schedule import due_moment, nag_settings, routine_due
@@ -129,6 +131,66 @@ class ReminderEngine:
             )
         return data
 
+    # ---- finance review ----------------------------------------------------
+
+    def review_payload(self, now: dt.datetime) -> dict | None:
+        """The daily "waiting for your review": a count, never amounts or descriptions."""
+        cfg = self.runtime.config
+        if not cfg.finance_enabled:
+            return None
+        local = now.astimezone(self.runtime.tz).replace(tzinfo=None, second=0, microsecond=0)
+        silence = cfg.data["silencio"]
+        quiet_start, quiet_end = _hhmm(silence["inicio"]), _hhmm(silence["fim"])
+        review = cfg.data["financas"]["revisao"]
+        at = _hhmm(review["lembrar"])
+        if in_silence(at, quiet_start, quiet_end):
+            at = quiet_end  # otherwise a time inside the quiet period would never be sent
+        if local.time() < at or in_silence(local.time(), quiet_start, quiet_end):
+            return None
+        tried = self.db.query_one(
+            "SELECT attempted_at, result FROM finance_alerts WHERE day = ?",
+            (local.date().isoformat(),),
+        )
+        if tried and (
+            tried["result"] == "ok" or tried["attempted_at"] > _utc(now - dt.timedelta(hours=1))
+        ):
+            return None
+        cutoff = local.date() - dt.timedelta(days=int(review["dias"]))
+        n = self.db.query_one(
+            f"SELECT COUNT(*) AS n FROM finance_transactions t WHERE {LIVE}"
+            " AND t.state != ? AND COALESCE(t.batch, '') != ? AND t.date <= ?",
+            (CONFIRMED, HISTORY, cutoff.isoformat()),
+        )["n"]
+        if not n:
+            return None
+        return {
+            "title": "Finanças para revisar",
+            "body": f"{n} lançamento esperando por você"
+            if n == 1
+            else f"{n} lançamentos esperando por você",
+            "tag": "financas-revisao",
+            "renotify": True,
+            "url": "/financas/revisar",
+            "actions": [],
+        }
+
+    def _send_review(self, now: dt.datetime, payload: dict) -> None:
+        result = self.sender.send(payload)
+        day = now.astimezone(self.runtime.tz).date().isoformat()
+        with self.db.connect() as conn:
+            conn.execute(
+                "INSERT INTO finance_alerts (day, attempted_at, result) VALUES (?, ?, ?)"
+                " ON CONFLICT(day) DO UPDATE SET attempted_at = excluded.attempted_at,"
+                " result = excluded.result",
+                (day, _utc(now), result),
+            )
+            conn.execute(
+                "INSERT INTO notifications (task_id, sent_at, result) VALUES (NULL, ?, ?)",
+                (_utc(now), result),
+            )
+        if result.startswith("erro"):
+            log.warning("finance review push failed")
+
     # ---- main loop ---------------------------------------------------------
 
     def due_candidates(self, now: dt.datetime) -> list[Candidate]:
@@ -175,7 +237,8 @@ class ReminderEngine:
         if not self.sender.enabled or not self.sender.has_devices():
             return []
         candidates = self.due_candidates(now)
-        if not candidates:
+        review = self.review_payload(now)
+        if not candidates and not review:
             return []
         today = now.astimezone(self.runtime.tz).date()
         limit = int(self.runtime.config.data["notificacoes"]["max_por_hora"])
@@ -187,6 +250,10 @@ class ReminderEngine:
         budget = limit - recent
         if budget <= 0:
             return []
+        if review and candidates and budget == 1:
+            review = None  # tasks first: it goes out when the hourly limit frees up
+        if review:
+            budget -= 1
         if len(candidates) <= budget:
             singles, summarized = candidates, []
         else:
@@ -214,6 +281,9 @@ class ReminderEngine:
                 (_utc(now), result),
             )
             sent.append(payload)
+        if review:
+            self._send_review(now, review)
+            sent.append(review)
         return sent
 
     def _record(self, now: dt.datetime, c: Candidate, result: str, summary: bool = False) -> None:
