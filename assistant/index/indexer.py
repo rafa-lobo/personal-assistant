@@ -27,12 +27,27 @@ from ..vault.paths import in_trash, search_excluded, within
 
 log = logging.getLogger(__name__)
 
-INDEX_TABLES = ("files", "notes_fts", "checkins", "problems", "tasks")
+INDEX_TABLES = (
+    "files",
+    "notes_fts",
+    "checkins",
+    "problems",
+    "tasks",
+    "finance_accounts",
+    "finance_categories",
+    "finance_transactions",
+    "finance_balances",
+    "finance_bills",
+    "finance_sources",
+)
 
 # Type handlers index typed files (e.g. tasks). They receive the connection,
 # path and parsed frontmatter and return validation messages (empty = valid).
 TypeHandler = Callable[[sqlite3.Connection, str, dict], list[str]]
-# Called when a path leaves the index, to drop rows owned by type handlers.
+# Path handlers index files known by where they are (e.g. CSV ledgers). They receive
+# the connection, path and text, and ignore paths that aren't theirs.
+PathHandler = Callable[[sqlite3.Connection, str, str], list[str]]
+# Called when a path leaves the index, to drop rows owned by the handlers.
 RemoveHook = Callable[[sqlite3.Connection, str], None]
 
 
@@ -46,6 +61,7 @@ class Indexer:
         self.storage = storage
         self.runtime = runtime
         self.type_handlers: dict[str, TypeHandler] = {}
+        self.path_handlers: list[PathHandler] = []
         self.remove_hooks: list[RemoveHook] = []
         self._rule_roots: frozenset[str] | None = None
 
@@ -85,7 +101,9 @@ class Indexer:
         """Re-index the folders with special indexing rules, on startup (the index may
         come from an older version of the app) and when the config moves those rules."""
         config = self.runtime.config
-        roots = frozenset([config.folder("lixeira"), *search_excluded(config)])
+        roots = frozenset(
+            [config.folder("lixeira"), config.folder("financas"), *search_excluded(config)]
+        )
         if roots == self._rule_roots:
             return
         affected = roots | (self._rule_roots or frozenset())
@@ -192,6 +210,10 @@ class Indexer:
             ):
                 for msg in self.type_handlers[ftype](conn, path, fm):
                     problems.append(("validacao", msg))
+            if text is not None and not in_trash(path, self.runtime.config):
+                for path_handler in self.path_handlers:
+                    for msg in path_handler(conn, path, text):
+                        problems.append(("validacao", msg))
             for kind, msg in problems:
                 self._add_problem(conn, path, kind, msg)
             if reload_runtime and path in self.runtime.watched_paths():

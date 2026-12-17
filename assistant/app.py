@@ -19,6 +19,8 @@ from .auth.sessions import DEV_USER, LoginRequired
 from .checkin.service import CheckinService
 from .config import Settings, get_settings
 from .db import Database
+from .finance import indexing as finance_indexing
+from .finance.service import FinanceService
 from .index.indexer import Indexer
 from .mcp_server.server import AssistantMCP
 from .reminders.engine import ReminderEngine
@@ -94,9 +96,14 @@ class Services:
         handler, remove = make_task_handler(self.runtime)
         self.indexer.type_handlers["tarefa"] = handler
         self.indexer.remove_hooks.append(remove)
+        self.indexer.type_handlers.update(finance_indexing.make_note_handlers(self.runtime))
+        handler, remove = finance_indexing.make_data_handler(self.runtime)
+        self.indexer.path_handlers.append(handler)
+        self.indexer.remove_hooks.append(remove)
         self.vault = Vault(self.storage, self.db, self.indexer, self.runtime)
         self.checkins = CheckinService(self.vault)
         self.tasks = TaskService(self.vault)
+        self.finance = FinanceService(self.vault)
         self.push = PushSender(
             self.db, settings.vapid_public_key, settings.vapid_private_key, settings.vapid_subject
         )

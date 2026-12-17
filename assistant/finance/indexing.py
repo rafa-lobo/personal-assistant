@@ -1,0 +1,247 @@
+"""Index handlers for the finance folder: typed notes and the CSV files in Dados/."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+
+from ..runtime import Runtime
+from ..vault.paths import canonical, finance_data, within
+from . import money
+from .ledger import Ledger, LedgerError, row_version
+from .model import (
+    ACCOUNT_KINDS,
+    DEFAULT_SPACE,
+    NATURES,
+    PENDING,
+    SLUG,
+    FinanceError,
+    parse_date,
+    transaction_problem,
+)
+
+TABLES = (
+    "finance_accounts",
+    "finance_categories",
+    "finance_transactions",
+    "finance_balances",
+    "finance_bills",
+    "finance_sources",
+)
+
+
+def _day_of_month(value: object) -> bool:
+    return value is None or (type(value) is int and 1 <= value <= 31)
+
+
+def make_note_handlers(runtime: Runtime):
+    def account(conn: sqlite3.Connection, path: str, fm: dict) -> list[str]:
+        if not within(path, runtime.config.folder("financas")):
+            return []
+        errors = []
+        account_id = str(fm.get("id") or "")
+        if not SLUG.fullmatch(account_id):
+            errors.append("conta: 'id' deve usar letras minúsculas, números e hífen")
+        if fm.get("tipo_conta") not in tuple(ACCOUNT_KINDS):
+            errors.append("conta: 'tipo_conta' deve ser " + ", ".join(ACCOUNT_KINDS))
+        for key in ("fechamento", "vencimento"):
+            if not _day_of_month(fm.get(key)):
+                errors.append(f"conta: '{key}' deve ser um dia de 1 a 31")
+        if (
+            not errors
+            and conn.execute(
+                "SELECT 1 FROM finance_accounts WHERE id = ? AND path != ?", (account_id, path)
+            ).fetchone()
+        ):
+            errors.append(f"conta: id repetido ({account_id})")
+        if errors:
+            return errors
+        conn.execute(
+            "INSERT OR REPLACE INTO finance_accounts"
+            " (path, id, name, kind, space, closing_day, due_day, active)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                path,
+                account_id,
+                str(fm.get("nome") or account_id),
+                fm["tipo_conta"],
+                str(fm.get("espaco") or DEFAULT_SPACE),
+                fm.get("fechamento"),
+                fm.get("vencimento"),
+                int(fm.get("ativa") is not False),
+            ),
+        )
+        return []
+
+    def categories(conn: sqlite3.Connection, path: str, fm: dict) -> list[str]:
+        if not within(path, runtime.config.folder("financas")):
+            return []
+        items = fm.get("categorias")
+        if items is None:
+            return []
+        if not isinstance(items, list):
+            return ["'categorias' deve ser uma lista"]
+        errors = []
+        for position, item in enumerate(items):
+            item = item if isinstance(item, dict) else {}
+            category_id = str(item.get("id") or "")
+            nature = item.get("natureza", "despesa")
+            if not SLUG.fullmatch(category_id) or not item.get("nome"):
+                errors.append(f"categoria {position + 1}: precisa de 'id' e 'nome' válidos")
+            elif nature not in tuple(NATURES):
+                errors.append(f"categoria {category_id}: natureza desconhecida")
+            elif conn.execute(
+                "SELECT 1 FROM finance_categories WHERE id = ?", (category_id,)
+            ).fetchone():
+                errors.append(f"categoria repetida: {category_id}")
+            else:
+                conn.execute(
+                    "INSERT INTO finance_categories"
+                    " (path, id, label, grp, nature, essential, position)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        path,
+                        category_id,
+                        str(item["nome"]),
+                        str(item.get("grupo") or "Outros"),
+                        nature,
+                        int(item.get("essencial") is True),
+                        position,
+                    ),
+                )
+        return errors
+
+    return {"conta": account, "categorias": categories}
+
+
+def data_kind(path: str, runtime: Runtime) -> str | None:
+    """Which finance file this is, or None."""
+    data = finance_data(runtime.config)
+    if not path.lower().endswith(".csv") or not within(path, data):
+        return None
+    inside = canonical(path)[len(canonical(data)) + 1 :].split("/")
+    for kind, folder in (
+        ("transactions", "Lançamentos"),
+        ("balances", "Saldos"),
+        ("bills", "Faturas"),
+    ):
+        if len(inside) > 1 and inside[0] == canonical(folder):
+            return kind
+    return "sources" if inside == [canonical("Conexões.csv")] else None
+
+
+def _transaction(conn, path: str, row: dict[str, str]) -> str | None:
+    if problem := transaction_problem(row):
+        return problem
+    if conn.execute(
+        "SELECT 1 FROM finance_transactions WHERE id = ? AND path != ?", (row["id"], path)
+    ).fetchone():
+        return "id também existe em outro arquivo"
+    conn.execute(
+        "INSERT INTO finance_transactions (path, id, account, source, external_id, batch, date,"
+        " competence, cash_date, cents, description, category, state, bank_status, space, parent,"
+        " version, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            path,
+            row["id"],
+            row["conta"],
+            row.get("origem") or "manual",
+            row.get("id_externo") or None,
+            row.get("lote") or None,
+            row["data"],
+            row.get("competencia") or row["data"][:7],
+            row.get("data_caixa") or None,
+            money.parse_stored(row["valor"]),
+            row.get("descricao", ""),
+            row.get("categoria") or None,
+            row.get("estado") or PENDING,
+            row.get("status_banco") or None,
+            row.get("espaco") or DEFAULT_SPACE,
+            row.get("parte_de") or None,
+            row_version(row),
+            json.dumps(row, ensure_ascii=False),
+        ),
+    )
+    return None
+
+
+def _balance(conn, path: str, row: dict[str, str]) -> str | None:
+    conn.execute(
+        "INSERT INTO finance_balances (path, id, account, date, cents, source)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            path,
+            row["id"],
+            row.get("conta", ""),
+            parse_date(row.get("data")).isoformat(),
+            money.parse_stored(row.get("valor", "")),
+            row.get("origem") or "manual",
+        ),
+    )
+    return None
+
+
+def _bill(conn, path: str, row: dict[str, str]) -> str | None:
+    conn.execute(
+        "INSERT INTO finance_bills (path, id, account, external_id, due, closing, cents)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            path,
+            row["id"],
+            row.get("conta", ""),
+            row.get("id_externo") or None,
+            parse_date(row.get("vencimento"), "vencimento").isoformat(),
+            row.get("fechamento") or None,
+            money.parse_stored(row.get("valor", "")),
+        ),
+    )
+    return None
+
+
+def _source(conn, path: str, row: dict[str, str]) -> str | None:
+    if not row.get("conta") or not row.get("item"):
+        return "conexão sem conta ou item"
+    conn.execute(
+        "INSERT INTO finance_sources (path, id, account, item, since, active)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            path,
+            row["id"],
+            row["conta"],
+            row["item"],
+            parse_date(row.get("desde"), "desde").isoformat(),
+            int(row.get("ativa") != "nao"),
+        ),
+    )
+    return None
+
+
+_READERS = {"transactions": _transaction, "balances": _balance, "bills": _bill, "sources": _source}
+
+
+def make_data_handler(runtime: Runtime):
+    def handler(conn: sqlite3.Connection, path: str, text: str) -> list[str]:
+        kind = data_kind(path, runtime)
+        if kind is None:
+            return []
+        try:
+            ledger = Ledger.parse(text)
+        except LedgerError as exc:
+            return [f"arquivo não indexado: {exc}"]
+        problems = list(ledger.problems)
+        for record in ledger.records:
+            if record.row is None:
+                continue
+            try:
+                problem = _READERS[kind](conn, path, record.row)
+            except (FinanceError, money.MoneyError) as exc:
+                problem = str(exc)
+            if problem:
+                problems.append(f"linha {record.line}: {problem}")
+        return problems
+
+    def remove(conn: sqlite3.Connection, path: str) -> None:
+        for table in TABLES:
+            conn.execute(f"DELETE FROM {table} WHERE path = ?", (path,))
+
+    return handler, remove

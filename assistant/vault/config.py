@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -44,6 +45,11 @@ DEFAULTS: dict[str, Any] = {
         "financas": "2. Areas/Finanças Pessoais",
     },
     "busca": {"excluir": []},
+    "financas": {
+        "ativo": False,
+        "inicio": None,  # first day to import; None = as far back as the bank gives
+        "revisao": {"lembrar": "19:00", "dias": 3},
+    },
     "habitos": [],
     "escalas": [],
 }
@@ -95,6 +101,7 @@ class VaultConfig:
         search = data.get("busca")
         if not isinstance(search, dict) or not isinstance(search.get("excluir"), list):
             raise ConfigError("'busca.excluir' deve ser uma lista de pastas")
+        _check_finance(data.get("financas"))
 
     @classmethod
     def load(cls, yaml_text: str | None, environ: dict[str, str] | None = None) -> VaultConfig:
@@ -122,9 +129,28 @@ class VaultConfig:
         return [str(s) for s in self.data["escalas"]]
 
     @property
+    def finance_enabled(self) -> bool:
+        return self.data["financas"]["ativo"] is True
+
+    @property
     def search_excluded(self) -> list[str]:
         return [str(f) for f in self.data["busca"]["excluir"]]
 
     @property
     def machine_names(self) -> list[str]:
         return [str(n) for n in self.data["sincronizacao"].get("nomes_maquinas") or []]
+
+
+def _check_finance(finance: Any) -> None:
+    if not isinstance(finance, dict) or not isinstance(finance.get("ativo"), bool):
+        raise ConfigError("'financas.ativo' deve ser true ou false")
+    start = finance.get("inicio")
+    if start is not None and not re.fullmatch(r"\d{4}-\d\d-\d\d", str(start)):
+        raise ConfigError("'financas.inicio' deve ser AAAA-MM-DD")
+    review = finance.get("revisao")
+    if not isinstance(review, dict) or not re.fullmatch(
+        r"([01]?\d|2[0-3]):[0-5]\d", str(review.get("lembrar"))
+    ):
+        raise ConfigError("'financas.revisao.lembrar' deve ser HH:MM")
+    if type(review.get("dias")) is not int or review["dias"] < 0:
+        raise ConfigError("'financas.revisao.dias' deve ser um número inteiro de dias")
