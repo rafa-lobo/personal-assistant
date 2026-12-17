@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#2370cd">
+  <meta name="theme-color" content="#f6f6f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
@@ -22,28 +23,35 @@
   {% set in_more = section in ('atencao', 'configuracoes') or (finance_on and section == 'habitos') %}
   <nav class="tabbar" aria-label="Navegação principal" x-data="{ more: false }" @keydown.escape.window="more = false">
     <span class="brand">Assistente</span>
-    <a href="/" {% if section == 'hoje' %}aria-current="page"{% endif %}><span class="ico">☀️</span>Hoje</a>
-    <a href="/tarefas" {% if section == 'tarefas' %}aria-current="page"{% endif %}><span class="ico">📋</span>Tarefas</a>
+    <a href="/" {% if section == 'hoje' %}aria-current="page"{% endif %}><span class="ico">{{ icon('sun') }}</span>Hoje</a>
+    <a href="/tarefas" {% if section == 'tarefas' %}aria-current="page"{% endif %}><span class="ico">{{ icon('clipboard-check') }}</span>Tarefas</a>
     {% if finance_on %}
-    <a href="/financas" {% if section == 'financas' %}aria-current="page"{% endif %}><span class="ico">💰</span>Finanças</a>
+    <a href="/financas" {% if section == 'financas' %}aria-current="page"{% endif %}><span class="ico">{{ icon('wallet') }}</span>Finanças</a>
+    {% if fin %}
+    <div class="side-sub">
+      <a href="/financas" {% if fin == 'extrato' %}aria-current="page"{% endif %}>{{ icon('list', 's') }}Extrato</a>
+      <a href="/financas/revisar" {% if fin == 'revisar' %}aria-current="page"{% endif %}>{{ icon('inbox', 's') }}Revisar{% if review_count %}<span class="badge info">{{ review_count }}</span>{% endif %}</a>
+      <a href="/financas/contas" {% if fin in ('contas', 'categorias', 'conexoes') %}aria-current="page"{% endif %}>{{ icon('settings-2', 's') }}Configurar</a>
+    </div>
+    {% endif %}
     {% else %}
-    <a href="/habitos" {% if section == 'habitos' %}aria-current="page"{% endif %}><span class="ico">📈</span>Hábitos</a>
+    <a href="/habitos" {% if section == 'habitos' %}aria-current="page"{% endif %}><span class="ico">{{ icon('chart-column') }}</span>Hábitos</a>
     {% endif %}
     <button type="button" class="more-btn" :aria-expanded="more" aria-controls="more-sheet" @click="more = !more"
             {% if in_more %}aria-current="page"{% endif %}>
-      <span class="ico">☰{% if problem_count %}<span class="badge" aria-label="{{ problem_count }} problemas">{{ problem_count }}</span>{% endif %}</span>Mais
+      <span class="ico">{{ icon('ellipsis') }}{% if problem_count %}<span class="badge" aria-label="{{ problem_count }} problemas">{{ problem_count }}</span>{% endif %}</span>Mais
     </button>
     <div class="backdrop" x-show="more" x-transition.opacity x-cloak @click="more = false"></div>
     <div id="more-sheet" class="more-sheet" :class="more && 'open'">
       {% if finance_on %}
-      <a href="/habitos" {% if section == 'habitos' %}aria-current="page"{% endif %}><span class="ico">📈</span>Hábitos</a>
+      <a href="/habitos" {% if section == 'habitos' %}aria-current="page"{% endif %}><span class="ico">{{ icon('chart-column') }}</span>Hábitos</a>
       {% endif %}
       <a href="/atencao" {% if section == 'atencao' %}aria-current="page"{% endif %}>
-        <span class="ico">⚠️</span>Atenção{% if problem_count %}<span class="badge">{{ problem_count }}</span>{% endif %}
+        <span class="ico">{{ icon('triangle-alert') }}</span>Atenção{% if problem_count %}<span class="badge">{{ problem_count }}</span>{% endif %}
       </a>
-      <a href="/configuracoes" {% if section == 'configuracoes' %}aria-current="page"{% endif %}><span class="ico">⚙️</span>Ajustes</a>
+      <a href="/configuracoes" {% if section == 'configuracoes' %}aria-current="page"{% endif %}><span class="ico">{{ icon('settings-2') }}</span>Ajustes</a>
       <form class="other-day" action="/checkin" method="get">
-        <label for="other-day"><span class="ico">🗓️</span>Check-in de outro dia</label>
+        <label for="other-day"><span class="ico">{{ icon('calendar-days') }}</span>Check-in de outro dia</label>
         <span class="other-day-row">
           <input id="other-day" type="date" name="d" required max="{{ today_iso }}">
           <button class="btn small" type="submit">Abrir</button>

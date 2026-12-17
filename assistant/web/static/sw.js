@@ -10,6 +10,7 @@ const SHELL = [
   "/static/vendor/htmx.min.js",
   "/static/icons/icon-192.png",
   "/static/icons/badge-96.png",
+  "/static/icons/ui.svg",
 ];
 const PAGES = ["/", "/checkin"];
 

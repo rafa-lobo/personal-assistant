@@ -40,6 +40,12 @@ ALERTS = {
     "valor_alterado_dividido": "o banco mudou o valor do que foi dividido",
 }
 log = logging.getLogger(__name__)
+PAGES = {  # the finance section a template belongs to
+    "financas_revisar.html": "revisar",
+    "financas_contas.html": "contas",
+    "financas_categorias.html": "categorias",
+    "financas_conexoes.html": "conexoes",
+}
 
 
 def no_store(response: Response) -> None:
@@ -62,6 +68,12 @@ def _svc(request: Request):
 
 
 def page(request: Request, name: str, status_code: int = 200, **ctx: Any) -> HTMLResponse:
+    svc = _svc(request)
+    if svc.enabled:
+        ctx.setdefault("fin", PAGES.get(name, "extrato"))
+        ctx.setdefault(
+            "review_count", request.app.state.services.finance_review.counts()["recentes"]
+        )
     response = render(request, name, status_code=status_code, nav="financas", **ctx)
     response.headers.update(NO_STORE)
     return response

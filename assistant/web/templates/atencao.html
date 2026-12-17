@@ -24,7 +24,7 @@
   <ul class="problems">
     {% for p in problems %}
     <li class="problem {{ p.kind }}">
-      <span class="badge">{{ {'validacao': 'validação', 'conflito': 'conflito', 'leitura': 'leitura'}.get(p.kind, p.kind) }}</span>
+      <span class="tag">{{ {'validacao': 'validação', 'conflito': 'conflito', 'leitura': 'leitura'}.get(p.kind, p.kind) }}</span>
       <code class="path">{{ p.path }}</code>
       <span>{{ p.message }}</span>
     </li>
