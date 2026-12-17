@@ -202,6 +202,9 @@ read/write round trip byte for byte (after LF normalization), and with
   `Sec-Fetch-Site`). The MCP and OAuth endpoints accept other origins, as they never
   use cookies. Behind a proxy, keep the `Host` header or set `BASE_URL` correctly.
 - Writes to protected paths are refused: see *How it works*.
+- Real bank data stays out of git: exports (OFX, QFX, spreadsheets, CSV, PDF) and
+  `/imports/` are ignored, except CSV fixtures in `tests/` and `example/`. gitleaks
+  also flags CPF numbers; use `000.000.000-00` as a placeholder.
 
 ## Development
 
