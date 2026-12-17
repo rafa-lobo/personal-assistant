@@ -26,6 +26,8 @@ from ..finance.model import (
     parse_date,
     parse_month,
 )
+from ..finance.purchases import purchases
+from ..finance.review import BATCH_MAX
 from ..finance.service import USER
 from ..storage.base import StorageError
 from ..tasks.service import TaskError
@@ -89,9 +91,8 @@ def page(request: Request, name: str, status_code: int = 200, **ctx: Any) -> HTM
     svc = _svc(request)
     if svc.enabled:
         ctx.setdefault("fin", PAGES.get(name, "extrato"))
-        ctx.setdefault(
-            "review_count", request.app.state.services.finance_review.counts()["recentes"]
-        )
+        if "review_count" not in ctx:
+            ctx["review_count"] = request.app.state.services.finance_review.to_review()
     response = render(request, name, status_code=status_code, nav="financas", **ctx)
     response.headers.update(NO_STORE)
     return response
@@ -554,19 +555,70 @@ def _create_renewal_tasks(state) -> None:
 # ---- review queue ----------------------------------------------------------------
 
 
-def _groups(items: list[dict[str, Any]], key) -> list[dict[str, Any]]:
-    groups: dict[Any, dict[str, Any]] = {}
-    for row in items:
+def _queue_groups(rows: list[dict[str, Any]], known: dict[str, Any]) -> list[dict[str, Any]]:
+    """The queue's groups: a category's suggestions, what is decided alone, then merchants."""
+    groups: dict[tuple, dict[str, Any]] = {}
+    for found in purchases(rows):
+        row = found[0]
+        if row["estado"] == DOUBT or row.get("alerta"):
+            key = ("alone", row["id"])
+        elif row["estado"] == SUGGESTED and row.get("categoria") in known:
+            key = ("suggested", row["categoria"])
+        else:
+            # A row that doesn't say who was paid is never grouped with another.
+            key = ("pending", suggest.merchant(row) or row["id"])
+        cents = sum(r["centavos"] for r in found)
         group = groups.setdefault(
-            key(row),
+            key,
             {
-                "title": row.get("descricao") or "Sem descrição",
+                "kind": key[0],
+                "title": row["titulo"] or "Sem descrição",
                 "category": row.get("categoria") or "",
-                "rows": [],
+                "purchases": [],
+                "cents": 0,
             },
         )
-        group["rows"].append(row)
-    return list(groups.values())
+        group["cents"] += cents
+        category = row.get("categoria") or "" if key[0] != "pending" else ""
+        group["purchases"].append(
+            {
+                "row": row,
+                "count": len(found),
+                "cents": cents,
+                "each": amount(abs(row["centavos"])).lstrip("+"),
+                "value": " ".join(f"{r['id']}|{r['versao']}|{category}" for r in found),
+            }
+        )
+    order = {"suggested": 0, "alone": 1, "pending": 2}
+    return sorted(groups.values(), key=lambda g: order[g["kind"]])
+
+
+def _queue_pages(groups: list[dict[str, Any]]) -> list[tuple[int, list[dict[str, Any]]]]:
+    """(offset in rows, groups) per page. A group is only cut past what one action accepts."""
+    parts: list[tuple[int, dict[str, Any]]] = []
+    for group in groups:
+        chunk, size = [], 0
+        for item in group["purchases"]:
+            if chunk and size + item["count"] > BATCH_MAX:
+                parts.append((size, _part(group, chunk)))
+                chunk, size = [], 0
+            chunk.append(item)
+            size += item["count"]
+        parts.append((size, _part(group, chunk)))
+    pages: list[tuple[int, list[dict[str, Any]]]] = []
+    offset, used = 0, 0
+    for size, group in parts:
+        if not pages or used + size > QUEUE_SIZE:
+            pages.append((offset, []))
+            used = 0
+        pages[-1][1].append(group)
+        used += size
+        offset += size
+    return pages
+
+
+def _part(group: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any]:
+    return {**group, "purchases": items, "cents": sum(i["cents"] for i in items)}
 
 
 def _review_page(
@@ -580,41 +632,41 @@ def _review_page(
     review = request.app.state.services.finance_review
     view = "historico" if vista == "historico" else ""
     try:
-        rows = review.queue(history=bool(view), limit=QUEUE_SIZE, offset=inicio)
-        counts, flags, recent = review.counts(), review.flags(), review.recent()
+        rows = review.open_rows(history=bool(view))
+        waiting = {"recentes": review.to_review(), "historico": review.to_review(history=True)}
+        flags, recent = review.flags(), review.recent()
     except FinanceError as exc:
         return failed(request, exc)
-    suggested, alone, pending = [], [], []
-    for row in rows["items"]:
-        if row["estado"] == DOUBT or row.get("alerta"):
-            alone.append(row)
-        elif row["estado"] == SUGGESTED and row.get("categoria"):
-            suggested.append(row)
-        else:
-            pending.append(row)
-
-    def merchant(row):
-        # A row that doesn't say who was paid is never grouped with another.
-        return suggest.merchant(row) or row["id"]
-
-    def suggestion(row):
-        return (row["categoria"], merchant(row) if view else None)
-
+    shown = choices(svc)
+    pages = _queue_pages(_queue_groups(rows, shown["category_marks"])) or [(0, [])]
+    index = max([i for i, (start, _) in enumerate(pages) if start <= inicio], default=0)
+    start, groups = pages[index]
+    by_kind: dict[str, list] = {"suggested": [], "alone": [], "pending": []}
+    for group in groups:
+        by_kind[group["kind"]].append(group)
+    query = [("vista", view)] if view else []
+    query += [("inicio", str(start))] if start else []
     return page(
         request,
         "financas_revisar.html",
         status_code,
         view=view,
-        rows=rows,
-        counts=counts,
+        start=start,
+        previous=pages[index - 1][0] if index else None,
+        following=pages[index + 1][0] if index + 1 < len(pages) else None,
+        here=f"/financas/revisar?{urlencode(query)}" if query else "/financas/revisar",
+        waiting=waiting,
+        review_count=waiting["recentes"],
         flags=flags,
         recent=recent,
-        alone=alone,
-        suggested=_groups(suggested, suggestion),
-        pending=_groups(pending, merchant),
+        suggested=by_kind["suggested"],
+        checked=sum(len(g["purchases"]) for g in by_kind["suggested"]),
+        alone=[p for g in by_kind["alone"] for p in g["purchases"]],
+        pending=by_kind["pending"],
+        today=svc.today(),
         error=error,
         msg=request.query_params.get("msg"),
-        **choices(svc),
+        **shown,
     )
 
 
@@ -629,12 +681,15 @@ async def review_submit(request: Request):
     page_user(request)
     form = await request.form(max_fields=2000)
     items = []
-    for value in form.getlist("item"):
-        row_id, _, rest = str(value).partition("|")
+    # One checkbox is one purchase: it may carry several installments.
+    for value in (v for field in form.getlist("item") for v in str(field).split()):
+        row_id, _, rest = value.partition("|")
         version, _, category = rest.partition("|")
         items.append({"id": row_id, "version": version, "category": category})
     action, category = str(form.get("acao", "")), str(form.get("categoria", ""))
     vista = "historico" if form.get("vista") == "historico" else ""
+    typed_start = str(form.get("inicio", ""))
+    inicio = int(typed_start) if re.fullmatch(r"[0-9]{1,6}", typed_start) else 0
     review = request.app.state.services.finance_review
 
     def act() -> tuple[str, dict[str, Any]]:
@@ -651,12 +706,14 @@ async def review_submit(request: Request):
     try:
         done, result = await anyio.to_thread.run_sync(act)
     except (FinanceError, StorageError) as exc:
-        return _review_page(request, vista, error=str(exc), status_code=422)
+        return _review_page(request, vista, inicio, error=str(exc), status_code=422)
     if refused := result["refused"]:
         reasons = "; ".join(dict.fromkeys(r["reason"] for r in refused))
         error = f"{len(result['done'])} {done}. {len(refused)} não mudaram: {reasons}"
-        return _review_page(request, vista, error=error, status_code=409)
+        return _review_page(request, vista, inicio, error=error, status_code=409)
     query = "vista=historico&" if vista else ""
+    if inicio:
+        query += f"inicio={inicio}&"
     message = quote(f"{len(result['done'])} {done}")
     return RedirectResponse(
         f"/financas/revisar?{query}msg={message}", status_code=303, headers=NO_STORE

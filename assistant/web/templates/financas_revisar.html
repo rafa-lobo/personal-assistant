@@ -1,95 +1,98 @@
 {% extends "base.html" %}
-{% from "_financas.html" import category_options, flashes, sections with context %}
+{% from "_financas.html" import category_select, flashes, notes, origin, picker, sections, top with context %}
 {% block title %}Revisar · Assistente{% endblock %}
-{% macro facts(r) %}
-<a class="review-text" href="/financas/l/{{ r.id }}">
-  <span class="txn-title">{{ r.descricao or 'Sem descrição' }}</span>
-  <span class="task-sub">{{ r.data[8:10] }}/{{ r.data[5:7] }}/{{ r.data[:4] }} · {{ account_names.get(r.conta, r.conta) }}{% if r.parcelas %} · {{ r.parcela }}/{{ r.parcelas }}{% endif %}</span>
-  {% if r.contraparte %}<span class="task-sub">{{ r.contraparte }}</span>{% endif %}
-  {% if r.status_banco == 'pendente' %}<span class="task-sub">no banco: pendente</span>{% endif %}
-  {% if r.alerta %}<span class="state">{{ alerts.get(r.alerta, r.alerta) }}</span>{% endif %}
-</a>
-<span class="amount {% if r.centavos > 0 %}ok-text{% endif %}">{{ r.centavos | brl }}</span>
-{% endmacro %}
-{% macro hidden(action, r=None) %}
+{% macro hidden(action, p=None) %}
 <input type="hidden" name="acao" value="{{ action }}">
 <input type="hidden" name="vista" value="{{ view }}">
-{% if r %}<input type="hidden" name="item" value="{{ r.id }}|{{ r.versao }}|{{ r.categoria or '' }}">{% endif %}
+<input type="hidden" name="inicio" value="{{ start }}">
+{% if p %}<input type="hidden" name="item" value="{{ p.value }}">{% endif %}
 {% endmacro %}
-{% macro single(r, label) %}
-<details>
+{% macro facts(r, p=None) %}
+<a class="txn review-txn" href="/financas/l/{{ r.id }}?volta={{ here | urlencode }}">
+  <span class="txn-title">{{ r.titulo or 'Sem descrição' }}
+    {%- if p and p.count > 1 %} <small>{{ p.count }}x {{ p.each }}{% if p.count | string != r.parcelas %} de {{ r.parcelas }}{% endif %}</small>
+    {%- elif r.parcelas %} <small>{{ r.parcela }}/{{ r.parcelas }}</small>{% endif %}</span>
+  <span class="txn-amount amount {% if r.centavos > 0 %}ok-text{% endif %}">{{ (p.cents if p else r.centavos) | valor }}</span>
+  <span class="txn-when">{{ day_label(r.data, today) }}</span>
+  {{ origin(r) }}
+  {% if r.titulo != r.descricao %}<span class="txn-bank">{{ r.descricao }}</span>{% endif %}
+  {{ notes(r) }}
+</a>
+{% endmacro %}
+{% macro other(p, label) %}
+<details class="other">
   <summary>{{ label }}</summary>
-  <form method="post" action="/financas/revisar" class="inline-form">
-    {{ hidden('escolher', r) }}
-    <select name="categoria" required aria-label="Categoria">
-      <option value="">Categoria…</option>
-      {{ category_options(category_groups) }}
-    </select>
-    <button class="btn small">Confirmar</button>
+  <form method="post" action="/financas/revisar" class="other-form" data-keep-place>
+    {{ hidden('escolher', p) }}
+    {{ category_select(category_groups, required=true) }}
+    <button class="btn">Confirmar</button>
   </form>
 </details>
 {% endmacro %}
 {% block content %}
-<header class="head"><h1>Revisar</h1></header>
-{{ flashes(msg, error) }}
+<div class="finance review-page">
+{{ top() }}
 {{ sections('revisar') }}
-<nav class="chips" aria-label="Fila">
-  <a class="chip" href="/financas/revisar" {% if not view %}aria-current="page"{% endif %}>Recentes ({{ counts.recentes }})</a>
-  <a class="chip" href="/financas/revisar?vista=historico" {% if view %}aria-current="page"{% endif %}>Histórico ({{ counts.historico }})</a>
+{{ flashes(msg, error) }}
+<nav class="switch" aria-label="Fila">
+  <a href="/financas/revisar" {% if not view %}aria-current="page"{% endif %}>Recentes ({{ waiting.recentes }})</a>
+  <a href="/financas/revisar?vista=historico" {% if view %}aria-current="page"{% endif %}>Histórico ({{ waiting.historico }})</a>
 </nav>
 
-{% if flags and not view %}
-<section class="panel">
-  <h2 class="section-title">Conferir</h2>
-  <ul class="review">
-    {% for r in flags %}
-    <li>
-      <div class="review-row">{{ facts(r) }}</div>
-      <form method="post" action="/financas/revisar">{{ hidden('conferir', r) }}<button class="btn small">Conferi</button></form>
-    </li>
-    {% endfor %}
-  </ul>
-</section>
+{% if flags and not view and not start %}
+<h2 class="group-head attention">{{ icon('triangle-alert', 's') }}<span>Conferir</span></h2>
+<ul class="rows">
+  {% for r in flags %}
+  <li class="needs-row">
+    {{ facts(r) }}
+    <form method="post" action="/financas/revisar" class="options" data-keep-place>
+      {{ hidden('conferir') }}<input type="hidden" name="item" value="{{ r.id }}|{{ r.versao }}|{{ r.categoria or '' }}">
+      <button class="btn">Conferi</button>
+    </form>
+  </li>
+  {% endfor %}
+</ul>
 {% endif %}
 
+{% if suggested %}<form method="post" action="/financas/revisar" id="aprovar">{{ hidden('aprovar') }}</form>{% endif %}
 {% for group in suggested %}
-<section class="panel">
-  <h2 class="section-title">{{ category_names.get(group.category, group.category) }}{% if view %} <small class="muted">{{ group.title }}</small>{% endif %}</h2>
-  <form method="post" action="/financas/revisar" id="aprovar-{{ loop.index }}">{{ hidden('aprovar') }}</form>
-  <ul class="review">
-    {% set form = 'aprovar-' ~ loop.index %}
-    {% for r in group['rows'] %}
-    <li>
-      <div class="review-row">
-        <input type="checkbox" name="item" form="{{ form }}" value="{{ r.id }}|{{ r.versao }}|{{ r.categoria }}" checked aria-label="Aprovar {{ r.descricao }}">
-        {{ facts(r) }}
+{% set c = category_marks[group.category] %}
+<section>
+  <h2 class="group-head">{{ icon(c.icon, 's') }}<span>{{ c.label }}</span><small>{{ group.purchases | length }} {{ 'sugestão' if group.purchases | length == 1 else 'sugestões' }} · <span class="amount">{{ group.cents | valor }}</span></small></h2>
+  <ul class="rows">
+    {% for p in group.purchases %}
+    <li id="l-{{ p.row.id }}">
+      <div class="pick-row">
+        <label class="pick"><input type="checkbox" name="item" form="aprovar" value="{{ p.value }}" checked aria-label="Aprovar {{ p.row.titulo }}"></label>
+        {{ facts(p.row, p) }}
       </div>
-      {{ single(r, 'Outra categoria') }}
+      {{ other(p, 'Outra categoria') }}
     </li>
     {% endfor %}
   </ul>
-  <button class="btn primary" form="aprovar-{{ loop.index }}">Aprovar marcados</button>
 </section>
 {% endfor %}
 
 {% if alone %}
-<section class="panel">
-  <h2 class="section-title">Um por um</h2>
-  <ul class="review">
-    {% for r in alone %}
-    <li>
-      <div class="review-row">{{ facts(r) }}</div>
-      {% if r.pergunta %}<p class="wrap">{{ r.pergunta }}</p>{% endif %}
-      {% set choices_for = (r.opcoes or '').split() if r.estado == 'duvida' else ([r.categoria] if r.categoria else []) %}
-      <div class="row-actions">
-        {% for c in choices_for if c in category_names %}
-        <form method="post" action="/financas/revisar">
-          {{ hidden('escolher', r) }}<input type="hidden" name="categoria" value="{{ c }}">
-          <button class="btn small">{{ category_names[c] }}</button>
-        </form>
+<section>
+  <h2 class="group-head attention">{{ icon('circle-help', 's') }}<span>Precisa de você</span><small>uma por vez</small></h2>
+  <ul class="rows">
+    {% for p in alone %}
+    {% set r = p.row %}
+    <li id="l-{{ r.id }}" class="needs-row">
+      {{ facts(r) }}
+      {% if r.pergunta %}<p class="ask wrap">{{ r.pergunta }}</p>{% endif %}
+      {% set options = (r.opcoes or '').split() if r.estado == 'duvida' else ([r.categoria] if r.categoria else []) %}
+      {% set known = options | select('in', category_marks) | list %}
+      {% if known %}
+      <form method="post" action="/financas/revisar" class="options" data-keep-place>
+        {{ hidden('escolher', p) }}
+        {% for c in known %}
+        <button class="btn" name="categoria" value="{{ c }}">{{ icon(category_marks[c].icon, 's') }}{{ category_marks[c].label }}</button>
         {% endfor %}
-      </div>
-      {{ single(r, 'Escolher categoria') }}
+      </form>
+      {% endif %}
+      {{ other(p, 'Outra…' if known else 'Definir categoria') }}
     </li>
     {% endfor %}
   </ul>
@@ -97,49 +100,49 @@
 {% endif %}
 
 {% for group in pending %}
-<section class="panel">
-  <h2 class="section-title wrap">{{ group.title }}</h2>
-  <form method="post" action="/financas/revisar">
+<section>
+  <h2 class="group-head attention">{{ icon('circle-help', 's') }}<span>{{ group.title }}</span><small>sem categoria</small></h2>
+  <form method="post" action="/financas/revisar" class="rows" data-keep-place>
     {{ hidden('escolher') }}
-    <ul class="review">
-      {% for r in group['rows'] %}
-      <li>
-        <div class="review-row">
-          <input type="checkbox" name="item" value="{{ r.id }}|{{ r.versao }}|" checked aria-label="Selecionar {{ r.descricao }}">
-          {{ facts(r) }}
-        </div>
+    <ul class="group-rows">
+      {% for p in group.purchases %}
+      <li id="l-{{ p.row.id }}" class="needs-row pick-row">
+        <label class="pick"><input type="checkbox" name="item" value="{{ p.value }}" checked aria-label="Selecionar {{ p.row.titulo }}"></label>
+        {{ facts(p.row, p) }}
       </li>
       {% endfor %}
     </ul>
-    <div class="inline-form gap-top">
-      <select name="categoria" required aria-label="Categoria">
-        <option value="">Categoria…</option>
-        {{ category_options(category_groups) }}
-      </select>
-      <button class="btn">Confirmar marcados</button>
+    <div class="choose">
+      {{ category_select(category_groups, required=true, empty='Definir categoria') }}
+      <button class="btn">Confirmar</button>
     </div>
   </form>
 </section>
 {% endfor %}
 
-{% if not rows['items'] and not (flags and not view) %}<p class="muted">Nada para revisar aqui.</p>{% endif %}
-{% if rows.offset + rows['items'] | length < rows.total %}
-<a class="btn" href="/financas/revisar?{% if view %}vista={{ view }}&{% endif %}inicio={{ rows.offset + rows['items'] | length }}">Ver mais</a>
+{% if not suggested and not alone and not pending and not (flags and not view and not start) %}<p class="muted">Nada para revisar aqui.</p>{% endif %}
+
+{% if previous is not none or following is not none %}
+<nav class="pager" aria-label="Páginas da fila">
+  {% set query = '/financas/revisar?' ~ ('vista=' ~ view ~ '&' if view else '') %}
+  {% if previous is not none %}<a class="btn" href="{{ query }}inicio={{ previous }}">Anteriores</a>{% endif %}
+  {% if following is not none %}<a class="btn" href="{{ query }}inicio={{ following }}">Ver mais</a>{% endif %}
+</nav>
 {% endif %}
 
 {% if recent %}
-<details class="panel">
+<details class="panel gap-top">
   <summary>Confirmados recentemente</summary>
   <form method="post" action="/financas/revisar">
     {{ hidden('desfazer') }}
-    <ul class="review">
+    <ul class="group-rows">
       {% for r in recent %}
       <li>
-        <div class="review-row">
-          <input type="checkbox" name="item" value="{{ r.id }}|{{ r.versao }}|{{ r.categoria }}" aria-label="Desfazer {{ r.descricao }}">
+        <div class="pick-row">
+          <label class="pick"><input type="checkbox" name="item" value="{{ r.id }}|{{ r.versao }}|{{ r.categoria }}" aria-label="Desfazer {{ r.titulo }}"></label>
           {{ facts(r) }}
         </div>
-        <span class="task-sub">{{ category_names.get(r.categoria, r.categoria) }}{% if r.decidido_por and r.decidido_por != 'usuario' %} · {{ r.decidido_por }}{% endif %}{% if r.aprovacao %} · “{{ r.aprovacao }}”{% endif %}</span>
+        <p class="decided">{{ category_names.get(r.categoria, r.categoria) }}{% if r.decidido_por and r.decidido_por != 'usuario' %} · {{ r.decidido_por }}{% endif %}{% if r.aprovacao %} · “{{ r.aprovacao }}”{% endif %}</p>
       </li>
       {% endfor %}
     </ul>
@@ -147,4 +150,12 @@
   </form>
 </details>
 {% endif %}
+
+{% if suggested %}
+<div class="approve-bar">
+  <button class="btn primary big" form="aprovar" data-approve>{% if checked == 1 %}Aprovar a marcada{% else %}Aprovar as {{ checked }} marcadas{% endif %}</button>
+</div>
+{% endif %}
+{{ picker() }}
+</div>
 {% endblock %}

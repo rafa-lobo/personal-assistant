@@ -388,7 +388,8 @@ def test_sync_suggests_and_old_purchases_installments_are_history(settings):
 
 
 def values(page):
-    return re.findall(r'name="item"[^>]*value="([^"]+)"', page.text)
+    found = re.findall(r'name="item"[^>]*value="([^"]+)"', page.text)
+    return list(dict.fromkeys(found))  # a row's other forms carry the same value
 
 
 def test_screen_approves_what_it_showed(svc, web):
@@ -606,3 +607,93 @@ def test_no_reminder_with_finance_off(settings):
     svc = Services(settings, {"ASSISTANT_CONFIG__FINANCAS__ATIVO": "false"})
     svc.sync_once()
     assert remind(svc, day=dt.date(2031, 1, 15)) == []
+
+
+# ---- one purchase, whole groups
+
+
+def purchase(svc, n=4, amount="-100,00", description="Loja Parcelada", who=AI, category=FAIR):
+    """Installments of one purchase, as the sync writes them."""
+    rows = []
+    for k in range(1, n + 1):
+        row = add(svc, description, who=who, category=category, amount=amount)
+        cells(svc, row, parcela=str(k), parcelas=str(n), competencia=f"2027-{2 + k:02d}")
+        rows.append(now(svc, row))
+    return rows
+
+
+def test_an_installment_purchase_is_one_item_and_one_approval(svc, web):
+    rows = purchase(svc)
+    page = web.get("/financas/revisar")
+    [shown] = values(page)
+    assert len(shown.split()) == 4 and "4x 100,00" in page.text and "−400,00" in page.text
+    done = web.post("/financas/revisar", data={"acao": "aprovar", "item": shown})
+    assert "4 confirmados" in done.text
+    assert {now(svc, r)["estado"] for r in rows} == {"confirmada"}
+
+
+def test_a_whole_purchase_gets_another_category_at_once(svc, web):
+    rows = purchase(svc)
+    [shown] = values(web.get("/financas/revisar"))
+    web.post("/financas/revisar", data={"acao": "escolher", "categoria": OUT, "item": shown})
+    assert {now(svc, r)["categoria"] for r in rows} == {OUT}
+
+
+def test_two_equal_purchases_are_not_merged(svc, web):
+    purchase(svc)
+    purchase(svc)
+    assert len(values(web.get("/financas/revisar"))) == 8
+
+
+def test_different_amounts_are_not_one_purchase(svc, web):
+    rows = purchase(svc, n=2)
+    cells(svc, rows[0], valor="-300.00")
+    assert len(values(web.get("/financas/revisar"))) == 2
+
+
+def test_a_warning_takes_the_installment_out_of_the_purchase(svc, web):
+    rows = purchase(svc, n=3)
+    cells(svc, rows[0], alerta="valor_alterado")
+    shown = [v for v in set(values(web.get("/financas/revisar"))) if len(v.split()) > 1]
+    assert [len(v.split()) for v in shown] == [2]
+
+
+def test_badge_and_reminder_count_a_purchase_once(quiet_tasks, web):
+    purchase(quiet_tasks)
+    assert '<span class="badge info">1</span>' in web.get("/financas/revisar").text
+    [push] = remind(quiet_tasks, day=dt.date(2027, 9, 1))
+    assert "1 lançamento" in push["body"]
+    assert quiet_tasks.finance_review.counts()["recentes"] == 4  # rows, for the tools
+
+
+def test_a_page_never_cuts_a_group(svc, web):
+    for _ in range(60):
+        add(svc, "Barraca A", who=AI, category=FAIR)
+    for _ in range(60):
+        add(svc, "Bar B", who=AI, category=OUT)
+    first = web.get("/financas/revisar")
+    second = web.get("/financas/revisar?inicio=60")
+    for response in (first, second):
+        shown, html = values(response), response.text
+        assert len(shown) == 60 and len({v.split("|")[2] for v in shown}) == 1
+        assert "Aprovar as 60 marcadas" in html
+    assert "inicio=60" in first.text
+
+
+def test_an_action_keeps_the_place_in_the_queue(svc, web):
+    row = add(svc, who=AI, category=FAIR)
+    value = f"{row['id']}|{row['versao']}|{FAIR}"
+    data = {"acao": "aprovar", "inicio": "60", "vista": "historico", "item": value}
+    r = web.post("/financas/revisar", data=data, follow_redirects=False)
+    assert "inicio=60" in r.headers["location"] and "vista=historico" in r.headers["location"]
+
+
+def test_past_the_end_shows_the_last_page(svc, web):
+    add(svc, "Barraca Final", who=AI, category=FAIR)
+    assert "Barraca Final" in web.get("/financas/revisar?inicio=500").text
+
+
+def test_a_renamed_row_shows_the_bank_text_too(svc, web):
+    cells(svc, add(svc), origem="pluggy", descricao="BARR INV 042", descricao_editada="Feirinha")
+    html = web.get("/financas/revisar").text
+    assert "Feirinha" in html and "BARR INV 042" in html

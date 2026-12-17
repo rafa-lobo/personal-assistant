@@ -89,12 +89,12 @@
 {% endmacro %}
 
 {% macro picker() %}
-<dialog id="picker" class="picker" aria-label="Escolher categoria">
-  <div class="picker-top">
+<dialog id="picker" class="category-picker" aria-label="Escolher categoria">
+  <div class="category-picker-top">
     <label class="search">{{ icon('search', 's') }}<input type="text" id="picker-search" placeholder="Buscar categoria" aria-label="Buscar categoria" autocomplete="off"></label>
     <button type="button" class="icon-btn" data-close aria-label="Fechar">{{ icon('x') }}</button>
   </div>
-  <div class="picker-list">
+  <div class="category-picker-list">
     <button type="button" data-value="" data-empty>{{ icon('x', 's') }}<span>Sem categoria</span></button>
     {% for group, items in category_groups.items() %}
     <section>

@@ -120,6 +120,8 @@ FINANCE_RULES = [
     " up to 3 category options. In a conversation, ask, grouped by merchant.",
     "display_description is the name shown to the owner; description stays as the bank sent it."
     " Change display_description only when the owner asks. When confirming, show both.",
+    "Installments of one purchase are separate rows: ask about the purchase once, then act on"
+    " every row of it.",
     "Confirming: show the owner each transaction (date, description, amount, category) and"
     " wait for their answer in this conversation. Then call confirm_transactions with only"
     " the transactions they approved, quoting their words. An approval never extends to other"

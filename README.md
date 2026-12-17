@@ -133,6 +133,10 @@ Files live in `pastas.financas` (default `2. Areas/Finanças Pessoais`):
   said them, hence the separate actor and the undo.
 - *Histórico* holds purchases from before a bank was connected, including installments of
   them still to come.
+- A purchase in installments is one item in Revisar, in the tab's count and in the reminder,
+  when its rows agree (account, purchase date, description, similar amount, each number
+  once). Anything ambiguous stays as separate rows. The MCP tools keep one item per row.
+- One button approves what is checked on that page, and a page doesn't cut a group up to 200.
 - Once a day at `financas.revisao.lembrar` (19:00), while something outside Histórico is
   unconfirmed `financas.revisao.dias` (3) days after its date, a notification shows how many.
   It respects quiet hours and the hourly limit.

@@ -12,6 +12,7 @@
     button.replaceChildren();
     if (choice) button.append(...[...choice.childNodes].map((n) => n.cloneNode(true)));
     else button.textContent = select.selectedOptions[0]?.textContent || "Categoria…";
+    button.setAttribute("aria-label", `${select.getAttribute("aria-label")}: ${button.textContent.trim()}`);
   };
   const filter = () => {
     const wanted = fold(search.value.trim());
@@ -66,4 +67,29 @@
     dialog.close();
     current.button.focus();
   });
+})();
+
+// Revisar: the approve button says how many are checked, and a decision keeps the scroll.
+(() => {
+  const button = document.querySelector("[data-approve]");
+  if (button) {
+    const count = () => {
+      const n = document.querySelectorAll('input[name="item"][form="aprovar"]:checked').length;
+      button.disabled = !n;
+      button.textContent = n === 1 ? "Aprovar a marcada" : `Aprovar as ${n} marcadas`;
+    };
+    document.addEventListener("change", (e) => e.target.form?.id === "aprovar" && count());
+    window.addEventListener("pageshow", count);
+  }
+  const KEY = "revisar-scroll";
+  try {
+    const saved = sessionStorage.getItem(KEY);
+    sessionStorage.removeItem(KEY);
+    if (saved && !document.querySelector('.flash[role="alert"]')) scrollTo(0, Number(saved));
+    for (const form of document.querySelectorAll("form[data-keep-place]")) {
+      form.addEventListener("submit", () => sessionStorage.setItem(KEY, String(scrollY)));
+    }
+  } catch (_) {
+    // No storage: the page just opens at the top.
+  }
 })();

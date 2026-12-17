@@ -15,7 +15,8 @@ from dataclasses import dataclass
 
 from ..checkin.service import CheckinService
 from ..finance.model import CONFIRMED, HISTORY
-from ..finance.service import LIVE
+from ..finance.purchases import purchases
+from ..finance.service import LIVE, view
 from ..runtime import Runtime
 from ..tasks.model import WAITING, Task, as_date
 from ..tasks.schedule import due_moment, nag_settings, routine_due
@@ -156,11 +157,12 @@ class ReminderEngine:
         ):
             return None
         cutoff = local.date() - dt.timedelta(days=int(review["dias"]))
-        n = self.db.query_one(
-            f"SELECT COUNT(*) AS n FROM finance_transactions t WHERE {LIVE}"
+        rows = self.db.query(
+            f"SELECT t.* FROM finance_transactions t WHERE {LIVE}"
             " AND t.state != ? AND COALESCE(t.batch, '') != ? AND t.date <= ?",
             (CONFIRMED, HISTORY, cutoff.isoformat()),
-        )["n"]
+        )
+        n = len(purchases([view(r) for r in rows]))  # a purchase in installments is one
         if not n:
             return None
         return {

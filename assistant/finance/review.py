@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from ..storage.base import StorageError
-from . import money, suggest
+from . import money, purchases, suggest
 from .ledger import Ledger
 from .model import (
     CONFIRMED,
@@ -81,6 +81,12 @@ class FinanceReview:
         return out
 
     def queue(self, *, history: bool = False, limit: int = 100, offset: int = 0) -> dict[str, Any]:
+        """A page of `open_rows`."""
+        items = self.open_rows(history=history)
+        limit, offset = max(1, min(limit, BATCH_MAX)), max(0, offset)
+        return {"total": len(items), "offset": offset, "items": items[offset : offset + limit]}
+
+    def open_rows(self, *, history: bool = False) -> list[dict[str, Any]]:
         """Open rows: suggestions, then doubts, then the rest, with a merchant's rows together."""
         self.finance.require()
         rows = self.db.query(
@@ -99,8 +105,11 @@ class FinanceReview:
                 suggest.words(r.get("contraparte")),
             )
         )
-        limit, offset = max(1, min(limit, BATCH_MAX)), max(0, offset)
-        return {"total": len(items), "offset": offset, "items": items[offset : offset + limit]}
+        return items
+
+    def to_review(self, *, history: bool = False) -> int:
+        """How many decisions wait: a purchase in installments is one."""
+        return len(purchases.purchases(self.open_rows(history=history)))
 
     def flags(self) -> list[dict[str, Any]]:
         """Warnings on rows that aren't in the queue: confirmed, or replaced by their parts."""
