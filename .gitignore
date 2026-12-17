@@ -36,3 +36,14 @@ build/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Bank exports (real data). Fixtures are invented and live in tests/ and example/.
+/imports/
+*.[oO][fF][xX]
+*.[qQ][fF][xX]
+*.[xX][lL][sS]
+*.[xX][lL][sS][xX]
+*.[cC][sS][vV]
+*.[pP][dD][fF]
+!example/**/*.csv
+!tests/**/*.csv

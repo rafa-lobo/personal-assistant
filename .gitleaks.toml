@@ -1,0 +1,15 @@
+# Used by the pre-commit hook and by CI (gitleaks picks this file up by itself).
+title = "assistant"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "br-cpf"
+description = "Brazilian taxpayer id (CPF): personal data, never in this public repo"
+regex = '''\b\d{3}\.\d{3}\.\d{3}-\d{2}\b'''
+
+[[rules.allowlists]]
+description = "Obviously fake placeholder for tests and examples"
+regexTarget = "match"
+regexes = ['''000\.000\.000-00''']
