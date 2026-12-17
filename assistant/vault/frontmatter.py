@@ -48,6 +48,10 @@ def parse_yaml(source: str) -> Any:
         mark = getattr(exc, "problem_mark", None)
         where = f" (linha {mark.line + 1})" if mark is not None else ""
         raise FrontmatterError(f"YAML inválido no frontmatter{where}") from None
+    except ValueError:  # ruamel builds dates as it reads, and 2027-02-30 isn't one
+        raise FrontmatterError(
+            "valor inválido no frontmatter, como uma data que não existe"
+        ) from None
 
 
 @dataclass

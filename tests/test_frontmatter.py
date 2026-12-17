@@ -143,3 +143,13 @@ def test_frontmatter_hint(text, expected):
 
     hint = frontmatter_hint(text)
     assert (hint is None) if expected is None else (expected in hint)
+
+
+def test_a_date_that_does_not_exist_is_one_notes_problem(services, vault_dir):
+    (vault_dir / "Data errada.md").write_text("---\ndesde: 2027-02-30\n---\n", encoding="utf-8")
+    (vault_dir / "Outra nota.md").write_text("---\ntitulo: Segue\n---\n", encoding="utf-8")
+    services.sync_once()
+    assert services.db.query_one("SELECT last_error FROM sync_state")["last_error"] is None
+    assert services.db.query_one("SELECT 1 FROM files WHERE path = 'Outra nota.md'")
+    found = services.db.query_one("SELECT kind FROM problems WHERE path = 'Data errada.md'")
+    assert found["kind"] == "leitura"
