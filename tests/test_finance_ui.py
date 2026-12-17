@@ -8,6 +8,8 @@ from urllib.parse import quote
 
 import pytest
 
+from assistant.finance.model import FinanceError
+
 from .test_finance_description import BANK_TEXT, from_bank
 
 MONTH = "/financas?mes=2026-12"
@@ -185,6 +187,10 @@ def test_account_and_credit_add_up_to_everything(svc):
     for key, cents in whole["cents"].items():
         assert cents == sum(p["cents"][key] for p in parts)
     assert whole["count"] == sum(p["count"] for p in parts)
+    for _ in range(2):
+        svc.indexer.reindex_all()
+        assert f.totals("2026-12") == whole
+        assert [f.totals("2026-12", account_kind=kind) for kind in ("conta", "credito")] == parts
 
 
 def test_a_row_of_an_unknown_account_is_on_the_account_side(logged_client, svc):
@@ -201,7 +207,9 @@ def test_the_switch_drops_the_account_and_keeps_the_search(logged_client):
     assert f'href="{MONTH}&amp;tipo=credito">Limpar</a>' in html
 
 
-def test_an_unknown_kind_is_refused(logged_client):
+def test_an_unknown_kind_is_refused(logged_client, svc):
+    with pytest.raises(FinanceError):
+        svc.finance.totals("2026-12", account_kind="credito' OR '1'='1")
     assert logged_client.get(f"{MONTH}&tipo=debito").status_code == 400
 
 
