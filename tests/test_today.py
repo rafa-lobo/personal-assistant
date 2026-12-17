@@ -198,6 +198,14 @@ def test_habits_show_at_most_five(logged_client, svc, vault_dir):
     assert html.count('class="habit-row"') == 5
 
 
+def test_hoje_still_links_to_habits_when_none_is_configured(logged_client, svc, vault_dir):
+    edit_config(svc, vault_dir, "\nhabitos:", "\nhabitos: []\noutros:")
+    html = logged_client.get("/").text
+    assert 'class="habit-row"' not in html
+    block = html.partition('id="hoje-habitos"')[2].partition("</section>")[0]
+    assert '<a href="/habitos">Ver tudo</a>' in block, "finance took the Hábitos tab"
+
+
 def test_mcp_habits_summary_has_the_same_seven_days(logged_client, svc):
     body = {"date": "2026-12-19", "kind": "noturno", "answers": {"leitura": "sim"}}
     logged_client.post("/api/checkin", json=body)

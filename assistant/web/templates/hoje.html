@@ -72,9 +72,11 @@
 </section>
 {% endif %}
 
-{% if habits %}
+{# With finance on this is the link to Hábitos outside Mais, so it stays when the list is empty. #}
+{% if habits or finance_on %}
 <section id="hoje-habitos">
   <div class="today-head"><h2>Hábitos</h2><a href="/habitos">Ver tudo</a></div>
+  {% if habits %}
   <ul class="rows">
     {% for h in habits %}
     {% set done = h.last_days | selectattr('state', 'equalto', states.done) | list | length %}
@@ -91,6 +93,9 @@
     </li>
     {% endfor %}
   </ul>
+  {% else %}
+  <p class="muted today-empty">Nenhum hábito configurado.</p>
+  {% endif %}
 </section>
 {% endif %}
 </div>

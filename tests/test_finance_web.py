@@ -121,7 +121,8 @@ def test_finance_takes_the_habits_tab_only_when_on(logged_client, settings):
     html = logged_client.get("/").text
     tabs = html.split('class="tabbar"')[1].split('class="backdrop"')[0]
     assert 'href="/financas"' in tabs and 'href="/habitos"' not in tabs
-    assert "Ver hábitos" in html
+    today = html.split('id="hoje-habitos"')[1].split("</section>")[0]
+    assert '<a href="/habitos">Ver tudo</a>' in today, "the link on Hoje, not the one in Mais"
     off = Services(settings, {"ASSISTANT_CONFIG__FINANCAS__ATIVO": "false"})
     with TestClient(create_app(settings, background_jobs=False, services=off)) as client:
         client.post("/login/dev")
