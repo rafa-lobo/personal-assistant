@@ -1,10 +1,9 @@
 {% extends "base.html" %}
-{% from "_financas.html" import flashes, sections %}
+{% from "_financas.html" import bank, flashes, settings_head with context %}
 {% block title %}Contas · Assistente{% endblock %}
 {% block content %}
-<header class="head"><h1>Contas</h1></header>
+{{ settings_head('contas') }}
 {{ flashes(msg, error) }}
-{{ sections('contas') }}
 {% macro fields(a=None) %}
   <label class="field"><span>Nome</span><input type="text" name="nome" value="{{ a.name if a }}" required maxlength="60"></label>
   <label class="field"><span>Tipo</span>
@@ -15,11 +14,18 @@
     <label class="field"><span>Fecha no dia <small class="muted">(cartão)</small></span><input type="number" name="fechamento" min="1" max="31" value="{{ a.closing_day or '' if a }}"></label>
     <label class="field"><span>Vence no dia <small class="muted">(cartão)</small></span><input type="number" name="vencimento" min="1" max="31" value="{{ a.due_day or '' if a }}"></label>
   </div>
+  <div class="field-row">
+    <label class="field"><span>Sigla <small class="muted">(1 ou 2)</small></span><input type="text" name="sigla" maxlength="2" value="{{ a.initials or '' if a }}" placeholder="{{ account_marks[a.id].initials if a }}"></label>
+    <label class="field"><span>Cor</span>
+      <select name="cor"><option value="">Automática</option>{% for k in colors %}<option value="{{ k }}" {% if a and a.color == k %}selected{% endif %}>{{ k | capitalize }}</option>{% endfor %}</select>
+    </label>
+  </div>
+  <label class="field"><span>Instituição <small class="muted">(se o nome da conta não disser o banco)</small></span><input type="text" name="instituicao" maxlength="60" value="{{ a.institution or '' if a }}"></label>
 {% endmacro %}
 <div class="panel-grid">
 {% for a in accounts %}
 <section class="panel">
-  <h2 class="section-title">{{ a.name }} <small class="muted">{{ kinds[a.kind] }}{% if not a.active %} · inativa{% endif %}</small></h2>
+  <h2 class="section-title">{{ bank(a.id) }} {{ a.name }} <small class="muted">{{ kinds[a.kind] }}{% if not a.active %} · inativa{% endif %}</small></h2>
   {% if a.balance is not none %}
   <p class="amount">{{ a.balance | brl }} <small class="muted">{% if a.kind == 'cartao' %}limite usado, inclui parcelas futuras, {% endif %}em {{ a.balance_date[8:10] }}/{{ a.balance_date[5:7] }}/{{ a.balance_date[:4] }}</small></p>
   {% else %}<p class="muted">Sem saldo registrado.</p>{% endif %}

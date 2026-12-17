@@ -409,7 +409,7 @@ class FinanceService:
             extra = " AND t.account = ?"
             params.append(account)
         rows = self.db.query(
-            "SELECT t.cents, t.state,"
+            "SELECT t.cents, t.state, t.category,"
             " (SELECT c.nature FROM finance_categories c WHERE c.id = t.category LIMIT 1) AS nature"
             f" FROM finance_transactions t WHERE {LIVE} AND t.competence = ?{extra}",
             tuple(params),
@@ -425,6 +425,8 @@ class FinanceService:
             "month": month,
             "cents": out,
             "count": len(rows),
+            "suggested": sum(1 for r in rows if r["state"] == SUGGESTED),
+            "uncategorized": sum(1 for r in rows if not r["category"]),
             "reviewed_percent": confirmed * 100 // len(rows) if rows else 100,
         }
 

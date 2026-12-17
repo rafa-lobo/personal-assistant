@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_financas.html" import category_options, flashes, sections %}
+{% from "_financas.html" import category_options, flashes, sections with context %}
 {% block title %}Revisar · Assistente{% endblock %}
 {% macro facts(r) %}
 <a class="review-text" href="/financas/l/{{ r.id }}">

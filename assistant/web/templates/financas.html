@@ -1,58 +1,77 @@
 {% extends "base.html" %}
-{% from "_financas.html" import category_options, flashes, transaction_item, sections %}
+{% from "_financas.html" import category_options, flashes, top, transaction_item, sections with context %}
 {% block title %}Finanças · Assistente{% endblock %}
 {% block content %}
-<header class="head head-row">
-  <h1>Finanças</h1>
-  <a class="fab" href="/financas/nova" aria-label="Novo lançamento"><span class="fab-plus" aria-hidden="true">+</span><span class="fab-label">Novo lançamento</span></a>
-</header>
-{{ flashes(msg, None) }}
+<div class="finance">
+{{ top() }}
 {{ sections('') }}
-{% set keep %}{% for k, v in filters.items() if v %}&{{ k }}={{ v | urlencode }}{% endfor %}{% endset %}
+{{ flashes(msg, None) }}
+{% set keep %}{% for k, v in filters.items() if v %}&amp;{{ k }}={{ v | urlencode }}{% endfor %}{% endset %}
 <div class="month-nav">
-  <a class="btn small" href="/financas?mes={{ prev_month }}{{ keep }}" aria-label="Mês anterior">‹</a>
+  <a class="icon-btn" href="/financas?mes={{ prev_month }}{{ keep }}" aria-label="Mês anterior">{{ icon('chevron-left') }}</a>
   <h2>{{ month_label(month) }}</h2>
-  <a class="btn small" href="/financas?mes={{ next_month }}{{ keep }}" aria-label="Próximo mês">›</a>
+  <a class="icon-btn" href="/financas?mes={{ next_month }}{{ keep }}" aria-label="Próximo mês">{{ icon('chevron-right') }}</a>
 </div>
-<section class="panel">
-  <dl class="money-list">
-    <dt>Receitas</dt><dd>{{ totals.cents.receita | brl }}</dd>
-    <dt>Despesas</dt><dd>{{ totals.cents.despesa | brl }}</dd>
-    <dt>Dívidas e impostos</dt><dd>{{ totals.cents.divida | brl }}</dd>
-    {% if totals.cents.sem_categoria_entradas %}<dt>Entradas sem categoria</dt><dd>{{ totals.cents.sem_categoria_entradas | brl }}</dd>{% endif %}
-    {% if totals.cents.sem_categoria_saidas %}<dt>Saídas sem categoria</dt><dd>{{ totals.cents.sem_categoria_saidas | brl }}</dd>{% endif %}
-  </dl>
-  <p class="muted small">Provisório · {{ totals.reviewed_percent }}% revisado · movimentações entre contas ficam de fora</p>
+<dl class="summary">
+  {% for key, label in (('receita', 'Receitas'), ('despesa', 'Despesas'), ('divida', 'Dívidas')) %}
+  <div><dt>{{ label }}</dt><dd class="amount {% if totals.cents[key] > 0 %}ok-text{% endif %}">{{ totals.cents[key] | valor }}</dd></div>
+  {% endfor %}
+</dl>
+<p class="month-status">
+  <span>{{ totals.reviewed_percent }}% revisado</span>
+  {% if totals.suggested %}<a class="suggested" href="/financas?mes={{ month }}&amp;estado=sugerida"><i class="mark"></i>{{ totals.suggested }} {{ 'sugerida' if totals.suggested == 1 else 'sugeridas' }}</a>{% endif %}
+  {% if totals.uncategorized %}<a class="attention" href="/financas?mes={{ month }}&amp;categoria=-">{{ icon('circle-help', 's') }}{{ totals.uncategorized }} sem categoria</a>{% endif %}
+</p>
+{% if totals.cents.sem_categoria_entradas or totals.cents.sem_categoria_saidas %}
+<p class="aside-line">Ainda fora do resumo:
+  {% if totals.cents.sem_categoria_entradas %}<span>entradas <span class="amount">{{ totals.cents.sem_categoria_entradas | valor }}</span></span>{% endif %}
+  {% if totals.cents.sem_categoria_saidas %}<span>saídas <span class="amount">{{ totals.cents.sem_categoria_saidas | valor }}</span></span>{% endif %}
+</p>
+{% endif %}
+<form class="search-form" method="get" action="/financas" role="search">
+  <input type="hidden" name="mes" value="{{ month }}">
+  <label class="search">{{ icon('search', 's') }}<input type="text" name="q" value="{{ filters.q }}" placeholder="Buscar" aria-label="Buscar" enterkeyhint="search"></label>
+  <details class="filters" {% if filters.conta or filters.categoria or filters.estado %}open{% endif %}>
+    <summary aria-label="Filtros">{{ icon('list-filter') }}</summary>
+    <div class="filter-fields">
+      <select name="conta" aria-label="Conta">
+        <option value="">Todas as contas</option>
+        {% for a in accounts %}<option value="{{ a.id }}" {% if a.id == filters.conta %}selected{% endif %}>{{ a.name }}</option>{% endfor %}
+      </select>
+      <select name="categoria" aria-label="Categoria">
+        <option value="">Todas as categorias</option>
+        <option value="-" {% if filters.categoria == '-' %}selected{% endif %}>Sem categoria</option>
+        {{ category_options(category_groups, filters.categoria) }}
+      </select>
+      <select name="estado" aria-label="Estado">
+        <option value="">Todos os estados</option>
+        {% for k, v in finance_states.items() %}<option value="{{ k }}" {% if k == filters.estado %}selected{% endif %}>{{ v }}</option>{% endfor %}
+      </select>
+      <button class="btn">Aplicar</button>
+    </div>
+  </details>
+</form>
+{% if keep %}
+<p class="aside-line filtered"><span>Filtrado: {{ rows.total }}, soma <span class="amount">{{ rows.soma | valor }}</span></span><a href="/financas?mes={{ month }}">Limpar</a></p>
+{% endif %}
+{% if groups %}
+<div class="col-titles" aria-hidden="true"><span>Descrição</span><span>Categoria</span><span>Pago com</span><span>Valor</span></div>
+{% for group in groups %}
+<section>
+  <div class="day-head">
+    <h3>{{ day_label(group.day, today) if group.day else 'Parcelas de compras anteriores' }}</h3>
+    {% if group.total is not none %}<span class="amount">{{ group.total | valor }}</span>{% endif %}
+  </div>
+  <ul class="rows">{% for r in group['rows'] %}{{ transaction_item(r, here, not group.day) }}{% endfor %}</ul>
 </section>
-<details class="panel" {% if keep %}open{% endif %}>
-  <summary>Filtrar</summary>
-  <form class="inline-form" method="get" action="/financas">
-    <input type="hidden" name="mes" value="{{ month }}">
-    <select name="conta" aria-label="Conta">
-      <option value="">Todas as contas</option>
-      {% for a in accounts %}<option value="{{ a.id }}" {% if a.id == filters.conta %}selected{% endif %}>{{ a.name }}</option>{% endfor %}
-    </select>
-    <select name="categoria" aria-label="Categoria">
-      <option value="">Todas as categorias</option>
-      <option value="-" {% if filters.categoria == '-' %}selected{% endif %}>Sem categoria</option>
-      {{ category_options(category_groups, filters.categoria) }}
-    </select>
-    <select name="estado" aria-label="Estado">
-      <option value="">Todos os estados</option>
-      {% for k, v in finance_states.items() %}<option value="{{ k }}" {% if k == filters.estado %}selected{% endif %}>{{ v }}</option>{% endfor %}
-    </select>
-    <input type="text" name="q" value="{{ filters.q }}" placeholder="Descrição" aria-label="Descrição">
-    <button class="btn">Filtrar</button>
-  </form>
-</details>
-{% if rows['items'] %}
-<ul class="tasks">{% for r in rows['items'] %}{{ transaction_item(r, account_names, category_names) }}{% endfor %}</ul>
+{% endfor %}
 {% if rows.offset + page_size < rows.total %}
-<a class="btn" href="/financas?mes={{ month }}{{ keep }}&inicio={{ rows.offset + page_size }}">Ver mais</a>
+<a class="btn more-rows" href="/financas?mes={{ month }}{{ keep }}&amp;inicio={{ rows.offset + page_size }}">Ver mais</a>
 {% endif %}
 {% elif not accounts %}
 <p class="muted">Comece criando uma <a href="/financas/contas">conta</a>.</p>
 {% else %}
 <p class="muted">Nenhum lançamento aqui.</p>
 {% endif %}
+</div>
 {% endblock %}

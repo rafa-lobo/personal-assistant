@@ -1,10 +1,9 @@
 {% extends "base.html" %}
-{% from "_financas.html" import flashes, sections %}
+{% from "_financas.html" import bank, flashes, settings_head with context %}
 {% block title %}Conexões · Assistente{% endblock %}
 {% block content %}
-<header class="head"><h1>Conexões</h1></header>
+{{ settings_head('conexoes') }}
 {{ flashes(msg, error) }}
-{{ sections('conexoes') }}
 {% if status.blocked %}
 <p class="flash warn">Sincronização com o banco indisponível: {{ status.blocked }}.</p>
 {% else %}
@@ -25,7 +24,7 @@
 <div class="panel-grid">
 {% for s in status.accounts %}
 <section class="panel">
-  <h2 class="section-title">{{ s.name }} <small class="muted">{{ 'cartão' if s.kind == 'CREDIT' else 'conta' }}</small></h2>
+  <h2 class="section-title">{% if s.account in account_marks %}{{ bank(s.account) }} {% endif %}{{ s.name }} <small class="muted">{{ 'cartão' if s.kind == 'CREDIT' else 'conta' }}</small></h2>
   {% if s.error %}<p class="flash warn">{{ s.error }}</p>{% endif %}
   {% if s.active %}
   <p>Ligada a <strong>{{ account_names.get(s.account, s.account) }}</strong> desde {{ s.since }}.</p>

@@ -1,15 +1,17 @@
 {% extends "base.html" %}
-{% from "_financas.html" import flashes, sections %}
+{% from "_financas.html" import flashes, settings_head with context %}
 {% block title %}Categorias · Assistente{% endblock %}
 {% block content %}
-<header class="head"><h1>Categorias</h1></header>
+{{ settings_head('categorias') }}
 {{ flashes(msg, error) }}
-{{ sections('categorias') }}
 {% macro fields(c=None) %}
   <label class="field"><span>Grupo</span><input type="text" name="grupo" value="{{ c.grp if c }}" required maxlength="60"></label>
   <label class="field"><span>Nome</span><input type="text" name="nome" value="{{ c.label if c }}" required maxlength="80"></label>
   <label class="field"><span>Natureza</span>
     <select name="natureza">{% for k, v in natures.items() %}<option value="{{ k }}" {% if c and c.nature == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
+  </label>
+  <label class="field"><span>Ícone</span>
+    <select name="icone"><option value="">Automático</option>{% for k, v in category_icons.items() %}<option value="{{ k }}" {% if c and c.icon == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
   </label>
   <label class="check"><input type="checkbox" name="essencial" value="sim" {% if c and c.essential %}checked{% endif %}> Essencial</label>
 {% endmacro %}
@@ -26,7 +28,7 @@
   <h2 class="section-title">{{ group }}</h2>
   {% for c in items %}
   <details>
-    <summary>{{ c.label }}{% if c.essential %} ★{% endif %}</summary>
+    <summary class="category-line">{{ icon(category_marks[c.id].icon, 's') }}<span>{{ c.label }}</span>{% if c.essential %}<small class="muted">essencial</small>{% endif %}</summary>
     <form method="post" action="/financas/categorias" class="stack gap-top">
       <input type="hidden" name="id" value="{{ c.id }}">
       {{ fields(c) }}

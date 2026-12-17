@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% from "_financas.html" import category_options, flashes %}
+{% from "_financas.html" import category_select, flashes, picker with context %}
 {% block title %}Novo lançamento · Assistente{% endblock %}
 {% block content %}
 <div class="narrow">
-<header class="head"><p class="muted"><a href="/financas">← Voltar</a></p><h1>Novo lançamento</h1></header>
+<header class="back-row"><a class="icon-btn" href="/financas" aria-label="Voltar">{{ icon('chevron-left') }}</a><h1>Novo lançamento</h1></header>
 {{ flashes(None, error) }}
 {% if not accounts %}
 <p class="muted">Primeiro crie uma <a href="/financas/contas">conta</a>.</p>
@@ -24,11 +24,12 @@
     </label>
   </div>
   <label class="field"><span>Categoria</span>
-    <select name="categoria"><option value="">Decidir depois</option>{{ category_options(category_groups, form.categoria) }}</select>
+    {{ category_select(category_groups, form.categoria, empty='Decidir depois') }}
   </label>
   <label class="field"><span>Nota <small class="muted">(opcional)</small></span><input type="text" name="nota" value="{{ form.nota }}" maxlength="500"></label>
   <button class="btn primary big">Salvar</button>
 </form>
+{{ picker() }}
 {% endif %}
 </div>
 {% endblock %}

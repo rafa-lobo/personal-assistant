@@ -11,27 +11,100 @@
 {% if error %}<p class="flash warn" role="alert">{{ error }}</p>{% endif %}
 {% endmacro %}
 
-{% macro transaction_item(r, account_names, category_names) %}
-<li>
-  <a class="txn" href="/financas/l/{{ r.id }}">
-    <span class="txn-main">
-      <span class="txn-title">{{ r.descricao or 'Sem descrição' }}</span>
-      <span class="task-sub">{{ r.data[8:10] }}/{{ r.data[5:7] }} · {{ account_names.get(r.conta, r.conta) }}{% if r.parcelas %} · {{ r.parcela }}/{{ r.parcelas }}{% endif %}</span>
-      <span class="task-sub">{{ category_names.get(r.categoria, r.categoria) if r.categoria else 'Sem categoria' }}</span>
-    </span>
-    <span class="txn-side">
-      <span class="amount {% if r.centavos > 0 %}ok-text{% endif %}">{{ r.centavos | brl }}</span>
-      <span class="state {{ r.estado }}">{{ finance_states[r.estado] }}</span>
-      {% if r.status_banco == 'pendente' %}<span class="task-sub">no banco: pendente</span>{% endif %}
-    </span>
+{% macro top() %}
+<header class="head head-row">
+  <h1>Finanças</h1>
+  <div class="head-actions">
+    <a class="icon-btn settings-link" href="/financas/contas" aria-label="Configurar finanças">{{ icon('settings-2') }}</a>
+    <a class="btn primary new-txn" href="/financas/nova" aria-label="Novo lançamento">{{ icon('plus') }}<span class="wide-only">Novo lançamento</span></a>
+  </div>
+</header>
+{% endmacro %}
+
+{% macro sections(current) %}
+<nav class="sections" aria-label="Seções de finanças">
+  <a href="/financas" {% if current == '' %}aria-current="page"{% endif %}><span class="ico">{{ icon('list') }}</span>Extrato</a>
+  <a href="/financas/revisar" {% if current == 'revisar' %}aria-current="page"{% endif %}><span class="ico">{{ icon('inbox') }}{% if review_count %}<span class="badge info">{{ review_count }}</span>{% endif %}</span>Revisar</a>
+</nav>
+{% endmacro %}
+
+{% macro settings_head(current) %}
+<header class="back-row"><a class="icon-btn" href="/financas" aria-label="Voltar para Finanças">{{ icon('chevron-left') }}</a><h1>Configurar finanças</h1></header>
+<nav class="sections settings" aria-label="Configuração de finanças">
+  {% for key, name, label in (('contas', 'wallet-cards', 'Contas'), ('categorias', 'tags', 'Categorias'), ('conexoes', 'link', 'Conexões')) %}
+  <a href="/financas/{{ key }}" {% if key == current %}aria-current="page"{% endif %}><span class="ico">{{ icon(name) }}</span>{{ label }}</a>
+  {% endfor %}
+</nav>
+{% endmacro %}
+
+{% macro bank(account_id) %}
+{% set a = account_marks.get(account_id, {}) -%}
+<b class="bank bank-{{ a.color or 'grafite' }}" aria-hidden="true">{{ a.initials or '?' }}</b>
+{%- endmacro %}
+
+{% macro origin(r) %}
+{% set a = account_marks.get(r.conta, {}) %}
+{% set paid = payment(a.kind, r.tipo_banco) %}
+<span class="txn-origin" title="{{ a.name or r.conta }}, {{ paid[1] }}">
+  {{ bank(r.conta) }}<span class="origin-name">{{ a.name or r.conta }}</span>{{ icon(paid[0], 's', paid[1]) }}
+</span>
+{% endmacro %}
+
+{% macro category(r) %}
+{% set c = category_marks.get(r.categoria) %}
+{% if not r.categoria or r.estado == 'duvida' %}
+<span class="txn-cat attention">{{ icon('circle-help', 's') }}<span>{{ 'Dúvida' if r.estado == 'duvida' else 'Definir categoria' }}</span></span>
+{% else %}
+<span class="txn-cat {% if r.estado != 'confirmada' %}suggested{% endif %}">{{ icon(c.icon if c else 'tag', 's') }}<span>{{ c.label if c else r.categoria }}</span>
+  {%- if r.estado != 'confirmada' %}<i class="mark" role="img" aria-label="sugerida"></i>{% endif %}</span>
+{% endif %}
+{% endmacro %}
+
+{% macro notes(r) %}
+{% if r.alerta or r.status_banco == 'pendente' %}
+<span class="txn-notes">
+  {% if r.alerta %}<span class="attention">{{ icon('triangle-alert', 's') }}{{ alerts.get(r.alerta, r.alerta) }}</span>{% endif %}
+  {% if r.status_banco == 'pendente' %}<span>{{ icon('clock', 's') }}pendente no banco</span>{% endif %}
+</span>
+{% endif %}
+{% endmacro %}
+
+{% macro transaction_item(r, volta, earlier=false) %}
+<li id="l-{{ r.id }}">
+  <a class="txn {% if not r.categoria or r.estado == 'duvida' or r.alerta %}needs{% endif %}" href="/financas/l/{{ r.id }}?volta={{ volta | urlencode }}">
+    <span class="txn-title">{{ r.titulo or 'Sem descrição' }}{% if r.parcelas %} <small>{{ r.parcela }}/{{ r.parcelas }}</small>{% endif %}{% if earlier %} <small>de {{ r.data[8:10] }}/{{ r.data[5:7] }}</small>{% endif %}</span>
+    <span class="txn-amount amount {% if r.centavos > 0 %}ok-text{% endif %}">{{ r.centavos | valor }}</span>
+    {{ category(r) }}
+    {{ origin(r) }}
+    {{ notes(r) }}
   </a>
 </li>
 {% endmacro %}
 
-{% macro sections(current) %}
-<nav class="chips" aria-label="Seções de finanças">
-  {% for key, label in (('', 'Lançamentos'), ('revisar', 'Revisar'), ('contas', 'Contas'), ('categorias', 'Categorias'), ('conexoes', 'Conexões')) %}
-  <a class="chip" href="/financas{% if key %}/{{ key }}{% endif %}" {% if key == current %}aria-current="page"{% endif %}>{{ label }}</a>
-  {% endfor %}
-</nav>
+{% macro category_select(groups, selected='', empty='Categoria…', required=false, label='Categoria') %}
+<select name="categoria" data-picker aria-label="{{ label }}" {% if required %}required{% endif %}>
+  <option value="">{{ empty }}</option>
+  {{ category_options(groups, selected) }}
+</select>
+{% endmacro %}
+
+{% macro picker() %}
+<dialog id="picker" class="picker" aria-label="Escolher categoria">
+  <div class="picker-top">
+    <label class="search">{{ icon('search', 's') }}<input type="text" id="picker-search" placeholder="Buscar categoria" aria-label="Buscar categoria" autocomplete="off"></label>
+    <button type="button" class="icon-btn" data-close aria-label="Fechar">{{ icon('x') }}</button>
+  </div>
+  <div class="picker-list">
+    <button type="button" data-value="" data-empty>{{ icon('x', 's') }}<span>Sem categoria</span></button>
+    {% for group, items in category_groups.items() %}
+    <section>
+      <h3>{{ group }}</h3>
+      {% for c in items %}
+      <button type="button" data-value="{{ c.id }}" data-search="{{ group }} {{ c.label }}">{{ icon(category_marks[c.id].icon, 's') }}<span>{{ c.label }}</span></button>
+      {% endfor %}
+    </section>
+    {% endfor %}
+  </div>
+</dialog>
+<script defer src="/static/finance.js"></script>
 {% endmacro %}

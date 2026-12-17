@@ -1,57 +1,107 @@
 {% extends "base.html" %}
-{% from "_financas.html" import category_options, flashes %}
+{% from "_financas.html" import bank, category, category_options, category_select, flashes, picker with context %}
 {% block title %}Lançamento · Assistente{% endblock %}
+{% macro hidden(action) %}
+<input type="hidden" name="versao" value="{{ row.versao }}"><input type="hidden" name="volta" value="{{ volta }}"><input type="hidden" name="acao" value="{{ action }}">
+{% endmacro %}
 {% block content %}
-<div class="narrow">
-<header class="head">
-  <p class="muted"><a href="/financas?mes={{ row.competencia }}">← Voltar</a></p>
-  <h1 class="amount">{{ row.centavos | brl }}</h1>
-  <p class="wrap">{{ row.descricao }}</p>
-  <p class="muted small">{{ row.data[8:10] }}/{{ row.data[5:7] }}/{{ row.data[:4] }} · {{ account_names.get(row.conta, row.conta) }} · {{ finance_states[row.estado] }}
-    {%- if row.data_caixa and row.data_caixa != row.data %} · sai da conta em {{ row.data_caixa[8:10] }}/{{ row.data_caixa[5:7] }}{% endif %}</p>
+{% set manual = row.origem == 'manual' %}
+{% set live = row.status_banco != 'removido' and not split %}
+{% set account = account_marks.get(row.conta, {}) %}
+{% set paid = payment(account.kind, row.tipo_banco) %}
+{% set action = '/financas/l/' ~ row.id %}
+<div class="narrow finance">
+<header class="back-row">
+  <a class="icon-btn" href="{{ volta }}#l-{{ row.id }}" aria-label="Voltar">{{ icon('chevron-left') }}</a>
+  <h1>Lançamento</h1>
 </header>
 {{ flashes(msg, error) }}
+<div class="hero">
+  <p class="hero-amount amount {% if row.centavos > 0 %}ok-text{% endif %}">{{ row.centavos | brl }}</p>
+  <p class="hero-date">{{ full_day(row.data) }}</p>
+  <p class="hero-state {% if row.estado == 'sugerida' %}suggested{% elif row.estado != 'confirmada' %}attention{% endif %}">{{ finance_states[row.estado] }}</p>
+</div>
 {% if row.status_banco == 'removido' %}<p class="flash warn">Removido: não entra nos totais.</p>{% endif %}
 {% if split %}<p class="flash warn">Dividido: as partes entram nos totais no lugar deste lançamento.</p>{% endif %}
-<section class="panel">
-  <form method="post" class="stack">
-    <input type="hidden" name="versao" value="{{ row.versao }}"><input type="hidden" name="acao" value="categoria">
-    {% if row.pergunta %}<p class="wrap">{{ row.pergunta }}</p>{% endif %}
-    <label class="field"><span>Categoria</span>
-      <select name="categoria"><option value="">Sem categoria</option>{{ category_options(category_groups, row.categoria) }}</select>
-    </label>
-    <button class="btn primary">Salvar e confirmar</button>
-  </form>
-</section>
-<section class="panel">
-  <form method="post" class="stack">
-    <input type="hidden" name="versao" value="{{ row.versao }}"><input type="hidden" name="acao" value="nota">
-    <label class="field"><span>Nota</span><input type="text" name="nota" value="{{ row.nota }}" maxlength="500"></label>
-    <button class="btn">Salvar nota</button>
-  </form>
-</section>
-{% if row.status_banco != 'removido' and not split %}
-{% if not row.parte_de %}
+{% if row.alerta %}<p class="flash warn">{{ icon('triangle-alert', 's') }} {{ alerts.get(row.alerta, row.alerta) }}. Confira em <a href="/financas/revisar">Revisar</a>.</p>{% endif %}
+{% if row.pergunta %}<p class="ask wrap">{{ row.pergunta }}</p>{% endif %}
+
+<div class="facts">
+  {% if manual %}
+  <div class="fact"><small>Descrição</small><span class="fact-value">{{ row.descricao }}</span></div>
+  {% else %}
+  <details class="fact-edit">
+    <summary class="fact"><small>Descrição</small><span class="fact-value">{{ row.titulo }}</span>{{ icon('pencil', 's') }}</summary>
+    <form method="post" action="{{ action }}" class="fact-form">
+      {{ hidden('descricao') }}
+      <input type="text" name="exibida" value="{{ row.titulo }}" maxlength="140" aria-label="Descrição">
+      <button class="btn primary">Salvar descrição</button>
+    </form>
+    {% if row.descricao_editada %}
+    <form method="post" action="{{ action }}" class="fact-form">{{ hidden('original') }}<button class="btn">Voltar ao original</button></form>
+    {% endif %}
+  </details>
+  <div class="fact">
+    <small>No banco</small>
+    <span class="fact-value bank-text">{{ row.descricao }}{% if row.descricao_banco %}<br>{{ row.descricao_banco }}{% endif %}{% if row.contraparte %}<br>{{ row.contraparte }}{% endif %}</span>
+    {{ icon('lock', 's', 'não muda') }}
+  </div>
+  {% endif %}
+  <details class="fact-edit" {% if live and not row.categoria %}open{% endif %}>
+    <summary class="fact"><small>Categoria</small><span class="fact-value">{{ category(row) }}</span>{{ icon('pencil', 's') }}</summary>
+    <form method="post" action="{{ action }}" class="fact-form">
+      {{ hidden('categoria') }}
+      {{ category_select(category_groups, row.categoria, empty='Sem categoria') }}
+      <button class="btn {% if not row.categoria %}primary{% endif %}">Salvar e confirmar</button>
+    </form>
+  </details>
+  <div class="fact"><small>Pago com</small><span class="fact-value paid">{{ bank(row.conta) }}{{ icon(paid[0], 's') }}<span>{{ account.name or row.conta }}, {{ paid[1] }}</span></span></div>
+  {% if row.parcelas %}
+  <div class="fact"><small>Parcela</small><span class="fact-value">{{ row.parcela }} de {{ row.parcelas }}</span></div>
+  {% endif %}
+  {% if row.data_banco %}
+  <div class="fact"><small>Lançado em</small><span class="fact-value">{{ full_day(row.data_banco) }}</span></div>
+  {% endif %}
+  {% if row.data_caixa and row.data_caixa != row.data %}
+  <div class="fact"><small>{{ 'Fatura' if account.kind == 'cartao' else 'Sai da conta' }}</small><span class="fact-value">{% if account.kind == 'cartao' %}vence {% endif %}{{ full_day(row.data_caixa) | lower }}</span></div>
+  {% endif %}
+  <details class="fact-edit">
+    <summary class="fact"><small>Nota</small><span class="fact-value {% if not row.nota %}muted{% endif %}">{{ row.nota or 'Adicionar' }}</span>{{ icon('pencil', 's') }}</summary>
+    <form method="post" action="{{ action }}" class="fact-form">
+      {{ hidden('nota') }}
+      <input type="text" name="nota" value="{{ row.nota }}" maxlength="500" aria-label="Nota">
+      <button class="btn">Salvar nota</button>
+    </form>
+  </details>
+</div>
+
+{% if live and row.estado == 'sugerida' and row.categoria in category_marks and not row.alerta %}
+<form method="post" action="{{ action }}" class="confirm">
+  {{ hidden('categoria') }}<input type="hidden" name="categoria" value="{{ row.categoria }}">
+  <button class="btn primary big">{{ icon('check', 's') }}&nbsp;Confirmar {{ category_marks[row.categoria].label }}</button>
+</form>
+{% endif %}
+{% if live and not row.parte_de %}
 <details class="panel">
   <summary>Dividir</summary>
-  <form method="post" class="stack">
-    <input type="hidden" name="versao" value="{{ row.versao }}"><input type="hidden" name="acao" value="dividir">
+  <form method="post" action="{{ action }}" class="stack">
+    {{ hidden('dividir') }}
     <p class="muted small">As partes precisam somar {{ row.centavos | abs | brl }}.</p>
     {% for i in range(1, 5) %}
     <div class="field-row">
       <input type="text" name="parte{{ i }}" inputmode="decimal" placeholder="0,00" aria-label="Valor da parte {{ i }}" {% if i < 3 %}required{% endif %}>
-      <select name="categoria{{ i }}" aria-label="Categoria da parte {{ i }}"><option value="">Sem categoria</option>{{ category_options(category_groups) }}</select>
+      <select name="categoria{{ i }}" data-picker aria-label="Categoria da parte {{ i }}"><option value="">Sem categoria</option>{{ category_options(category_groups) }}</select>
     </div>
     {% endfor %}
     <button class="btn">Dividir</button>
   </form>
 </details>
 {% endif %}
-{% if row.origem == 'manual' %}
+{% if live and manual %}
 <details class="panel">
   <summary>Editar dados</summary>
-  <form method="post" class="stack">
-    <input type="hidden" name="versao" value="{{ row.versao }}"><input type="hidden" name="acao" value="dados">
+  <form method="post" action="{{ action }}" class="stack">
+    {{ hidden('dados') }}
     <div class="field-row">
       <label class="field"><span>Valor (R$)</span><input type="text" name="valor" inputmode="decimal" value="{{ amount }}" required></label>
       <label class="field"><span>Sentido</span>
@@ -62,12 +112,12 @@
     <label class="field"><span>Descrição</span><input type="text" name="descricao" value="{{ row.descricao }}" required maxlength="140"></label>
     <button class="btn">Salvar dados</button>
   </form>
-  <form method="post" class="stack gap-top" onsubmit="return confirm('Tirar este lançamento dos totais? Ele continua no arquivo.')">
-    <input type="hidden" name="versao" value="{{ row.versao }}"><input type="hidden" name="acao" value="remover">
-    <button class="btn">Remover dos totais</button>
+  <form method="post" action="{{ action }}" class="stack gap-top" onsubmit="return confirm('Tirar este lançamento dos totais? Ele continua no arquivo.')">
+    {{ hidden('remover') }}
+    <button class="btn danger">Remover dos totais</button>
   </form>
 </details>
 {% endif %}
-{% endif %}
+{{ picker() }}
 </div>
 {% endblock %}
