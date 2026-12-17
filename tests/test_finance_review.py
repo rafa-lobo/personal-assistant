@@ -697,3 +697,15 @@ def test_a_renamed_row_shows_the_bank_text_too(svc, web):
     cells(svc, add(svc), origem="pluggy", descricao="BARR INV 042", descricao_editada="Feirinha")
     html = web.get("/financas/revisar").text
     assert "Feirinha" in html and "BARR INV 042" in html
+
+
+def test_a_merchant_heading_is_only_for_a_group_of_several(svc, web):
+    for description in ("Barraca Repetida", "Barraca Repetida", "Barraca Sozinha"):
+        add(svc, description)
+    html = web.get("/financas/revisar").text
+    headings = [re.sub(r"<[^>]+>", " ", h) for h in re.findall(r"<h2.*?</h2>", html, re.S)]
+    assert any("Barraca Repetida" in h for h in headings)
+    assert not any("Barraca Sozinha" in h for h in headings)
+    assert sum("Sem categoria" in h for h in headings) == 1
+    assert "Barraca Sozinha" in html
+    assert 'class="clamp"' in html

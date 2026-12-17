@@ -29,6 +29,23 @@
   </form>
 </details>
 {% endmacro %}
+{% macro undecided(group) %}
+<form method="post" action="/financas/revisar" class="rows undecided" data-keep-place>
+  {{ hidden('escolher') }}
+  <ul class="group-rows">
+    {% for p in group.purchases %}
+    <li id="l-{{ p.row.id }}" class="needs-row pick-row">
+      <label class="pick"><input type="checkbox" name="item" value="{{ p.value }}" checked aria-label="Selecionar {{ p.row.titulo }}"></label>
+      {{ facts(p.row, p) }}
+    </li>
+    {% endfor %}
+  </ul>
+  <div class="choose">
+    {{ category_select(category_groups, required=true, empty='Definir categoria') }}
+    <button class="btn">Confirmar</button>
+  </div>
+</form>
+{% endmacro %}
 {% block content %}
 <div class="finance review-page">
 {{ top() }}
@@ -99,26 +116,22 @@
 </section>
 {% endif %}
 
+{# A merchant is a heading only over several rows. Over one it would just repeat it. #}
+{% set singles = [] %}
 {% for group in pending %}
+{% if group.purchases | length == 1 %}{% set _ = singles.append(group) %}{% else %}
 <section>
-  <h2 class="group-head attention">{{ icon('circle-help', 's') }}<span>{{ group.title }}</span><small>sem categoria</small></h2>
-  <form method="post" action="/financas/revisar" class="rows" data-keep-place>
-    {{ hidden('escolher') }}
-    <ul class="group-rows">
-      {% for p in group.purchases %}
-      <li id="l-{{ p.row.id }}" class="needs-row pick-row">
-        <label class="pick"><input type="checkbox" name="item" value="{{ p.value }}" checked aria-label="Selecionar {{ p.row.titulo }}"></label>
-        {{ facts(p.row, p) }}
-      </li>
-      {% endfor %}
-    </ul>
-    <div class="choose">
-      {{ category_select(category_groups, required=true, empty='Definir categoria') }}
-      <button class="btn">Confirmar</button>
-    </div>
-  </form>
+  <h2 class="group-head attention">{{ icon('circle-help', 's') }}<span class="clamp">{{ group.title }}</span><small>sem categoria</small></h2>
+  {{ undecided(group) }}
 </section>
+{% endif %}
 {% endfor %}
+{% if singles %}
+<section>
+  <h2 class="group-head attention">{{ icon('circle-help', 's') }}<span>Sem categoria</span></h2>
+  {% for group in singles %}{{ undecided(group) }}{% endfor %}
+</section>
+{% endif %}
 
 {% if not suggested and not alone and not pending and not (flags and not view and not start) %}<p class="muted">Nada para revisar aqui.</p>{% endif %}
 

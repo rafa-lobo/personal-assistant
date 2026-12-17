@@ -609,6 +609,10 @@ summary.fact::-webkit-details-marker { display: none; }
 .switch a[aria-current="page"] { color: var(--text); font-weight: 600; }
 .group-head { display: flex; align-items: center; gap: 8px; margin: 18px 0 6px; font-size: 1rem; font-weight: 600; }
 .group-head > span { min-width: 0; overflow-wrap: anywhere; }
+.group-head > .clamp {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}
+.undecided + .undecided { margin-top: 10px; }
 .group-head small { margin-left: auto; flex: none; color: var(--text-2); font-size: 0.8125rem; font-weight: normal; }
 .group-rows { list-style: none; margin: 0; padding: 0; }
 .group-rows > li + li { border-top: 1px solid var(--border); }
@@ -625,7 +629,9 @@ summary.fact::-webkit-details-marker { display: none; }
 .options .btn { gap: 6px; padding: 6px 10px; font-size: 0.875rem; }
 .other { padding: 0 12px; }
 .pick-row + .other { padding-left: 44px; }
-.other summary { display: inline-flex; align-items: center; min-height: 40px; color: var(--accent); font-size: 0.8125rem; cursor: pointer; list-style: none; }
+/* "Outra categoria" belongs to the row above it: its 44 px target is all the space between. */
+.pick-row:has(+ .other) > .txn { min-height: 0; padding-bottom: 0; }
+.other summary { display: flex; width: fit-content; min-width: 44px; align-items: center; min-height: 44px; color: var(--accent); font-size: 0.8125rem; cursor: pointer; list-style: none; }
 .other summary::-webkit-details-marker { display: none; }
 .other-form, .choose { display: flex; flex-wrap: wrap; gap: 8px; }
 .other-form { padding-bottom: 10px; }
