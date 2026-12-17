@@ -59,7 +59,10 @@ def session_user(db, token: str | None) -> dict | None:
 
 
 def current_user(request: Request) -> dict | None:
-    return session_user(request.app.state.db, request.cookies.get(COOKIE_NAME))
+    """The signed-in vault owner. A session of any other account counts as none."""
+    state = request.app.state
+    user = session_user(state.db, request.cookies.get(COOKIE_NAME))
+    return user if user and state.services.is_owner(user["email"]) else None
 
 
 def set_session_cookie(response, token: str, secure: bool) -> None:

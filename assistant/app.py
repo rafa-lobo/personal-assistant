@@ -15,7 +15,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from .auth.microsoft import MicrosoftAuth
-from .auth.sessions import LoginRequired
+from .auth.sessions import DEV_USER, LoginRequired
 from .checkin.service import CheckinService
 from .config import Settings, get_settings
 from .db import Database
@@ -114,6 +114,44 @@ class Services:
         if not self.remote:
             return True
         return self.auth is not None and self.auth.connected and self.storage.location() is not None
+
+    # ---- access --------------------------------------------------------------
+
+    def owner(self) -> str | None:
+        """The one account that may use this deployment (it serves a single vault)."""
+        if self.settings.dev_mode:
+            return DEV_USER["email"]
+        allowed = self.settings.allowed_user_list
+        if self.remote:
+            owner = self.auth.owner_email() if self.auth else None
+            return owner if owner in allowed else None
+        return allowed[0] if allowed else None
+
+    def is_owner(self, email: str | None) -> bool:
+        owner = self.owner()
+        return bool(owner and email and email.lower() == owner)
+
+    def revoke_other_accounts(self) -> None:
+        """Remove access left by accounts that signed in when more than one could."""
+        if self.settings.dev_mode:
+            return
+        owner = self.owner()
+        if owner is None:  # nobody to compare with; access is refused on each request
+            return
+        with self.db.connect() as conn:
+            sessions = conn.execute(
+                "DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE email != ?)",
+                (owner,),
+            ).rowcount
+            tokens = conn.execute(
+                "UPDATE mcp_tokens SET revoked_at = ?"
+                " WHERE revoked_at IS NULL AND LOWER(COALESCE(subject, '')) != ?",
+                (dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), owner),
+            ).rowcount
+            if sessions:  # subscriptions don't say whose phone they are
+                conn.execute("DELETE FROM push_subscriptions")
+        if sessions or tokens:
+            log.warning("revoked %d sessions and %d tokens of other accounts", sessions, tokens)
 
     def _load_runtime(self) -> None:
         try:
@@ -235,6 +273,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        await asyncio.to_thread(services.revoke_other_accounts)
         await asyncio.to_thread(services.sync_once)
         scheduler = start_scheduler(services) if background_jobs else None
         async with mcp.lifespan():

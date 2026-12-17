@@ -103,8 +103,10 @@ is not open to anyone holding the URL, and use the example vault.
    and `SESSION_SECRET`.
 4. Start the app, choose "Entrar com Microsoft", then pick the vault folder.
 
-The first allowed account to sign in owns the OneDrive connection; its tokens are
-stored encrypted in SQLite. The vault folder can also be fixed with
+The first allowed account to sign in becomes the vault owner; its tokens are stored
+encrypted in SQLite. **Only the owner can use the app and its MCP server**, even if
+`ALLOWED_USERS` lists other accounts (with local storage, the owner is the first
+account listed). Another person needs their own deployment. The vault folder can also be fixed with
 `ONEDRIVE_VAULT_PATH` (e.g. `Documentos/MyVault`). A deployment serves one vault.
 
 ## AI access (MCP)

@@ -46,7 +46,7 @@ class AssistantMCP:
     def __init__(self, services, base_url: str):
         self.services = services
         self.base_url = base_url.rstrip("/")
-        self.oauth = OAuthStore(services.db, self.base_url)
+        self.oauth = OAuthStore(services.db, self.base_url, is_owner=services.is_owner)
         self.tools = VaultTools(services)
         self.server = MCPServer(
             name="assistente",

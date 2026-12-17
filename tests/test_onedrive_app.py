@@ -163,12 +163,14 @@ def test_other_allowed_account_cannot_take_over_onedrive(tmp_path, drive, monkey
     with client:
         sign_in(client, OWNER)
         client.cookies.clear()
-        assert sign_in(client, OTHER).status_code == 303
+        assert sign_in(client, OTHER).status_code == 403
         assert services.auth.owner_email() == OWNER
-        page = client.get("/configurar").text
-        assert "Só essa conta escolhe" in page
-        r = client.post("/configurar/vault", data={"item_id": drive.vault_id})
-        assert r.status_code == 403
+        assert client.get("/configurar", follow_redirects=False).headers["location"] == "/login"
+        r = client.post(
+            "/configurar/vault", data={"item_id": drive.vault_id}, follow_redirects=False
+        )
+        assert r.headers["location"] == "/login"
+        assert services.storage.location() is None
 
 
 def test_vault_path_from_env_and_expired_connection(tmp_path, drive, monkeypatch):

@@ -40,17 +40,18 @@ def microsoft_callback(request: Request):
         sign_in = auth.complete(dict(request.query_params))
     except AuthError as exc:
         return login_render(request, str(exc), 400)
-    if sign_in.email not in settings.allowed_user_list:
+    # One vault, one person. With OneDrive, the first allowed account to sign in
+    # becomes the owner; after that (and always with local storage) only the owner gets in.
+    claiming = services.remote and auth.owner_email() is None
+    if sign_in.email not in settings.allowed_user_list or not (
+        claiming or services.is_owner(sign_in.email)
+    ):
         return login_render(request, "Esta conta Microsoft não tem acesso a esta app.", 403)
     db = request.app.state.db
     upsert_user(db, sign_in.user_id, sign_in.email, sign_in.name)
     if services.remote:
-        owner = auth.owner_email()
-        # The first allowed account to sign in owns the OneDrive connection;
-        # others can use the app but never replace the owner's tokens.
-        if owner is None or owner == sign_in.email:
-            auth.save_owner(sign_in.email, sign_in.cache)
-            services.connection_problem = None
+        auth.save_owner(sign_in.email, sign_in.cache)
+        services.connection_problem = None
     token = create_session(db, sign_in.user_id, request.headers.get("user-agent"))
     response = RedirectResponse(sign_in.next_url or "/", status_code=303)
     set_session_cookie(response, token, settings.secure_cookies)
