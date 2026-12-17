@@ -92,6 +92,7 @@ def for_ai(row: dict[str, Any]) -> dict[str, Any]:
     }
     untrusted = {
         "description": row.get("descricao"),
+        "display_description": row.get("descricao_editada"),
         "bank_wording": row.get("descricao_banco"),
         "counterparty": row.get("contraparte"),
         "note": row.get("nota"),
@@ -117,6 +118,8 @@ FINANCE_RULES = [
     "Reviewing: call review_queue. Suggest with suggest_categories only when confirmed history"
     " or the owner's context supports it. Otherwise use flag_doubt with a short question and"
     " up to 3 category options. In a conversation, ask, grouped by merchant.",
+    "display_description is the name shown to the owner; description stays as the bank sent it."
+    " Change display_description only when the owner asks. When confirming, show both.",
     "Confirming: show the owner each transaction (date, description, amount, category) and"
     " wait for their answer in this conversation. Then call confirm_transactions with only"
     " the transactions they approved, quoting their words. An approval never extends to other"
@@ -578,6 +581,7 @@ class VaultTools:
     def list_transactions(self, **filters: Any) -> dict[str, Any]:
         page = self.finance.transactions(**filters)
         out = {**page, "items": [for_ai(row) for row in page["items"]]}
+        out["sum"] = money.to_stored(out.pop("soma"))
         if filters.get("month"):
             totals = self.finance.totals(filters["month"], filters.get("account"))
             cents = totals.pop("cents")

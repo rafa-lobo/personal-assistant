@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from typing import Any, NamedTuple
 
 from .convert import OWN_ACCOUNT
-from .model import DOUBT, PENDING, SUGGESTED
+from .model import DOUBT, PENDING, SUGGESTED, fold
 
 OPTIONS_MAX = 3
 # With only these words and no counterparty, a description doesn't say who was paid.
@@ -27,9 +26,7 @@ class Judgment(NamedTuple):
 
 
 def words(text: object) -> str:
-    plain = unicodedata.normalize("NFKD", str(text or "")).casefold()
-    plain = "".join(c for c in plain if not unicodedata.combining(c))
-    return " ".join(re.findall(r"[^\W\d_]+", plain))
+    return " ".join(re.findall(r"[^\W\d_]+", fold(text)))
 
 
 def merchant(row: dict[str, Any]) -> tuple[str, str, bool] | None:

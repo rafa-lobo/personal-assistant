@@ -19,6 +19,7 @@ from ..vault.frontmatter import Document, FrontmatterError, parse_yaml
 from ..vault.paths import finance_data
 from ..vault.service import Vault, safe_filename, unique_path
 from . import money
+from .convert import OWN_ACCOUNT
 from .ledger import COLUMNS, Ledger, LedgerError, render, row_version
 from .model import (
     ACCOUNT_KINDS,
@@ -32,8 +33,10 @@ from .model import (
     SLUG,
     STATES,
     SUGGESTED,
+    TRANSFER_TYPES,
     FinanceError,
     card_dates,
+    fold,
     parse_date,
     parse_month,
     plain_text,
@@ -44,6 +47,7 @@ from .model import (
 USER, RULE = "usuario", "regra"
 NOTE_MAX = 500
 LIST_MAX = 500
+SEARCHED = ("descricao_editada", "descricao", "contraparte", "nota")
 _KEY = re.compile(r"[a-z0-9]{8,32}")
 
 # A row that counts: not removed, not replaced by its split, not part of a removed row.
@@ -332,7 +336,8 @@ class FinanceService:
         limit: int = 100,
         offset: int = 0,
     ) -> dict[str, Any]:
-        """Rows that count, newest first. category="-" means without category."""
+        """Rows that count, newest first. category="-" means without category.
+        `soma` adds up every row that matched, not only this page."""
         self.require()
         where, params = [LIVE], []
         if month:
@@ -351,17 +356,24 @@ class FinanceService:
                 raise FinanceError("estado inválido: use " + ", ".join(STATES))
             where.append("t.state = ?")
             params.append(state)
-        if text:
-            where.append("INSTR(LOWER(t.description), LOWER(?)) > 0")
-            params.append(text)
         sql = f"FROM finance_transactions t WHERE {' AND '.join(where)}"
-        total = self.db.query_one(f"SELECT COUNT(*) AS n {sql}", tuple(params))["n"]
+        order = "ORDER BY t.date DESC, t.id"
         limit, offset = max(1, min(limit, LIST_MAX)), max(0, offset)
-        rows = self.db.query(
-            f"SELECT t.* {sql} ORDER BY t.date DESC, t.id LIMIT ? OFFSET ?",
-            (*params, limit, offset),
-        )
-        return {"total": total, "offset": offset, "items": [view(r) for r in rows]}
+        if wanted := " ".join(fold(text).split()):
+            # SQLite folds neither accents nor non-ASCII case, so the match happens here.
+            matched = self.db.query(f"SELECT t.* {sql} {order}", tuple(params))
+            found = [r for r in matched if wanted in _searchable(json.loads(r["data"]))]
+            total, cents = len(found), sum(r["cents"] for r in found)
+            rows = found[offset : offset + limit]
+        else:
+            counted = self.db.query_one(
+                f"SELECT COUNT(*) AS n, COALESCE(SUM(t.cents), 0) AS cents {sql}", tuple(params)
+            )
+            total, cents = counted["n"], counted["cents"]
+            rows = self.db.query(
+                f"SELECT t.* {sql} {order} LIMIT ? OFFSET ?", (*params, limit, offset)
+            )
+        return {"total": total, "offset": offset, "soma": cents, "items": [view(r) for r in rows]}
 
     def totals(self, month: str, account: str | None = None) -> dict[str, Any]:
         """Totals by nature. Rows without category are shown apart, never guessed."""
@@ -482,10 +494,14 @@ class FinanceService:
         description: str | None = None,
         category: str | None = None,
         note: str | None = None,
+        display_description: str | None = None,
         remove: bool = False,
     ) -> dict[str, Any]:
         """None leaves a field as it is; category="" clears it. With `version`, refuses
-        to change a row that changed since it was read."""
+        to change a row that changed since it was read.
+
+        display_description is shown instead of the bank's text, which stays as it is;
+        "" brings the original back."""
         self.require()
         with self.lock:
             indexed = self._row(transaction_id)
@@ -493,8 +509,10 @@ class FinanceService:
             if (facts or remove) and indexed["source"] != "manual":
                 raise FinanceError(
                     "data, valor e descrição de um lançamento do banco não mudam aqui;"
-                    " mude a categoria ou a nota"
+                    " mude a categoria, a nota ou a descrição exibida"
                 )
+            if display_description is not None and indexed["source"] == "manual":
+                raise FinanceError("lançamento manual: edite a própria descrição")
             if (facts or remove) and self.has_parts(transaction_id):
                 raise FinanceError("lançamento dividido: os valores não mudam depois da divisão")
             changes: dict[str, str] = {}
@@ -520,6 +538,13 @@ class FinanceService:
                 current = self.fresh(ledger, transaction_id, version)
                 final = dict(changes)
                 confirmed = current.get("estado") == CONFIRMED
+                if display_description is not None:
+                    shown = plain_text(display_description)
+                    if shown == current.get("descricao", ""):
+                        shown = ""
+                    if shown != current.get("descricao_editada", ""):
+                        final["descricao_editada"] = shown
+                        final["descricao_editada_por"] = who if shown else ""
                 if category is not None:
                     same = category == current.get("categoria", "")
                     # The owner picking the suggested category is a confirmation.
@@ -634,6 +659,20 @@ class FinanceService:
         return {"account": account, "date": row["data"], "amount": row["valor"]}
 
 
+def title(cells: dict[str, str]) -> str:
+    """How to call a row: the owner's words, else who was paid by transfer, else the bank's."""
+    if edited := cells.get("descricao_editada"):
+        return edited
+    party = cells.get("contraparte") or ""
+    if cells.get("tipo_banco") in TRANSFER_TYPES and party and not party.startswith(OWN_ACCOUNT):
+        return party
+    return cells.get("descricao") or ""
+
+
+def _searchable(cells: dict[str, str]) -> str:
+    return "\n".join(" ".join(fold(cells.get(key)).split()) for key in SEARCHED)
+
+
 def view(row) -> dict[str, Any]:
     """An indexed row as the ledger's cells, plus what is derived from them."""
     cells = json.loads(row["data"])
@@ -643,6 +682,7 @@ def view(row) -> dict[str, Any]:
         "estado": row["state"],
         "centavos": row["cents"],
         "versao": row["version"],
+        "titulo": title(cells),
     }
 
 

@@ -758,3 +758,15 @@ def test_scheduler_waits_six_hours(linked, bank):
     bank.seen.clear()
     linked.finance_sync.run_if_due()
     assert bank.seen == []
+
+
+def test_sync_keeps_the_owners_description(linked, bank):
+    bank.transactions[BANK] = [txn("a", -10.0, "2027-03-18", "LOJA 1")]
+    pull(linked)
+    [row] = linked.finance.transactions(account="banco")["items"]
+    linked.finance.update_transaction(row["id"], who=USER, display_description="Loja da esquina")
+    bank.transactions[BANK] = [txn("a", -10.0, "2027-03-18", "LOJA 1 CENTRO")]
+    bank.item["lastUpdatedAt"] = LATER
+    pull(linked)
+    [row] = linked.finance.transactions(account="banco")["items"]
+    assert (row["titulo"], row["descricao"]) == ("Loja da esquina", "LOJA 1 CENTRO")

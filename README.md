@@ -107,6 +107,9 @@ Files live in `pastas.financas` (default `2. Areas/Finanças Pessoais`):
 - `data_banco` is the bank's date when it isn't `data`, as with installments. `saldo_apos`
   is the balance after the transaction, when the bank sends it, and `descricao_banco` its
   raw wording, when that differs from `descricao`.
+- `descricao` stays as the bank sent it. `descricao_editada` is the owner's name for the
+  row, with `descricao_editada_por`. A screen shows that name, else the counterparty of a
+  transfer, else `descricao`. Search covers all of them and the note, without case or accents.
 - Totals leave out removed rows and rows replaced by a split.
 - With finance on, the Finanças tab replaces Hábitos, which moves to Mais.
 

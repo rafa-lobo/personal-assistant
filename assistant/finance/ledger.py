@@ -50,6 +50,8 @@ COLUMNS = (
     "opcoes",
     "aprovacao",
     "nota",
+    "descricao_editada",
+    "descricao_editada_por",
     # relations
     "espaco",
     "vinculo",

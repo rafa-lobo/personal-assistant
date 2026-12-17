@@ -31,6 +31,8 @@ STATES = {
 }
 POSTED, BANK_PENDING, REMOVED = "efetivado", "pendente", "removido"
 HISTORY = "historico"
+# Bank operations where the counterparty, not the wording, says who it was.
+TRANSFER_TYPES = frozenset({"PIX", "TED", "DOC", "TRANSFERENCIA_MESMA_INSTITUICAO"})
 DEFAULT_SPACE = "pessoal"
 TEXT_MAX = 140
 
@@ -108,6 +110,12 @@ def plain_text(value: object, limit: int = TEXT_MAX) -> str:
 def bank_text(value: object) -> str:
     """Text from a bank, without document, account or card numbers."""
     return plain_text(_DOCUMENT.sub("•••", str(value or "")))
+
+
+def fold(text: object) -> str:
+    """Text for comparing as people read it: no case, no accents."""
+    plain = unicodedata.normalize("NFKD", str(text or "")).casefold()
+    return "".join(c for c in plain if not unicodedata.combining(c))
 
 
 def slug(text: str) -> str:
