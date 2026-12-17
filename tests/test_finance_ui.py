@@ -60,7 +60,7 @@ def test_day_total_leaves_transfers_out(logged_client, svc):
             category=category,
         )
     html = logged_client.get(MONTH).text
-    assert re.search(r'14 dez</h3>\s*<span class="amount">−10,00</span>', html)
+    assert re.search(r'14 dez(?: 2026)?</h3>\s*<span class="amount">−10,00</span>', html)
 
 
 def test_installment_of_an_earlier_purchase_has_its_own_section(logged_client, svc):
