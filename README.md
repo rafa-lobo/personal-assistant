@@ -49,6 +49,8 @@ vault (local folder or OneDrive)
   written change, so comments, key order, quoting and unknown keys survive.
 - **Nothing is deleted.** "Delete" moves files to `_sistema/lixeira/<date>/`. Tasks
   there stop being tasks until they are moved back.
+- **Some folders stay out of search.** Finance data, plus any folder listed in
+  `busca.excluir` in the config. They can still be read by path.
 - **Some paths are protected.** Neither the app's note tools nor the task tools write
   to hidden folders, the trash, `_sistema/config.yaml`, the AI instructions or
   `<pastas.financas>/Dados/` (default `2. Areas/Finanças Pessoais/Dados/`). The check

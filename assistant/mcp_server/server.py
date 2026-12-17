@@ -119,7 +119,8 @@ class AssistantMCP:
         @tool(annotations=READ)
         async def search(query: str, folder: str | None = None, limit: int = 20) -> dict[str, Any]:
             """Full-text search over notes (accent-insensitive, prefix matching), with
-            snippets. Optionally restricted to a folder."""
+            snippets. Optionally restricted to a folder. Finance data and the folders in
+            the vault's `busca.excluir` are not searched; read_file still reads them."""
             return await run(t.search, query, folder, limit)
 
         @tool(annotations=WRITE)

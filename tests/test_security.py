@@ -234,3 +234,54 @@ def test_trashed_task_without_id_does_not_break_sync(services, vault_dir):
     services.sync_once()
     assert note.read_text() == before
     assert services.db.query_one("SELECT last_error FROM sync_state")[0] is None
+
+
+# ---- search -------------------------------------------------------------------
+
+
+def test_finance_data_stays_out_of_general_search(tools, services, vault_dir):
+    file = vault_dir / LEDGER
+    file.parent.mkdir(parents=True)
+    file.write_text("data,descricao\n2026-12-01,mercadinhoficticio\n")
+    services.sync_once()
+    assert tools.search("mercadinhoficticio")["results"] == []
+    assert "mercadinhoficticio" in tools.read_file(LEDGER)["content"]
+    services.indexer.reindex_all()
+    assert tools.search("mercadinhoficticio")["results"] == []
+
+
+def test_search_exclusions_follow_the_config(tools, services, vault_dir):
+    assert tools.search("marcenaria")["results"]
+    config = vault_dir / CONFIG
+    original = config.read_text()
+    config.write_text(original.replace("excluir: []", 'excluir: ["1. Projects", "0. Inbox"]'))
+    services.sync_once()
+    assert tools.search("marcenaria")["results"] == []
+    config.write_text(original)
+    services.sync_once()
+    assert tools.search("marcenaria")["results"]
+
+
+def test_files_indexed_before_the_rules_are_fixed_at_startup(cloud, drive):
+    _, services = cloud
+    from assistant.app import Services
+
+    trashed = f"{TRASH}/2026-12-01/Velha.md"
+    task = "---\ntipo: tarefa\nid: velha123\ntitulo: Velha\nstatus: aberta\nmodo: unica\n---\n"
+    drive.put_file(drive.vault_id, trashed, task.encode())
+    drive.put_file(drive.vault_id, LEDGER, b"linha\n")
+    services.sync_once()
+    # As an older version of the app would have left the index. OneDrive reports no
+    # change after a deploy, so only the startup pass can fix it.
+    services.db.execute(
+        "INSERT INTO notes_fts (path, title, body) VALUES (?, 't', 'indexadoantes')", (LEDGER,)
+    )
+    services.db.execute(
+        "INSERT INTO tasks (path, id, title, status, mode)"
+        " VALUES (?, 'velha123', 'Velha', 'aberta', 'unica')",
+        (trashed,),
+    )
+    restarted = Services(services.settings, graph_http=drive.client(), auth_app_factory=FakeMsal)
+    restarted.sync_once()
+    assert VaultTools(restarted).search("indexadoantes")["results"] == []
+    assert not restarted.db.query_one("SELECT 1 FROM tasks WHERE path = ?", (trashed,))

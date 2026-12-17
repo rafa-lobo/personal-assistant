@@ -21,6 +21,8 @@ pastas:
   reviews_habitos: "2. Areas/Hábitos/Reviews"
   schema_checkin: "_sistema/checkin/schema.json"
   feriados: "_sistema/feriados.md"
+busca:
+  excluir: [] # pastas fora da busca; os dados financeiros já ficam de fora
 habitos:
   - campo: exercicio
     rotulo: Exercício

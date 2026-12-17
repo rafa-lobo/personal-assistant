@@ -23,7 +23,7 @@ from ..vault.frontmatter import (
     normalize_newlines,
     to_jsonable,
 )
-from ..vault.paths import in_trash, within
+from ..vault.paths import in_trash, search_excluded, within
 
 log = logging.getLogger(__name__)
 
@@ -84,7 +84,8 @@ class Indexer:
     def apply_path_rules(self) -> None:
         """Re-index the folders with special indexing rules, on startup (the index may
         come from an older version of the app) and when the config moves those rules."""
-        roots = frozenset([self.runtime.config.folder("lixeira")])
+        config = self.runtime.config
+        roots = frozenset([config.folder("lixeira"), *search_excluded(config)])
         if roots == self._rule_roots:
             return
         affected = roots | (self._rule_roots or frozenset())
@@ -177,10 +178,12 @@ class Indexer:
             self._clear_path(conn, path)
             self._upsert_file(conn, meta, content_hash, ftype, str(title), fm)
             if text is not None:
-                conn.execute(
-                    "INSERT INTO notes_fts (path, title, body) VALUES (?, ?, ?)",
-                    (path, str(title), text),
-                )
+                excluded = search_excluded(self.runtime.config)
+                if not any(within(path, folder) for folder in excluded):
+                    conn.execute(
+                        "INSERT INTO notes_fts (path, title, body) VALUES (?, ?, ?)",
+                        (path, str(title), text),
+                    )
                 self._index_checkin(conn, path, fm)
             if (
                 ftype in self.type_handlers

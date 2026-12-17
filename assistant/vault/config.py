@@ -43,6 +43,7 @@ DEFAULTS: dict[str, Any] = {
         "instrucoes_ia": "_sistema/instrucoes-ia.md",
         "financas": "2. Areas/Finanças Pessoais",
     },
+    "busca": {"excluir": []},
     "habitos": [],
     "escalas": [],
 }
@@ -91,6 +92,9 @@ class VaultConfig:
             raise ConfigError(f"fuso inválido: {data.get('fuso')!r}") from None
         if not isinstance(data.get("habitos"), list) or not isinstance(data.get("escalas"), list):
             raise ConfigError("'habitos' e 'escalas' devem ser listas")
+        search = data.get("busca")
+        if not isinstance(search, dict) or not isinstance(search.get("excluir"), list):
+            raise ConfigError("'busca.excluir' deve ser uma lista de pastas")
 
     @classmethod
     def load(cls, yaml_text: str | None, environ: dict[str, str] | None = None) -> VaultConfig:
@@ -116,6 +120,10 @@ class VaultConfig:
     @property
     def scales(self) -> list[str]:
         return [str(s) for s in self.data["escalas"]]
+
+    @property
+    def search_excluded(self) -> list[str]:
+        return [str(f) for f in self.data["busca"]["excluir"]]
 
     @property
     def machine_names(self) -> list[str]:

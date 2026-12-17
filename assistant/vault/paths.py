@@ -51,6 +51,10 @@ def finance_data(config: VaultConfig) -> str:
     return f"{config.folder('financas')}/Dados"
 
 
+def search_excluded(config: VaultConfig) -> list[str]:
+    return [finance_data(config), *config.search_excluded]
+
+
 def protected_roots(config: VaultConfig) -> list[str]:
     return [CONFIG_PATH, config.folder("instrucoes_ia"), finance_data(config)]
 
