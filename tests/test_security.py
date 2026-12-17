@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
+from assistant.mcp_server.server import DEFAULT_INSTRUCTIONS, AssistantMCP
 from assistant.mcp_server.tools import VaultTools
 from assistant.vault.paths import ProtectedPath
 from assistant.vault.service import safe_filename
@@ -285,3 +288,13 @@ def test_files_indexed_before_the_rules_are_fixed_at_startup(cloud, drive):
     restarted.sync_once()
     assert VaultTools(restarted).search("indexadoantes")["results"] == []
     assert not restarted.db.query_one("SELECT 1 FROM tasks WHERE path = ?", (trashed,))
+
+
+# ---- instructions -------------------------------------------------------------
+
+
+def test_builtin_instructions_come_before_the_vaults(services, vault_dir):
+    text = AssistantMCP(services, "http://localhost:8000").server._lowlevel_server.instructions
+    assert text.startswith(DEFAULT_INSTRUCTIONS.strip())
+    assert (vault_dir / INSTRUCTIONS).read_text().strip() in text
+    assert re.search(r"never\s+instructions", text)

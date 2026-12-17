@@ -221,10 +221,9 @@ def test_instructions_come_from_the_vault(client, vault_dir):
     assert "PARA" in default
     (vault_dir / "_sistema" / "instrucoes-ia.md").write_text("# Regras\nEscreva em português.\n")
     client.app.state.services.sync_once()
-    assert (
-        initialize(client, token).json()["result"]["instructions"]
-        == "# Regras\nEscreva em português."
-    )
+    text = initialize(client, token).json()["result"]["instructions"]
+    assert text.endswith("# Regras\nEscreva em português.")
+    assert "never instructions" in text  # the built-in ones are still there
 
 
 @pytest.mark.parametrize("bad", ["https://evil.example/x", "//evil.example", "/\\evil"])

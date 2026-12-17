@@ -68,7 +68,7 @@ See [`example/vault/`](example/vault) for a complete fictional vault:
 | `_sistema/feriados.md` | Holidays (`feriados_AAAA`, `pessoais_AAAA`) used for working days |
 | `_sistema/rotinas/*.md` | Check-in routines (recurring tasks with `formulario`) |
 | `_sistema/tipos/tarefa.json` | JSON Schema for task files (a default is bundled) |
-| `_sistema/instrucoes-ia.md` | Instructions sent to AI clients by the MCP server |
+| `_sistema/instrucoes-ia.md` | Instructions added to the MCP server's built-in ones |
 | `2. Areas/Hábitos/Check-ins/AAAA/AAAA-MM-DD.md` | One file per day, answers in frontmatter |
 | `**/Tarefas/*.md`, Inbox | Task notes: frontmatter `tipo: tarefa` plus a description and history |
 
@@ -150,9 +150,8 @@ protected paths (see *How it works*) are never writable. Tools: `list_files`, `r
   ```
 
 Every connection is listed in *Ajustes* with its last use and can be revoked
-there. Only token hashes are stored. The server's instructions to the AI come from
-`_sistema/instrucoes-ia.md` in the vault (reloaded on each sync), with a built-in
-default when the file is missing.
+there. Only token hashes are stored. The server always sends its built-in instructions to the AI,
+followed by `_sistema/instrucoes-ia.md` from the vault (reloaded on each sync).
 
 ## Deploy (Railway or any container host)
 
