@@ -274,6 +274,51 @@ def test_bill_difference_is_shown(linked, bank):
     assert (bill["cents"], bill["items"], bill["difference"]) == (11000, 10000, 1000)
 
 
+@pytest.mark.parametrize(
+    ("payments", "kind", "items"),
+    [
+        ([{"amount": 100.0, "paymentDate": "2027-02-14"}], "PAGAMENTO_FATURA", 10000),
+        ([{"amount": 100.0, "paymentDate": "2027-02-18"}], "PAGAMENTO", 0),  # far from it
+        ([{"amount": 99.0, "paymentDate": "2027-02-15"}], "PAGAMENTO", 0),  # another amount
+        ([], "PAGAMENTO", 0),
+        ([{"amount": None, "paymentDate": "2027-02-15"}, "lixo"], "PAGAMENTO", 0),
+        ([{"amount": 100.0, "paymentDate": None}], "PAGAMENTO", 0),
+    ],
+)
+def test_payment_sent_as_a_purchase_type_needs_the_banks_own_record(
+    linked, bank, payments, kind, items
+):
+    bank.bills[CARD] = [
+        {"id": "f", "dueDate": "2027-03-07", "totalAmount": 100.0, "payments": payments}
+    ]
+    bill = {"billId": "f"}
+    bank.transactions[CARD] = [
+        txn("compra", 100.0, "2027-02-10", operationType="PAGAMENTO", creditCardMetadata=bill),
+        txn("credito", -100.0, "2027-02-15", operationType="PAGAMENTO", creditCardMetadata=bill),
+    ]
+    pull(linked)
+    types = {r["centavos"]: r["tipo_banco"] for r in rows(linked, "cartao")}
+    assert types == {-10000: "PAGAMENTO", 10000: kind}
+    assert linked.finance_sync.status()["bills"][0]["items"] == items
+
+
+def test_a_payment_the_bank_lists_later_is_reclassified_keeping_the_judgment(linked, bank):
+    bill = {"id": "f", "dueDate": "2027-03-07", "totalAmount": 0.0, "payments": []}
+    bank.bills[CARD] = [bill]
+    bank.transactions[CARD] = [txn("c", -100.0, "2027-02-15", operationType="PAGAMENTO")]
+    pull(linked)
+    row = only(linked, "cartao")
+    linked.finance.update_transaction(row["id"], who=USER, category="comida.feira")
+    bill["payments"] = [{"amount": 100.0, "paymentDate": "2027-02-15"}]
+    pull(linked)
+    row = only(linked, "cartao")
+    assert (row["tipo_banco"], row["estado"], row["categoria"]) == (
+        "PAGAMENTO_FATURA",
+        "confirmada",
+        "comida.feira",
+    )
+
+
 def test_balances_one_a_day_and_card_is_owed(linked, bank):
     pull(linked)
     bank.accounts[0]["balance"] = 900.0

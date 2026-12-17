@@ -148,6 +148,8 @@ Set `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET` and `PLUGGY_ITEM_IDS`, then open
   rows or 20% vanishing at once waits for the owner, and accepting never removes more
   rows than the number that was waiting.
 - Documents, account and card numbers, payment messages and raw payloads are not stored.
+- A card credit typed `PAGAMENTO` is a bill payment (`PAGAMENTO_FATURA`) when a bill lists
+  a payment of that amount within 2 days. Otherwise it stays a credit, like a refund.
 - Each card bill keeps the bank's total and the sum of its items, and the difference is shown.
 - A local vault inside this repository (such as the example one) never syncs, so real
   bank data can't be committed. To try it locally, use a copy outside the repository.

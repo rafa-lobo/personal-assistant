@@ -22,6 +22,7 @@ from .model import (
 
 BANK_TZ = ZoneInfo("America/Sao_Paulo")  # the banks' calendar, whatever the vault's time zone
 BILL_PAYMENT = "PAGAMENTO_FATURA"
+PAYMENT_DAYS = 2  # a bill may list a payment a day or two away from its card record
 OWN_ACCOUNT = "Mesma titularidade"
 _CODE = re.compile(r"[A-Z0-9_]{1,60}")
 _ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
@@ -120,6 +121,9 @@ def transaction(
             closing, cash = card_dates(billed, account["closing_day"], account["due_day"])
 
     provider, operation = raw.get("providerId"), raw.get("operationType")
+    # Some banks send a bill payment with the type of a purchase, as a credit.
+    if card and sign > 0 and operation == "PAGAMENTO" and _pays_a_bill(size, posted, bills):
+        operation = BILL_PAYMENT
     cells = {
         "id_externo": external,
         "id_banco": short_hash(str(provider)) if provider else "",
@@ -154,3 +158,19 @@ def _counterparty(raw: dict[str, Any], sign: int, own_documents: set[str]) -> st
             bank = "104"  # this bank sometimes comes only by its ISPB
         return f"{OWN_ACCOUNT} (banco {bank.zfill(3)})" if 0 < len(bank) <= 3 else OWN_ACCOUNT
     return bank_text(party.get("name"))
+
+
+def _pays_a_bill(size: int, posted: dt.date, bills: dict[str, dict[str, Any]]) -> bool:
+    """Only with the bank's own record of that payment: without one, a credit stays a refund."""
+    for bill in bills.values():
+        for payment in bill.get("payments") or []:
+            if not isinstance(payment, dict):
+                continue
+            try:
+                amount = money.from_number(payment.get("amount"))
+                day = bank_date(payment.get("paymentDate"))
+            except (FinanceError, money.MoneyError):
+                continue  # an optional fact: a bad one proves nothing
+            if amount == size and abs((day - posted).days) <= PAYMENT_DAYS:
+                return True
+    return False
