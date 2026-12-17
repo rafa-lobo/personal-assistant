@@ -93,13 +93,16 @@ Files live in `pastas.financas` (default `2. Areas/Finanças Pessoais`):
 | Path | Content |
 |---|---|
 | `Contas/<nome>.md` | `tipo: conta`, `id`, `nome`, `tipo_conta`, `espaco`, card `fechamento` and `vencimento` days |
-| `Categorias.md` | `tipo: categorias`, one `- {id, grupo, nome, natureza, essencial}` line per category |
+| `Categorias.md` | `tipo: categorias`, one `- {id, grupo, nome, natureza, essencial}` line per category, optionally `icone` |
 | `Dados/Lançamentos/AAAA/AAAA-MM.csv` | One row per transaction, in the file of the month it was created for |
 | `Dados/Saldos/AAAA.csv` | Balance snapshots |
 | `Dados/Faturas/AAAA.csv` | Card bills, with the payments and charges the bank lists (JSON cells) |
 | `Dados/Conexões.csv` | Which bank account feeds which account |
 
 - Amounts are negative for money out, in every account type.
+- An account note may set `instituicao`, `sigla` (1-2 characters) and `cor` for the bank's
+  mark. Without them the mark comes from the account's name. A category's icon comes from
+  `icone`, else from its name. Valid colors and icons are in `assistant/finance/looks.py`.
 - Only the owner confirms a category. AIs and rules leave `sugerida` or `duvida`.
 - `Dados/` is written only by the finance service. A row nobody changed keeps its bytes,
   and malformed rows are kept and reported in Atenção.

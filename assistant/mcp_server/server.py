@@ -294,10 +294,15 @@ class AssistantMCP:
             closing_day: int | None = None,
             due_day: int | None = None,
             active: bool | None = None,
+            institution: str | None = None,
+            initials: str | None = None,
+            color: str | None = None,
         ) -> dict[str, Any]:
             """Create an account (no account_id: name and kind required) or change one.
             Only when the owner asks. kind: corrente, cartao, poupanca, investimento,
-            dinheiro. closing_day and due_day are for cards. space defaults to pessoal."""
+            dinheiro. closing_day and due_day are for cards. space defaults to pessoal.
+            institution, initials (1-2 characters) and color (azul, petroleo, verde, oliva,
+            terracota, vinho, roxo, grafite) are the bank's mark in the app; "" clears."""
             return await writing(
                 t.save_account,
                 account_id=account_id,
@@ -307,6 +312,9 @@ class AssistantMCP:
                 closing_day=closing_day,
                 due_day=due_day,
                 active=active,
+                institution=institution,
+                initials=initials,
+                color=color,
             )
 
         @tool(annotations=WRITE)
@@ -330,9 +338,11 @@ class AssistantMCP:
             nature: str = "despesa",
             essential: bool = False,
             category_id: str | None = None,
+            icon: str | None = None,
         ) -> dict[str, Any]:
             """Create a category, or change one by category_id (send every field: the id
-            never changes). Only when the owner asks."""
+            never changes). Only when the owner asks. icon is optional: omitted keeps it,
+            "" makes it automatic, and an invalid one returns the list of names."""
             return await writing(
                 t.save_category,
                 label=label,
@@ -340,6 +350,7 @@ class AssistantMCP:
                 nature=nature,
                 essential=essential,
                 category_id=category_id,
+                icon=icon,
             )
 
         @tool(annotations=READ)

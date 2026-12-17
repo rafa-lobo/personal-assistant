@@ -18,7 +18,7 @@ from ..storage.base import AlreadyExists, NotFound, VersionConflict
 from ..vault.frontmatter import Document, FrontmatterError, parse_yaml
 from ..vault.paths import finance_data
 from ..vault.service import Vault, safe_filename, unique_path
-from . import money
+from . import looks, money
 from .convert import OWN_ACCOUNT
 from .ledger import COLUMNS, Ledger, LedgerError, render, row_version
 from .model import (
@@ -158,6 +158,7 @@ class FinanceService:
         where = "" if include_inactive else " WHERE a.active = 1"
         rows = self.db.query(
             "SELECT a.id, a.name, a.kind, a.space, a.closing_day, a.due_day, a.active,"
+            " a.institution, a.initials, a.color,"
             " (SELECT b.cents FROM finance_balances b WHERE b.account = a.id"
             "  ORDER BY b.date DESC, b.rowid DESC LIMIT 1) AS balance,"
             " (SELECT MAX(b.date) FROM finance_balances b WHERE b.account = a.id) AS balance_date"
@@ -182,9 +183,21 @@ class FinanceService:
         closing_day: int | None = None,
         due_day: int | None = None,
         active: bool | None = None,
+        institution: str | None = None,
+        initials: str | None = None,
+        color: str | None = None,
     ) -> dict[str, Any]:
-        """Create (no id) or change (id) an account. None leaves a field as it is."""
+        """Create (no id) or change (id) an account. None leaves a field as it is;
+        "" clears institution, initials or color."""
         self.require()
+        if color and color not in looks.COLORS:
+            raise FinanceError("cor inválida: use " + ", ".join(looks.COLORS))
+        if initials:
+            initials = initials.strip().upper()
+            if not looks.INITIALS.fullmatch(initials):
+                raise FinanceError("sigla inválida: use 1 ou 2 letras ou números")
+        if institution:
+            institution = plain_text(institution, 60)
         if kind is not None and kind not in ACCOUNT_KINDS:
             raise FinanceError("tipo inválido: use " + ", ".join(ACCOUNT_KINDS))
         for label, day in (("fechamento", closing_day), ("vencimento", due_day)):
@@ -200,6 +213,9 @@ class FinanceService:
             "fechamento": closing_day,
             "vencimento": due_day,
             "ativa": active,
+            "instituicao": institution,
+            "sigla": initials,
+            "cor": color,
         }
         with self.lock:
             if account_id:
@@ -212,7 +228,8 @@ class FinanceService:
                     except FrontmatterError as exc:
                         raise FinanceError(f"{path}: {exc}") from None
                     for key, value in values.items():
-                        if value is not None:
+                        # Clearing what isn't there must not add an empty key.
+                        if value is not None and (value != "" or current.get(key)):
                             doc.set(key, value, current=current)
                     return doc.render()
 
@@ -228,7 +245,7 @@ class FinanceService:
                 doc.set("id", account_id)
                 values["espaco"] = space or DEFAULT_SPACE
                 for key, value in values.items():
-                    if value is not None:
+                    if value is not None and value != "":
                         doc.set(key, value)
                 wanted = f"{self.root}/Contas/{safe_filename(name)}.md"
                 path = unique_path(wanted, self.vault.exists)
@@ -247,7 +264,7 @@ class FinanceService:
 
     def categories(self) -> list[dict[str, Any]]:
         rows = self.db.query(
-            "SELECT id, label, grp, nature, essential FROM finance_categories"
+            "SELECT id, label, grp, nature, essential, icon FROM finance_categories"
             " ORDER BY path, position"
         )
         return [dict(r) for r in rows]
@@ -266,8 +283,12 @@ class FinanceService:
         nature: str = "despesa",
         essential: bool = False,
         category_id: str | None = None,
+        icon: str | None = None,
     ) -> dict[str, Any]:
+        """icon: None leaves it as it is, "" goes back to the automatic one."""
         self.require()
+        if icon and icon not in looks.CATEGORY_ICONS:
+            raise FinanceError("ícone inválido: use " + ", ".join(looks.CATEGORY_ICONS))
         label, group = plain_text(label, 80), plain_text(group, 60)
         if not label or not group:
             raise FinanceError("categoria precisa de nome e grupo")
@@ -276,11 +297,13 @@ class FinanceService:
         with self.lock:
             if category_id:
                 existing = self.db.query_one(
-                    "SELECT path FROM finance_categories WHERE id = ?", (category_id,)
+                    "SELECT path, icon FROM finance_categories WHERE id = ?", (category_id,)
                 )
                 if existing is None:
                     raise FinanceError(f"categoria não existe: {category_id}")
                 path, adding = existing["path"], False
+                if icon == "" and not existing["icon"]:
+                    icon = None
             else:
                 category_id = f"{slug(group)}.{slug(label)}"
                 if not SLUG.fullmatch(category_id):
@@ -299,6 +322,8 @@ class FinanceService:
                 "natureza": nature,
                 "essencial": essential,
             }
+            if icon or (icon == "" and not adding):
+                item["icone"] = icon
             self.vault.update_text(
                 path,
                 lambda text: _put_category(text, item, adding),

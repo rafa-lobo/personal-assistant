@@ -7,7 +7,7 @@ import sqlite3
 
 from ..runtime import Runtime
 from ..vault.paths import canonical, finance_data, within
-from . import money
+from . import looks, money
 from .ledger import Ledger, LedgerError, row_version
 from .model import (
     ACCOUNT_KINDS,
@@ -34,6 +34,11 @@ def _day_of_month(value: object) -> bool:
     return value is None or (type(value) is int and 1 <= value <= 31)
 
 
+def _one_of(value: object, known) -> str | None:
+    """An unknown look is ignored: it must never cost the account or category."""
+    return value if isinstance(value, str) and value in known else None
+
+
 def make_note_handlers(runtime: Runtime):
     def account(conn: sqlite3.Connection, path: str, fm: dict) -> list[str]:
         if not within(path, runtime.config.folder("financas")):
@@ -58,8 +63,9 @@ def make_note_handlers(runtime: Runtime):
             return errors
         conn.execute(
             "INSERT OR REPLACE INTO finance_accounts"
-            " (path, id, name, kind, space, closing_day, due_day, active)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            " (path, id, name, kind, space, closing_day, due_day, active,"
+            " institution, initials, color)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 path,
                 account_id,
@@ -69,6 +75,9 @@ def make_note_handlers(runtime: Runtime):
                 fm.get("fechamento"),
                 fm.get("vencimento"),
                 int(fm.get("ativa") is not False),
+                str(fm.get("instituicao") or "")[:60] or None,
+                str(fm.get("sigla") or "")[:2].upper() or None,
+                _one_of(fm.get("cor"), looks.COLORS),
             ),
         )
         return []
@@ -100,8 +109,8 @@ def make_note_handlers(runtime: Runtime):
             else:
                 conn.execute(
                     "INSERT INTO finance_categories"
-                    " (path, id, label, grp, nature, essential, position, own_bank)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    " (path, id, label, grp, nature, essential, position, own_bank, icon)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         path,
                         category_id,
@@ -111,6 +120,7 @@ def make_note_handlers(runtime: Runtime):
                         int(item.get("essencial") is True),
                         position,
                         own_bank.zfill(3) if own_bank else None,
+                        _one_of(item.get("icone"), looks.CATEGORY_ICONS),
                     ),
                 )
         return errors
