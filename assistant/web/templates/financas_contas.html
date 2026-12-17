@@ -89,10 +89,8 @@
     </ul>
     <form method="post" action="/financas/contas" class="stack gap-top">
       {{ change(a, 'espaco_desde') }}
-      <div class="field-row">
-        <label class="field"><span>Espaço</span><input type="text" name="espaco" required autocapitalize="none" placeholder="casal"></label>
-        <label class="field"><span>A partir de</span><input type="date" name="desde" required></label>
-      </div>
+      <label class="field"><span>Espaço</span><input type="text" name="espaco" required autocapitalize="none" placeholder="casal"></label>
+      <label class="field"><span>A partir de</span><input type="date" name="desde" required></label>
       <p class="muted small">Cada espaço tem seus totais. O que veio antes da data fica no espaço anterior.</p>
       <button class="btn">Salvar espaço</button>
     </form>

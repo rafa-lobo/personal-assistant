@@ -312,7 +312,7 @@ svg.grid a:focus-visible rect { outline: 2px solid var(--accent); }
 .field { display: grid; gap: 6px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .field > span, .field > legend { font-weight: 600; font-size: 0.95rem; padding: 0; }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-input[type="text"], input[type="date"], input[type="time"], input[type="number"], select, textarea {
+input[type="text"], input[type="date"], input[type="month"], input[type="time"], input[type="number"], select, textarea {
   width: 100%; min-height: 46px; padding: 8px 12px;
   border-radius: var(--radius); border: 1px solid var(--control);
   background: var(--surface); color: var(--text); font: inherit;
@@ -607,7 +607,6 @@ summary.fact::-webkit-details-marker { display: none; }
 .panel summary, details.panel > summary { cursor: pointer; color: var(--accent); min-height: 32px; }
 .account summary { min-height: 44px; padding-top: 10px; }
 .account .before { margin: 0; }
-.account input[type="month"] { width: 100%; min-width: 0; }
 .periods { list-style: none; margin: 0; padding: 0; }
 .periods li { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; min-height: 44px; padding: 6px 0; }
 .periods li + li { border-top: 1px solid var(--border); }
@@ -669,7 +668,7 @@ summary.fact::-webkit-details-marker { display: none; }
 @media (min-width: 900px) {
   .finance .sections:not(.settings), .settings-link { display: none; }
   .wide-only { display: inline; }
-  .month-nav { justify-content: flex-start; }
+  .month-nav, .space-line { justify-content: flex-start; }
   .summary { max-width: 620px; }
   .summary dd { font-size: 1.125rem; }
   .col-titles, .txn {

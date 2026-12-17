@@ -98,7 +98,7 @@
 
 {% if split and row.status_banco != 'removido' %}
 <h2 class="group-head">Partes</h2>
-<ul class="rows parts">{% for p in parts %}{{ transaction_item(p, volta) }}{% endfor %}</ul>
+<ul class="rows preview">{% for p in parts %}{{ transaction_item(p, volta) }}{% endfor %}</ul>
 <form method="post" action="{{ action }}" class="undo-split" onsubmit="return confirm('Desfazer a divisão? As partes saem dos totais e este lançamento volta.')">
   {{ hidden('juntar') }}
   {% for p in parts %}<input type="hidden" name="item" value="{{ p.id }}|{{ p.versao }}">{% endfor %}

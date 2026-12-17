@@ -78,14 +78,7 @@ class FinanceReview:
 
     def open_rows(self, *, history: bool = False) -> list[dict[str, Any]]:
         """Open rows: suggestions, then doubts, then the rest, with a merchant's rows together."""
-        self.finance.require()
-        rows = self.db.query(
-            f"SELECT t.* FROM finance_transactions t WHERE {LIVE} AND t.state != ?"
-            f" AND COALESCE(t.batch, '') {'=' if history else '!='} ?"
-            " ORDER BY t.date DESC, t.id",
-            (CONFIRMED, HISTORY),
-        )
-        items = self.finance.views(rows)
+        items = self.finance.views(self._open(history))
         order = {SUGGESTED: 0, DOUBT: 1}
         items.sort(
             key=lambda r: (
@@ -99,7 +92,17 @@ class FinanceReview:
 
     def to_review(self, *, history: bool = False) -> int:
         """How many decisions wait: a purchase in installments is one."""
-        return len(purchases.purchases(self.open_rows(history=history)))
+        # On every finance page, and a count needs neither spaces nor card dates.
+        return len(purchases.purchases([view(r) for r in self._open(history)]))
+
+    def _open(self, history: bool) -> list[Any]:
+        self.finance.require()
+        return self.db.query(
+            f"SELECT t.* FROM finance_transactions t WHERE {LIVE} AND t.state != ?"
+            f" AND COALESCE(t.batch, '') {'=' if history else '!='} ?"
+            " ORDER BY t.date DESC, t.id",
+            (CONFIRMED, HISTORY),
+        )
 
     def preview(self, limit: int = 3) -> dict[str, Any]:
         """For Hoje: the month's totals and the newest purchases waiting for a decision,
