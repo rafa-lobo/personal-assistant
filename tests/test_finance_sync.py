@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import logging
 import shutil
 
@@ -11,6 +12,7 @@ import pytest
 
 from assistant.app import Services
 from assistant.finance import sync as sync_module
+from assistant.finance.ledger import Ledger
 from assistant.finance.model import FinanceError
 from assistant.finance.pluggy import PluggyClient, PluggyError
 
@@ -471,6 +473,148 @@ def test_rows_leaving_the_365_day_window_are_kept(linked, bank, monkeypatch):
     bank.refresh(LATER)
     assert pull(linked)["removed"] == 0
     assert len(rows(linked)) == 7
+
+
+def installments(count, purchase, posted):
+    meta = {"purchaseDate": f"{purchase}T15:00:00.000Z", "totalInstallments": count}
+    return [
+        txn(f"p{k}", 100.0, posted, "Sofa", creditCardMetadata={**meta, "installmentNumber": k})
+        for k in range(1, count + 1)
+    ]
+
+
+@pytest.mark.parametrize("count", [3, 6, 12])
+@pytest.mark.parametrize("posted", ["2026-06-05", "2026-06-08"])
+def test_installments_leaving_the_window_together_are_kept(
+    linked, bank, monkeypatch, count, posted
+):
+    """The bank may date every installment in the month of the purchase."""
+    others = [txn(f"o{i}", 10.0 + i, "2027-03-10", f"Outra {i}") for i in range(90)]
+    bank.transactions[CARD] = others + installments(count, "2026-06-05", posted)
+    pull(linked)
+    before = len(rows(linked, "cartao"))
+    monkeypatch.setattr(linked.finance, "today", lambda: dt.date(2027, 6, 10))
+    bank.transactions[CARD] = others
+    assert pull(linked)["held"] == 0
+    bank.refresh(LATER)
+    assert pull(linked)["removed"] == 0
+    assert len(rows(linked, "cartao")) == before
+
+
+def test_an_installment_still_in_the_window_is_removed_when_it_vanishes(linked, bank):
+    others = [txn(f"o{i}", 10.0 + i, "2027-03-10", f"Outra {i}") for i in range(20)]
+    meta = {
+        "purchaseDate": "2026-01-10T15:00:00.000Z",
+        "installmentNumber": 14,
+        "totalInstallments": 18,
+    }
+    old = txn("p14", 100.0, "2027-02-10", "Sofa", creditCardMetadata=meta)
+    bank.transactions[CARD] = [*others, old]
+    pull(linked)
+    bank.transactions[CARD] = others
+    pull(linked)
+    bank.refresh(LATER)
+    assert pull(linked)["removed"] == 1
+
+
+def test_a_bill_keeps_the_items_that_left_the_window(linked, bank, monkeypatch):
+    bank.bills[CARD] = [{"id": "f", "dueDate": "2026-12-05", "totalAmount": 130.0}]
+    meta = {
+        "purchaseDate": "2026-06-05T15:00:00.000Z",
+        "installmentNumber": 6,
+        "totalInstallments": 6,
+        "billId": "f",
+    }
+    recent = txn("b", 30.0, "2026-11-20", creditCardMetadata={"billId": "f"})
+    old = txn("a", 100.0, "2026-06-05", "Sofa", creditCardMetadata=meta)
+    bank.transactions[CARD] = [old, recent]
+    pull(linked)
+    monkeypatch.setattr(linked.finance, "today", lambda: dt.date(2027, 6, 10))
+    bank.transactions[CARD] = [recent]
+    pull(linked)
+    assert linked.finance_sync.status()["bills"][0]["items"] == 13000
+
+
+# ---- bank facts kept before the window drops them ----------------------------
+
+
+def stored_bill(linked, year=2027):
+    path = linked.finance.data_path("Faturas", f"{year}.csv")
+    [row] = Ledger.parse(linked.vault.read_text(path)[0]).rows
+    return row
+
+
+def test_bank_wording_and_balance_after_are_kept_only_when_they_add_something(linked, bank):
+    bank.transactions[BANK] = [
+        txn("a", -10.0, "2027-03-10", "Mercado", descriptionRaw="MERC LTDA 12345678", balance=90.5),
+        txn("b", -11.0, "2027-03-11", "Padaria", descriptionRaw="Padaria"),
+        txn("c", -12.0, "2027-03-12", "Feira", balance="lixo"),
+    ]
+    pull(linked)
+    by = {r["descricao"]: r for r in rows(linked)}
+    assert (by["Mercado"]["descricao_banco"], by["Mercado"]["saldo_apos"]) == (
+        "MERC LTDA •••",
+        "90.50",
+    )
+    for plain in (by["Padaria"], by["Feira"]):
+        assert not plain.get("descricao_banco") and not plain.get("saldo_apos")
+        assert not plain.get("data_banco")  # the same day as `data`
+    parts = [{"amount": "-4"}, {"amount": "-6"}]
+    made = linked.finance.split_transaction(by["Mercado"]["id"], parts, who=USER)
+    assert not any(part.get("saldo_apos") for part in made)
+
+
+def test_bill_payments_and_charges_are_kept(linked, bank):
+    bill = {
+        "id": "f",
+        "dueDate": "2027-03-07",
+        "totalAmount": 100.0,
+        "payments": [
+            {
+                "id": "id-do-pagamento",
+                "amount": 512.5,
+                "paymentDate": "2027-02-07",
+                "paymentMode": "DEBIT_ACCOUNT",
+                "valueType": "FULL_PAYMENT",
+            }
+        ],
+        "financeCharges": [
+            {"id": "id-encargo", "type": "IOF", "amount": 12.5},
+            {"type": "OTHER", "amount": 0.0, "additionalInfo": "Conta 12345678"},
+        ],
+    }
+    bank.bills[CARD] = [bill]
+    pull(linked)
+    stored = stored_bill(linked)
+    assert json.loads(stored["pagamentos"]) == [
+        {"data": "2027-02-07", "valor": "512.50", "modo": "DEBIT_ACCOUNT", "tipo": "FULL_PAYMENT"}
+    ]
+    assert json.loads(stored["encargos"]) == [
+        {"tipo": "IOF", "valor": "12.50"},
+        {"tipo": "OTHER", "valor": "0.00", "info": "Conta •••"},
+    ]
+    assert "id-do-pagamento" not in str(stored) and "12345678" not in str(stored)
+
+    bill["payments"] = []  # knowing less doesn't erase what was known
+    bill["financeCharges"] = [{"type": "IOF", "amount": None}]  # nor does a broken list
+    pull(linked)
+    again = stored_bill(linked)
+    assert (again["pagamentos"], again["encargos"]) == (stored["pagamentos"], stored["encargos"])
+
+
+def test_bill_facts_in_another_order_write_nothing(linked, bank, vault_dir):
+    payments = [
+        {"amount": 10.0, "paymentDate": "2027-02-07"},
+        {"amount": 20.0, "paymentDate": "2027-02-06"},
+    ]
+    bank.bills[CARD] = [
+        {"id": "f", "dueDate": "2027-03-07", "totalAmount": 30.0, "payments": payments}
+    ]
+    pull(linked)
+    before = snapshot(vault_dir)
+    payments.reverse()
+    pull(linked)
+    assert snapshot(vault_dir) == before
 
 
 # ---- failures ----------------------------------------------------------------

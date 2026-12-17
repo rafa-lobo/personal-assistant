@@ -180,3 +180,23 @@ def test_finance_over_mcp_http(logged_client):
     made = call(logged_client, token, "create_transaction", category="comida.fora", **ROW)
     content = made["structuredContent"]
     assert (content["state"], content["decided_by"]) == ("sugerida", "ia:app2")
+
+
+def test_tools_show_the_bank_facts():
+    from assistant.mcp_server.tools import for_ai
+
+    row = {
+        "id": "a",
+        "versao": "v",
+        "conta": "banco",
+        "data": "2026-12-05",
+        "competencia": "2026-12",
+        "centavos": -100,
+        "estado": "pendente",
+        "data_banco": "2026-12-07",
+        "saldo_apos": "90.50",
+        "descricao_banco": "MERC LTDA",
+    }
+    shown = for_ai(row)
+    assert (shown["posted_date"], shown["balance_after"]) == ("2026-12-07", "90.50")
+    assert shown["untrusted_text"]["bank_wording"] == "MERC LTDA"

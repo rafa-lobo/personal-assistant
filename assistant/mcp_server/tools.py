@@ -73,6 +73,8 @@ def for_ai(row: dict[str, Any]) -> dict[str, Any]:
         "date": row["data"],
         "month": row["competencia"],
         "cash_date": row.get("data_caixa"),
+        "posted_date": row.get("data_banco"),
+        "balance_after": row.get("saldo_apos"),
         "amount": money.to_stored(row["centavos"]),
         "category": row.get("categoria"),
         "state": row["estado"],
@@ -90,6 +92,7 @@ def for_ai(row: dict[str, Any]) -> dict[str, Any]:
     }
     untrusted = {
         "description": row.get("descricao"),
+        "bank_wording": row.get("descricao_banco"),
         "counterparty": row.get("contraparte"),
         "note": row.get("nota"),
         "question": row.get("pergunta"),

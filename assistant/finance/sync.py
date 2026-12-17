@@ -44,6 +44,7 @@ WINDOW_DAYS = 365
 # Rows near the far edge of the bank's window leave it by age: that is not a deletion.
 EDGE_DAYS = 10
 HOLD_ROWS, HOLD_PERCENT = 10, 20
+BILL_FILE_COLUMNS = (*BILL_COLUMNS, "soma_itens", "pagamentos", "encargos")
 
 
 def _utc_now() -> str:
@@ -499,6 +500,8 @@ class FinanceSync:
         )
         for row in removable:
             updates[path_of[row["id"]]].append((row["id"], {"status_banco": REMOVED}))
+        edge = _edge(since, today)
+        _add_aged_items(bill_rows, [r for r in plan.absent if not _in_window(r, edge)])
 
         for path in sorted({*updates, *additions}):
             self._write_rows(path, updates[path], additions[path], split)
@@ -514,18 +517,8 @@ class FinanceSync:
 
     def _vanished(self, absent, live, source, since, today, refreshed, accept):
         """(to remove now, how many are held, id -> refresh when first seen missing)."""
-        edge = max(since, today - dt.timedelta(days=WINDOW_DAYS - EDGE_DAYS))
-
-        def in_window(row: dict[str, str]) -> bool:
-            try:
-                day = parse_date(row.get("data"))
-                if row.get("parcelas") and row.get("competencia"):
-                    day = max(day, parse_date(f"{row['competencia']}-01"))
-            except FinanceError:
-                return False
-            return day >= edge
-
-        missing = [r for r in absent if in_window(r)]
+        edge = _edge(since, today)
+        missing = [r for r in absent if _in_window(r, edge)]
         if accept:
             # The owner accepted a number of removals: never take out more than that.
             shown = self.db.query_one(
@@ -534,7 +527,7 @@ class FinanceSync:
             if len(missing) <= ((shown and shown["held"]) or 0):
                 return missing, 0, {}
             return [], len(missing), {r["id"]: refreshed for r in missing}
-        window = sum(1 for r in live if in_window(r))
+        window = sum(1 for r in live if _in_window(r, edge))
         seen = {
             r["row_id"]: r["first_refresh"]
             for r in self.db.query(
@@ -592,6 +585,7 @@ class FinanceSync:
                     "fechamento": convert.bank_date(closing).isoformat() if closing else "",
                     "valor": money.to_stored(total),
                     "soma_itens": money.to_stored(items[external]),
+                    **convert.bill_facts(bill),
                 }
             )
         return out
@@ -620,7 +614,7 @@ class FinanceSync:
                 change,
                 who=RULE,
                 action="finance_sync",
-                columns=(*BILL_COLUMNS, "soma_itens"),
+                columns=BILL_FILE_COLUMNS,
             )
 
     def _balance_row(self, account, raw_account, card: bool) -> dict[str, str]:
@@ -653,9 +647,35 @@ class FinanceSync:
         )
 
 
+def _edge(since: dt.date, today: dt.date) -> dt.date:
+    return max(since, today - dt.timedelta(days=WINDOW_DAYS - EDGE_DAYS))
+
+
+def _in_window(row: dict[str, str], edge: dt.date) -> bool:
+    """Whether the bank should still list the row, so that its absence means a deletion.
+
+    The window goes by the bank's own date. An installment's month says nothing about it:
+    a bank may date installments still to come in the month of the purchase.
+    """
+    try:
+        return parse_date(row.get("data_banco") or row.get("data")) >= edge
+    except FinanceError:
+        return False
+
+
+def _add_aged_items(bills: list[dict[str, str]], aged: list[dict[str, str]]) -> None:
+    """An item that left the window by age is still an item of its bill."""
+    by_id = {bill["id_externo"]: bill for bill in bills}
+    for row in aged:
+        bill = by_id.get(row.get("fatura", ""))
+        if bill and row.get("tipo_banco") != convert.BILL_PAYMENT:
+            total = money.parse_stored(bill["soma_itens"]) - money.parse_stored(row["valor"])
+            bill["soma_itens"] = money.to_stored(total)
+
+
 def _updated_cells(row: dict[str, str], new: convert.Incoming) -> dict[str, str]:
     cells = dict(new.cells)
-    for key in ("fechamento", "data_caixa", "id_banco"):
+    for key in ("fechamento", "data_caixa", "id_banco", "saldo_apos"):
         if not cells[key]:
             del cells[key]  # knowing less than before doesn't erase what was known
     old = row.get("id_externo")

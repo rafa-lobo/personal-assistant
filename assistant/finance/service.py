@@ -588,6 +588,7 @@ class FinanceService:
                         "id_externo": "",
                         "ids_anteriores": "",
                         "valor_original": "",
+                        "saldo_apos": "",
                         "fatura": "",
                         "alerta": "",
                         "valor": money.to_stored(cents),

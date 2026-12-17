@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import json
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -124,6 +125,8 @@ def transaction(
     # Some banks send a bill payment with the type of a purchase, as a credit.
     if card and sign > 0 and operation == "PAGAMENTO" and _pays_a_bill(size, posted, bills):
         operation = BILL_PAYMENT
+    description = bank_text(raw.get("description") or raw.get("descriptionRaw"))
+    wording = bank_text(raw.get("descriptionRaw"))
     cells = {
         "id_externo": external,
         "id_banco": short_hash(str(provider)) if provider else "",
@@ -131,20 +134,78 @@ def transaction(
         "competencia": competence,
         "fechamento": closing.isoformat() if closing else "",
         "data_caixa": cash.isoformat() if cash else "",
+        # The bank's window goes by this date, which for installments may not be `data`.
+        "data_banco": posted.isoformat() if posted != day else "",
         "valor": money.to_stored(sign * size),
         "moeda": currency,
         "valor_original": money.to_stored(sign * abs(original)) if currency != "BRL" else "",
-        "descricao": bank_text(raw.get("description") or raw.get("descriptionRaw")),
+        "saldo_apos": "" if card else _optional_amount(raw.get("balance")),
+        "descricao": description,
+        "descricao_banco": wording if wording != description else "",
         "contraparte": _counterparty(raw, sign, own_documents),
-        "tipo_banco": operation
-        if isinstance(operation, str) and _CODE.fullmatch(operation)
-        else "",
+        "tipo_banco": _code(operation),
         "parcela": number,
         "parcelas": count,
         "fatura": bill_id or "",
         "status_banco": BANK_PENDING if raw.get("status") == "PENDING" else POSTED,
     }
     return Incoming(external, cells, sign * size, day, posted, bill_id)
+
+
+def bill_facts(bill: dict[str, Any]) -> dict[str, str]:
+    """The bank's own records of a bill's payments and charges, as JSON cells. A list with
+    a bad entry is left out whole: part of a list would look like all of it.
+
+    Charges are informational and may also be items: they never become transactions."""
+    out = {}
+    for column, key, read in (
+        ("pagamentos", "payments", _payment),
+        ("encargos", "financeCharges", _charge),
+    ):
+        try:
+            found = [read(entry) for entry in bill.get(key) or []]
+        except (AttributeError, TypeError, FinanceError, money.MoneyError):
+            continue
+        if found:
+            found.sort(key=lambda fact: tuple(fact.items()))  # the bank's order isn't a change
+            out[column] = json.dumps(found, ensure_ascii=False, separators=(",", ":"))
+    return out
+
+
+def _payment(entry: dict[str, Any]) -> dict[str, str]:
+    fact = {
+        "data": bank_date(entry.get("paymentDate")).isoformat(),
+        "valor": _brl(entry),
+        "modo": _code(entry.get("paymentMode")),
+        "tipo": _code(entry.get("valueType")),
+    }
+    return {k: v for k, v in fact.items() if v}
+
+
+def _charge(entry: dict[str, Any]) -> dict[str, str]:
+    fact = {
+        "tipo": _code(entry.get("type")),
+        "valor": _brl(entry),
+        "info": bank_text(entry.get("additionalInfo")),
+    }
+    return {k: v for k, v in fact.items() if v}
+
+
+def _brl(entry: dict[str, Any]) -> str:
+    if entry.get("currencyCode", "BRL") != "BRL":
+        raise FinanceError("fato da fatura em outra moeda")
+    return money.to_stored(money.from_number(entry.get("amount")))
+
+
+def _code(value: Any) -> str:
+    return value if isinstance(value, str) and _CODE.fullmatch(value) else ""
+
+
+def _optional_amount(value: Any) -> str:
+    try:
+        return money.to_stored(money.from_number(value))
+    except money.MoneyError:
+        return ""  # not every bank sends it
 
 
 def _counterparty(raw: dict[str, Any], sign: int, own_documents: set[str]) -> str:

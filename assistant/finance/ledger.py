@@ -25,12 +25,15 @@ COLUMNS = (
     "competencia",
     "fechamento",
     "data_caixa",
+    "data_banco",
     # money
     "valor",
     "moeda",
     "valor_original",
+    "saldo_apos",
     # bank
     "descricao",
+    "descricao_banco",
     "contraparte",
     "tipo_banco",
     "parcela",

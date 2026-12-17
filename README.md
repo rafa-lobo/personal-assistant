@@ -96,7 +96,7 @@ Files live in `pastas.financas` (default `2. Areas/Finanças Pessoais`):
 | `Categorias.md` | `tipo: categorias`, one `- {id, grupo, nome, natureza, essencial}` line per category |
 | `Dados/Lançamentos/AAAA/AAAA-MM.csv` | One row per transaction, in the file of the month it was created for |
 | `Dados/Saldos/AAAA.csv` | Balance snapshots |
-| `Dados/Faturas/AAAA.csv` | Card bills |
+| `Dados/Faturas/AAAA.csv` | Card bills, with the payments and charges the bank lists (JSON cells) |
 | `Dados/Conexões.csv` | Which bank account feeds which account |
 
 - Amounts are negative for money out, in every account type.
@@ -104,6 +104,9 @@ Files live in `pastas.financas` (default `2. Areas/Finanças Pessoais`):
 - `Dados/` is written only by the finance service. A row nobody changed keeps its bytes,
   and malformed rows are kept and reported in Atenção.
 - `competencia` is the month of the expense, `data_caixa` when it leaves the account.
+- `data_banco` is the bank's date when it isn't `data`, as with installments. `saldo_apos`
+  is the balance after the transaction, when the bank sends it, and `descricao_banco` its
+  raw wording, when that differs from `descricao`.
 - Totals leave out removed rows and rows replaced by a split.
 - With finance on, the Finanças tab replaces Hábitos, which moves to Mais.
 
@@ -144,12 +147,16 @@ Set `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET` and `PLUGGY_ITEM_IDS`, then open
   amount on a confirmed row is flagged.
 - A row keeps its id when the bank's id changes. An ambiguous match becomes a new row
   flagged as a possible duplicate.
+- The bank lists 365 days by its own date. A row older than that which stops coming has
+  aged, not vanished: it stays, and still counts in its bill's items.
 - A vanished row is marked `removido` after a second bank refresh agrees. More than 10
   rows or 20% vanishing at once waits for the owner, and accepting never removes more
   rows than the number that was waiting.
 - Documents, account and card numbers, payment messages and raw payloads are not stored.
 - A card credit typed `PAGAMENTO` is a bill payment (`PAGAMENTO_FATURA`) when a bill lists
   a payment of that amount within 2 days. Otherwise it stays a credit, like a refund.
+- A bill's payments and charges are kept as the bank lists them. Charges are informational
+  and may also be items, so they never become transactions.
 - Each card bill keeps the bank's total and the sum of its items, and the difference is shown.
 - A local vault inside this repository (such as the example one) never syncs, so real
   bank data can't be committed. To try it locally, use a copy outside the repository.
