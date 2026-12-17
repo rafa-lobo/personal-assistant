@@ -145,7 +145,8 @@ Set `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET` and `PLUGGY_ITEM_IDS`, then open
 - A row keeps its id when the bank's id changes. An ambiguous match becomes a new row
   flagged as a possible duplicate.
 - A vanished row is marked `removido` after a second bank refresh agrees. More than 10
-  rows or 20% vanishing at once waits for the owner.
+  rows or 20% vanishing at once waits for the owner, and accepting never removes more
+  rows than the number that was waiting.
 - Documents, account and card numbers, payment messages and raw payloads are not stored.
 - Each card bill keeps the bank's total and the sum of its items, and the difference is shown.
 - A local vault inside this repository (such as the example one) never syncs, so real

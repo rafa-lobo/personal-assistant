@@ -405,6 +405,18 @@ def test_empty_or_mass_vanishing_is_held(linked, bank, keep):
     assert not linked.finance_sync.problems()
 
 
+@pytest.mark.parametrize("keep", [0, 3])
+def test_accepting_never_removes_more_than_was_waiting(linked, bank, keep):
+    bank.transactions[BANK] = many(40)
+    pull(linked)
+    bank.transactions[BANK] = many(40)[:28]
+    assert pull(linked)["held"] == 12
+    bank.transactions[BANK] = many(40)[:keep]  # worse than what the owner saw
+    result = pull(linked, accept_removals=BANK)
+    assert (result["removed"], result["held"]) == (0, 40 - keep)
+    assert len(rows(linked)) == 40
+
+
 def test_rows_leaving_the_365_day_window_are_kept(linked, bank, monkeypatch):
     bank.transactions[BANK] = [txn("velho", -9.0, "2026-06-03"), *many(6)]
     pull(linked)

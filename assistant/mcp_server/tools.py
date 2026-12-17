@@ -22,6 +22,7 @@ from ..checkin.form import AnswerError
 from ..checkin.service import CheckinError
 from ..finance import money
 from ..finance.model import CONFIRMED, NATURES, STATES, FinanceError, plain_text
+from ..finance.service import LIVE
 from ..storage.base import (
     AlreadyExists,
     InvalidPath,
@@ -523,7 +524,8 @@ class VaultTools:
         self.finance.require()
         month = f"{self.finance.today():%Y-%m}"
         states = self.db.query(
-            "SELECT state, COUNT(*) AS n FROM finance_transactions GROUP BY state"
+            f"SELECT t.state, COUNT(*) AS n FROM finance_transactions t WHERE {LIVE}"
+            " GROUP BY t.state"
         )
         root = self.finance.root
         notes = self.db.query(

@@ -527,7 +527,13 @@ class FinanceSync:
 
         missing = [r for r in absent if in_window(r)]
         if accept:
-            return missing, 0, {}
+            # The owner accepted a number of removals: never take out more than that.
+            shown = self.db.query_one(
+                "SELECT held FROM finance_sync_accounts WHERE id = ?", (source,)
+            )
+            if len(missing) <= ((shown and shown["held"]) or 0):
+                return missing, 0, {}
+            return [], len(missing), {r["id"]: refreshed for r in missing}
         window = sum(1 for r in live if in_window(r))
         seen = {
             r["row_id"]: r["first_refresh"]

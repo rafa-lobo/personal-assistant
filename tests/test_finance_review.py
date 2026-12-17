@@ -485,6 +485,15 @@ def test_mcp_suggest_confirm_undo(svc, web):
     assert out["done"][0]["state"] == "sugerida"
 
 
+def test_mcp_guide_counts_only_rows_that_count(svc, web):
+    parent = add(svc, amount="-30,00")
+    svc.finance.split_transaction(parent["id"], [{"amount": "-10"}, {"amount": "-20"}], who=AI)
+    cells(svc, add(svc, "Removida"), status_banco="removido")
+    token = web.app.state.mcp.oauth.create_manual("Assistente", svc.owner())
+    guide = call(web, token, "finance_guide")["structuredContent"]
+    assert guide["not_confirmed"] == 2 == guide["review_queue"]["recentes"]
+
+
 def test_mcp_flag_doubt(svc, web):
     row = add(svc)
     token = web.app.state.mcp.oauth.create_manual("Assistente", svc.owner())
