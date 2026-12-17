@@ -41,9 +41,8 @@ from .finance_view import (
     statement,
 )
 from .formatting import MONTHS
-from .routes import page_user, render, templates
+from .routes import NO_STORE, page_user, render, templates
 
-NO_STORE = {"Cache-Control": "no-store"}
 PAGE_SIZE = 500  # a whole month, so each day's total is whole
 QUEUE_SIZE = 100
 ALERTS = {

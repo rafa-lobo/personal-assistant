@@ -2,6 +2,9 @@
 // The server replaces __VERSION__ with a hash of the static files, so a deploy
 // that changes any of them installs a new worker and drops the old cache.
 const CACHE = "assistente-__VERSION__";
+// Pages have personal content, so they live apart from the shell: logout drops only them.
+// app.js knows this prefix too.
+const PAGE_CACHE = "assistente-paginas-__VERSION__";
 const SHELL = [
   "/static/app.css",
   "/static/app.js",
@@ -14,6 +17,39 @@ const SHELL = [
   "/static/icons/ui.svg",
 ];
 const PAGES = ["/", "/checkin"];
+const OFFLINE = `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sem conexão · Assistente</title><link rel="stylesheet" href="/static/app.css"></head>
+<body><main class="page"><h1>Sem conexão</h1>
+<p>Esta página não está guardada neste aparelho.</p>
+<p class="row-actions"><a class="btn primary" href="">Tentar de novo</a><a class="btn" href="/">Ir para Hoje</a></p>
+</main></body></html>`;
+
+// A page that was loading when the pages were cleared must not be kept.
+let clears = 0;
+function clearPages() {
+  clears += 1;
+  return caches.delete(PAGE_CACHE);
+}
+
+// Hoje is one page. A check-in is one page per day and kind.
+const pageKey = (url) => (url.pathname === "/" ? "/" : url.pathname + url.search);
+
+async function keepPage(url, res, since) {
+  const cache = await caches.open(PAGE_CACHE);
+  if (since === clears) await cache.put(pageKey(url), res);
+}
+
+async function offline(url) {
+  if (PAGES.includes(url.pathname)) {
+    const kept = await (await caches.open(PAGE_CACHE)).match(pageKey(url));
+    if (kept) return kept;
+  }
+  // Never another page under this address.
+  const headers = { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" };
+  return new Response(OFFLINE, { status: 503, headers });
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -23,29 +59,34 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== PAGE_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
 
 self.addEventListener("fetch", (event) => {
   const req = event.request;
-  if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  // Leaving, or a session that expired. The push subscription stays.
+  if (url.pathname === "/logout" || (req.mode === "navigate" && url.pathname === "/login")) {
+    event.waitUntil(clearPages());
+  }
+  if (req.method !== "GET") return;
 
-  // Pages: network first; keep a copy of Hoje and Check-in for offline use.
+  // Pages: network first; keep a copy of Hoje and Check-in for offline use. Anything a
+  // page fetches (like the finance preview) is left to the network and never kept.
   if (req.mode === "navigate") {
+    const since = clears;
     event.respondWith(
       fetch(req)
         .then((res) => {
           if (res.ok && PAGES.includes(url.pathname) && !res.redirected) {
-            const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(url.pathname, copy));
+            event.waitUntil(keepPage(url, res.clone(), since));
           }
           return res;
         })
-        .catch(() => caches.match(url.pathname).then((r) => r || caches.match("/")))
+        .catch(() => offline(url))
     );
     return;
   }

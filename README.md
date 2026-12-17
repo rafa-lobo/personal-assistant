@@ -193,6 +193,14 @@ Put them in `.env`, set `BASE_URL`, then enable notifications in *Ajustes*. To
 test on a phone through a temporary tunnel, set `DEV_LOGIN_CODE` so the dev login
 is not open to anyone holding the URL, and use the example vault.
 
+## Offline
+
+The service worker keeps the app's static files, Hoje and the check-ins that were
+opened (one copy per day and kind). Any other page says "Sem conexão", never shows
+another page in its place. The kept pages are cleared on logout and whenever the login
+page is shown. The push subscription survives both. What a page fetches, like the
+finance preview on Hoje, is never kept.
+
 ## OneDrive and Microsoft sign-in
 
 1. Register an app in Microsoft Entra (Azure portal → App registrations) with

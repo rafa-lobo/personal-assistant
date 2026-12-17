@@ -39,6 +39,8 @@ templates.env.globals.update(short_date=short_date, long_date=long_date, icon=ic
 templates.env.filters["tojson_attr"] = lambda v: json.dumps(v, ensure_ascii=False, default=str)
 
 router = APIRouter()
+# Nothing personal stays in the browser's own cache, which logout cannot clear.
+NO_STORE = {"Cache-Control": "no-store"}
 
 
 class SetupRequired(Exception):
@@ -162,7 +164,7 @@ def today_page(request: Request):
                     }
                 )
     tasks = request.app.state.tasks
-    return render(
+    response = render(
         request,
         "hoje.html",
         today=today,
@@ -175,6 +177,8 @@ def today_page(request: Request):
         first_sync=request.app.state.services.first_sync_running,
         connection_problem=request.app.state.services.connection_problem,
     )
+    response.headers.update(NO_STORE)
+    return response
 
 
 @router.get("/checkin", response_class=HTMLResponse)
@@ -211,7 +215,7 @@ def checkin_page(request: Request, d: str | None = None, t: str | None = None):
         "modeKey": schema.mode_key,
     }
     other_kinds = [k for k in schema.kind_names if k != kind]
-    return render(
+    response = render(
         request,
         "checkin.html",
         state=state,
@@ -222,6 +226,8 @@ def checkin_page(request: Request, d: str | None = None, t: str | None = None):
         next_day=(day + dt.timedelta(days=1)).isoformat() if day < svc.today() else None,
         other_kinds=[(k, schema.kind(k).title) for k in other_kinds],
     )
+    response.headers.update(NO_STORE)
+    return response
 
 
 @router.get("/habitos", response_class=HTMLResponse)

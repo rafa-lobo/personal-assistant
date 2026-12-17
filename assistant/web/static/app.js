@@ -43,6 +43,15 @@
   document.addEventListener("scroll", hide, { passive: true });
 })();
 
+// The login page means no session: drop the pages kept for offline use. The worker does
+// it too, but it doesn't see every way that page is shown.
+if (document.querySelector("[data-clear-pages]") && "caches" in window) {
+  caches
+    .keys()
+    .then((keys) => keys.filter((k) => k.startsWith("assistente-paginas-")).map((k) => caches.delete(k)))
+    .catch(() => {});
+}
+
 // Register the service worker on every page (installable PWA, offline shell).
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
