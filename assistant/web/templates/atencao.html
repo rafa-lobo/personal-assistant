@@ -11,6 +11,13 @@
   <p class="muted">Ainda não sincronizou.</p>
   {% endif %}
 </section>
+{% if bank_problems %}
+<section class="panel">
+  <h2 class="section-title">Bancos</h2>
+  {% for message in bank_problems %}<p class="flash warn">{{ message }}</p>{% endfor %}
+  <a href="/financas/conexoes">Ver conexões →</a>
+</section>
+{% endif %}
 <section>
   <h2 class="section-title">Problemas ({{ problems|length }})</h2>
   {% if problems %}

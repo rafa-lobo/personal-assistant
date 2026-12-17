@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% from "_financas.html" import flashes, sections %}
+{% block title %}Conexões · Assistente{% endblock %}
+{% block content %}
+<header class="head"><h1>Conexões</h1></header>
+{{ flashes(msg, error) }}
+{{ sections('conexoes') }}
+{% if status.blocked %}
+<p class="flash warn">Sincronização com o banco indisponível: {{ status.blocked }}.</p>
+{% else %}
+<section class="panel">
+  <p>Nada é importado sem você ligar cada conta aqui.</p>
+  <p class="muted small">Depois disso a app busca 4 vezes por dia. O Meu Pluggy atualiza uma vez por dia.{% if status.last_finished %} Última busca: {{ status.last_finished }} (UTC).{% endif %}</p>
+  <div class="row-actions">
+    <form method="post" action="/financas/conexoes"><input type="hidden" name="acao" value="buscar"><button class="btn">Buscar contas do banco</button></form>
+    {% if status.accounts | selectattr('active') | list %}
+    <form method="post" action="/financas/conexoes"><input type="hidden" name="acao" value="sincronizar"><button class="btn primary">Sincronizar agora</button></form>
+    {% endif %}
+  </div>
+</section>
+{% for i in status['items'] if i.error %}
+<p class="flash warn">Conexão {{ loop.index }}: {{ i.error }}</p>
+{% endfor %}
+{% endif %}
+<div class="panel-grid">
+{% for s in status.accounts %}
+<section class="panel">
+  <h2 class="section-title">{{ s.name }} <small class="muted">{{ 'cartão' if s.kind == 'CREDIT' else 'conta' }}</small></h2>
+  {% if s.error %}<p class="flash warn">{{ s.error }}</p>{% endif %}
+  {% if s.active %}
+  <p>Ligada a <strong>{{ account_names.get(s.account, s.account) }}</strong> desde {{ s.since }}.</p>
+  {% if s.held %}
+  <p class="flash warn">{{ s.held }} lançamentos sumiram do banco. Nada foi removido.</p>
+  <form method="post" action="/financas/conexoes" onsubmit="return confirm('Tirar esses lançamentos dos totais? Eles continuam no arquivo.')">
+    <input type="hidden" name="acao" value="aceitar"><input type="hidden" name="origem" value="{{ s.id }}">
+    <button class="btn">Aceitar remoções</button>
+  </form>
+  {% endif %}
+  <form method="post" action="/financas/conexoes" class="gap-top">
+    <input type="hidden" name="acao" value="desligar"><input type="hidden" name="origem" value="{{ s.id }}">
+    <button class="btn small">Desligar</button>
+  </form>
+  {% elif not status.blocked %}
+  {% if s.proposed %}<p class="flash ok">Uma IA sugeriu ligar a {{ account_names.get(s.account, s.account) }}. Só você confirma.</p>{% endif %}
+  <form method="post" action="/financas/conexoes" class="stack">
+    <input type="hidden" name="acao" value="ligar"><input type="hidden" name="origem" value="{{ s.id }}">
+    <label class="field"><span>Conta na app</span>
+      <select name="conta">
+        <option value="">Criar uma nova</option>
+        {% for a in accounts if a.active and ((a.kind == 'cartao') == (s.kind == 'CREDIT')) %}
+        <option value="{{ a.id }}" {% if a.id == s.account %}selected{% endif %}>{{ a.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="field"><span>Nome, se for nova</span><input type="text" name="nome" value="{{ s.name }}" maxlength="60"></label>
+    {% if s.kind == 'CREDIT' %}
+    <div class="field-row">
+      <label class="field"><span>Fecha no dia</span><input type="number" name="fechamento" min="1" max="31"></label>
+      <label class="field"><span>Vence no dia</span><input type="number" name="vencimento" min="1" max="31"></label>
+    </div>
+    {% endif %}
+    <label class="field"><span>Importar desde</span><input type="date" name="desde" value="{{ s.since or default_since }}" required></label>
+    <button class="btn primary">Confirmar e importar</button>
+  </form>
+  {% endif %}
+</section>
+{% endfor %}
+</div>
+{% if status.bills %}
+<section class="panel">
+  <h2 class="section-title">Faturas: total do banco e soma dos itens</h2>
+  <p class="muted small">Diferença ainda não explicada quer dizer número ainda não confiável.</p>
+  <ul class="bills">
+    {% for b in status.bills %}
+    <li>
+      <span>{{ account_names.get(b.account, b.account) }} · {{ b.due[8:10] }}/{{ b.due[5:7] }}/{{ b.due[:4] }}</span>
+      <span class="amount">{{ b.cents | brl }}</span>
+      {% if b.difference %}<span class="state">diferença {{ b.difference | brl }}</span>
+      {% elif b.difference is none %}<span class="state">sem soma</span>
+      {% else %}<span class="state confirmada">confere</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

@@ -3,6 +3,7 @@
 serve                 run the web app (uvicorn)
 reindex               drop and rebuild the index from the vault
 check-daily <vault>   read-only round-trip test over every daily check-in file
+finance-sync          fetch from the banks, for the accounts the owner connected
 """
 
 from __future__ import annotations
@@ -39,6 +40,25 @@ def cmd_reindex(args: argparse.Namespace) -> int:
     for table, n in counts.items():
         print(f"{table}: {n}")
     return 0
+
+
+def cmd_finance_sync(args: argparse.Namespace) -> int:
+    from .app import Services
+    from .config import get_settings
+    from .finance.model import FinanceError
+
+    services = Services(get_settings())
+    try:
+        services.finance.require()
+        result = services.finance_sync.run()
+    except FinanceError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    for key in ("added", "changed", "removed", "held"):
+        print(f"{key}: {result[key]}")
+    for error in result["errors"]:
+        print(f"error: {error}", file=sys.stderr)
+    return 1 if result["errors"] else 0
 
 
 def cmd_check_daily(args: argparse.Namespace) -> int:
@@ -196,6 +216,9 @@ def main(argv: list[str] | None = None) -> int:
         help="also check that re-submitting each completed check-in changes nothing",
     )
     p.set_defaults(func=cmd_check_daily)
+
+    p = sub.add_parser("finance-sync", help="fetch from the banks (connected accounts only)")
+    p.set_defaults(func=cmd_finance_sync)
 
     p = sub.add_parser("vapid-keys", help="generate a VAPID key pair for web push")
     p.set_defaults(func=cmd_vapid_keys)

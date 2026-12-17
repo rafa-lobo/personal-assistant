@@ -85,6 +85,9 @@
   <h2 class="section-title">Conta</h2>
   <p>Conectado como <strong>{{ user.name or user.email }}</strong></p>
   <p class="muted">{{ user.email }}</p>
+{% if finance_on %}
+<p class="block"><a href="/financas/conexoes">Conexões com bancos →</a></p>
+{% endif %}
   <form method="post" action="/logout"><button class="btn" type="submit">Sair</button></form>
 </section>
 </div>

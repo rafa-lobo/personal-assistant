@@ -1,14 +1,10 @@
 {% extends "base.html" %}
-{% from "_financas.html" import flashes %}
+{% from "_financas.html" import flashes, sections %}
 {% block title %}Categorias · Assistente{% endblock %}
 {% block content %}
 <header class="head"><h1>Categorias</h1></header>
 {{ flashes(msg, error) }}
-<nav class="chips" aria-label="Seções de finanças">
-  <a class="chip" href="/financas">Lançamentos</a>
-  <a class="chip" href="/financas/contas">Contas</a>
-  <a class="chip" href="/financas/categorias" aria-current="page">Categorias</a>
-</nav>
+{{ sections('categorias') }}
 {% macro fields(c=None) %}
   <label class="field"><span>Grupo</span><input type="text" name="grupo" value="{{ c.grp if c }}" required maxlength="60"></label>
   <label class="field"><span>Nome</span><input type="text" name="nome" value="{{ c.label if c }}" required maxlength="80"></label>

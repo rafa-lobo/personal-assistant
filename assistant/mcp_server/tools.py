@@ -121,6 +121,7 @@ class VaultTools:
         self.checkins = services.checkins
         self.runtime = services.runtime
         self.finance = services.finance
+        self.finance_sync = services.finance_sync
 
     # ---- paths --------------------------------------------------------------
 
@@ -584,6 +585,27 @@ class VaultTools:
             transaction, parts, who=ai_decider(actor), version=version
         )
         return {"parts": [for_ai(row) for row in rows]}
+
+    @_finance
+    def finance_sync_status(self) -> dict[str, Any]:
+        self.finance.require()
+        status = self.finance_sync.status()
+        bills = []
+        for bill in status.pop("bills"):
+            out = {"account": bill["account"], "due": bill["due"]}
+            for name, key in (("total", "cents"), ("items", "items"), ("difference", "difference")):
+                out[name] = None if bill[key] is None else money.to_stored(bill[key])
+            bills.append(out)
+        return {**status, "bills": bills}
+
+    @_finance
+    def sync_finance_now(self) -> dict[str, Any]:
+        return self.finance_sync.run()
+
+    @_finance
+    def map_account(self, source: str, *, actor: str, **fields: Any) -> dict[str, Any]:
+        out = self.finance_sync.map_account(source, who=ai_decider(actor), **fields)
+        return {**out, "next_step": "the owner confirms it in the app: Finanças > Conexões"}
 
 
 # ---- helpers ---------------------------------------------------------------------

@@ -423,3 +423,25 @@ class AssistantMCP:
             """Split an unconfirmed transaction into parts that add up to it exactly:
             [{"amount": "-30.00", "category": "id", "note": "..."}]. Parts are suggestions."""
             return await writing(t.split_transaction, transaction, parts, version)
+
+        @tool(annotations=READ)
+        async def finance_sync_status() -> dict[str, Any]:
+            """Bank connections: what is linked or proposed, errors, held removals, and each
+            card bill's total against the sum of its items. A difference means the numbers
+            aren't reconciled: say so instead of presenting them as final."""
+            return await run(t.finance_sync_status)
+
+        @tool(annotations=WRITE)
+        async def sync_finance_now() -> dict[str, Any]:
+            """Fetch from the banks now, for the accounts the owner already connected.
+            It never confirms transactions and never connects an account."""
+            return await run(t.sync_finance_now)
+
+        @tool(annotations=WRITE)
+        async def map_account(
+            source: str, account: str, since: str | None = None
+        ) -> dict[str, Any]:
+            """Propose that a bank account (source, from finance_sync_status) feeds an
+            account. Nothing is imported until the owner confirms it in the app
+            (Finanças > Conexões): you cannot confirm it."""
+            return await writing(t.map_account, source, account=account, since=since)

@@ -439,3 +439,5 @@ pre.code { background: var(--bg); border: 1px solid var(--border); border-radius
 .state.confirmada { background: none; color: var(--ok); }
 .panel details { margin-top: 10px; }
 .panel summary, details.panel > summary { cursor: pointer; color: var(--accent); min-height: 32px; }
+.bills { list-style: none; margin: 0; padding: 0; }
+.bills li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }

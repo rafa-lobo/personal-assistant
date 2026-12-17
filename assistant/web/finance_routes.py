@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import functools
+import logging
 import re
 import uuid
 from typing import Any
@@ -19,15 +21,18 @@ from ..finance.model import (
     STATES,
     FinanceError,
     add_months,
+    parse_date,
     parse_month,
 )
 from ..finance.service import USER
 from ..storage.base import StorageError
+from ..tasks.service import TaskError
 from .formatting import MONTHS
 from .routes import page_user, render, templates
 
 NO_STORE = {"Cache-Control": "no-store"}
 PAGE_SIZE = 100
+log = logging.getLogger(__name__)
 
 
 def no_store(response: Response) -> None:
@@ -363,3 +368,110 @@ async def categories_submit(request: Request):
     except (FinanceError, StorageError) as exc:
         return _categories_page(request, str(exc), 422)
     return back("/financas/categorias", "Categoria salva")
+
+
+# ---- bank connections ------------------------------------------------------------
+
+RENEWALS = (
+    ("Renovar a autorização do Meu Pluggy", 335),  # it lasts a year
+    ("Trocar o segredo do Pluggy", 165),  # it lasts 180 days
+)
+
+
+def _connections_page(request: Request, error: str | None = None, status_code: int = 200):
+    svc = _svc(request)
+    sync = request.app.state.services.finance_sync
+    try:
+        svc.require()
+        default_since = sync.default_start().isoformat()
+    except FinanceError as exc:
+        return failed(request, exc)
+    return page(
+        request,
+        "financas_conexoes.html",
+        status_code,
+        status=sync.status(),
+        default_since=default_since,
+        error=error,
+        msg=request.query_params.get("msg"),
+        **choices(svc),
+    )
+
+
+@router.get("/conexoes", response_class=HTMLResponse)
+def connections_page(request: Request):
+    page_user(request)
+    return _connections_page(request)
+
+
+@router.post("/conexoes", response_class=HTMLResponse)
+async def connections_submit(request: Request):
+    page_user(request)
+    form = {k: str(v) for k, v in (await request.form()).items()}
+    try:
+        message = await anyio.to_thread.run_sync(_connection_action, request.app.state, form)
+    except (FinanceError, StorageError) as exc:
+        return _connections_page(request, str(exc), 422)
+    return back("/financas/conexoes", message)
+
+
+def _connection_action(state, form: dict[str, str]) -> str:
+    svc, sync = state.services.finance, state.services.finance_sync
+    svc.require()
+    action, source = form.get("acao"), form.get("origem", "")
+    if action == "buscar":
+        result = sync.discover()
+        _raise_errors(result)
+        return "Contas atualizadas. Confirme as que quer importar"
+    if action == "desligar":
+        current = next((a for a in sync.status()["accounts"] if a["id"] == source), None)
+        if not current or not current["account"]:
+            raise FinanceError("esta conta não está ligada")
+        sync.map_account(
+            source, who=USER, account=current["account"], since=current["since"], active=False
+        )
+        return "Conta desligada. O que já foi importado continua"
+    if action == "ligar":
+        if reason := sync.blocked():
+            raise FinanceError(reason)
+        found = next((a for a in sync.status()["accounts"] if a["id"] == source), None)
+        if not found:
+            raise FinanceError("conta do banco não encontrada: busque as contas primeiro")
+        since = parse_date(form.get("desde"), "desde").isoformat()
+        account = form.get("conta")
+        if not account:
+            account = svc.save_account(
+                who=USER,
+                name=form.get("nome", ""),
+                kind="cartao" if found["kind"] == "CREDIT" else "corrente",
+                closing_day=day_number(form.get("fechamento", "")),
+                due_day=day_number(form.get("vencimento", "")),
+            )["id"]
+        sync.map_account(source, who=USER, account=account, since=since)
+        _create_renewal_tasks(state)
+    elif action not in ("sincronizar", "aceitar"):
+        raise FinanceError("ação desconhecida")
+    result = sync.run(accept_removals=source if action == "aceitar" else None)
+    _raise_errors(result)
+    return (
+        f"{result['added']} novos, {result['changed']} atualizados, {result['removed']} removidos"
+    )
+
+
+def _raise_errors(result: dict[str, Any]) -> None:
+    if result["errors"]:
+        raise FinanceError("; ".join(dict.fromkeys(result["errors"])))
+
+
+def _create_renewal_tasks(state) -> None:
+    tasks = state.tasks
+    for title, days in RENEWALS:
+        if state.db.query_one(
+            "SELECT 1 FROM tasks WHERE title = ? AND status IN ('aberta', 'aguardando')", (title,)
+        ):
+            continue
+        when = state.services.finance.today() + dt.timedelta(days=days)
+        try:
+            tasks.create(title, actor="app", when=when.isoformat())
+        except (TaskError, StorageError) as exc:  # the connection matters more than the task
+            log.warning("cannot create a renewal task: %s", type(exc).__name__)

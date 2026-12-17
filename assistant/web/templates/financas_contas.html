@@ -1,14 +1,10 @@
 {% extends "base.html" %}
-{% from "_financas.html" import flashes %}
+{% from "_financas.html" import flashes, sections %}
 {% block title %}Contas · Assistente{% endblock %}
 {% block content %}
 <header class="head"><h1>Contas</h1></header>
 {{ flashes(msg, error) }}
-<nav class="chips" aria-label="Seções de finanças">
-  <a class="chip" href="/financas">Lançamentos</a>
-  <a class="chip" href="/financas/contas" aria-current="page">Contas</a>
-  <a class="chip" href="/financas/categorias">Categorias</a>
-</nav>
+{{ sections('contas') }}
 {% macro fields(a=None) %}
   <label class="field"><span>Nome</span><input type="text" name="nome" value="{{ a.name if a }}" required maxlength="60"></label>
   <label class="field"><span>Tipo</span>
@@ -25,7 +21,7 @@
 <section class="panel">
   <h2 class="section-title">{{ a.name }} <small class="muted">{{ kinds[a.kind] }}{% if not a.active %} · inativa{% endif %}</small></h2>
   {% if a.balance is not none %}
-  <p class="amount">{{ a.balance | brl }} <small class="muted">em {{ a.balance_date[8:10] }}/{{ a.balance_date[5:7] }}/{{ a.balance_date[:4] }}</small></p>
+  <p class="amount">{{ a.balance | brl }} <small class="muted">{% if a.kind == 'cartao' %}limite usado, inclui parcelas futuras, {% endif %}em {{ a.balance_date[8:10] }}/{{ a.balance_date[5:7] }}/{{ a.balance_date[:4] }}</small></p>
   {% else %}<p class="muted">Sem saldo registrado.</p>{% endif %}
   <details>
     <summary>Registrar saldo</summary>

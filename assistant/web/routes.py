@@ -67,7 +67,8 @@ def render(request: Request, name: str, status_code: int = 200, **ctx: Any) -> H
     if ctx["nav"]:
         state = request.app.state
         row = state.db.query_one("SELECT COUNT(*) AS n FROM problems")
-        ctx.setdefault("problem_count", row["n"] if row else 0)
+        bank = len(state.services.finance_sync.problems())
+        ctx.setdefault("problem_count", (row["n"] if row else 0) + bank)
         ctx.setdefault("today_iso", state.checkins.today().isoformat())
         ctx.setdefault("finance_on", state.services.finance.enabled)
     return templates.TemplateResponse(request, name, ctx, status_code=status_code)
@@ -270,7 +271,8 @@ def attention_page(request: Request):
     db = request.app.state.db
     problems = db.query("SELECT path, kind, message, detected_at FROM problems ORDER BY kind, path")
     sync = db.query_one("SELECT last_sync, last_error FROM sync_state WHERE id = 1")
-    return render(request, "atencao.html", problems=problems, sync=sync)
+    bank = request.app.state.services.finance_sync.problems()
+    return render(request, "atencao.html", problems=problems, sync=sync, bank_problems=bank)
 
 
 @router.get("/configuracoes", response_class=HTMLResponse)

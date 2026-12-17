@@ -107,6 +107,29 @@ Files live in `pastas.financas` (default `2. Areas/Finanças Pessoais`):
 - Totals leave out removed rows and rows replaced by a split.
 - With finance on, the Finanças tab replaces Hábitos, which moves to Mais.
 
+#### Bank sync (Pluggy)
+
+For personal use through [Meu Pluggy](https://docs.pluggy.ai/en/docs/guides/meu-pluggy-personal-use.md).
+Set `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET` and `PLUGGY_ITEM_IDS`, then open
+*Finanças > Conexões*.
+
+- **Nothing is imported until the owner connects each account there.** An AI can only
+  propose a connection.
+- It only reads: `POST /auth` and an allow-list of GET paths. It runs every 6 hours, or
+  with *Sincronizar agora*, `sync_finance_now` or `python -m assistant finance-sync`.
+- An error, an item that isn't up to date, an empty or incomplete read, or one invalid
+  record changes nothing in that account.
+- It writes bank facts only, never category, state or notes of an existing row. A changed
+  amount on a confirmed row is flagged.
+- A row keeps its id when the bank's id changes. An ambiguous match becomes a new row
+  flagged as a possible duplicate.
+- A vanished row is marked `removido` after a second bank refresh agrees. More than 10
+  rows or 20% vanishing at once waits for the owner.
+- Documents, account and card numbers, payment messages and raw payloads are not stored.
+- Each card bill keeps the bank's total and the sum of its items, and the difference is shown.
+- A local vault inside this repository (such as the example one) never syncs, so real
+  bank data can't be committed. To try it locally, use a copy outside the repository.
+
 ### Tasks
 
 A task is any note with `tipo: tarefa`. Modes: `unica` (one-off, `quando`),
@@ -161,7 +184,7 @@ protected paths (see *How it works*) are never writable. Tools: `list_files`, `r
 `record_checkin`, `get_checkins`, `habits_summary`, `status`; finance:
 `finance_guide`, `list_accounts`, `save_account`, `record_balance`, `list_categories`,
 `save_category`, `list_transactions`, `create_transaction`, `update_transaction`,
-`split_transaction`.
+`split_transaction`, `finance_sync_status`, `sync_finance_now`, `map_account`.
 
 - **Claude (web, desktop, mobile):** add a custom connector with the URL
   `<BASE_URL>/mcp`. The app is its own OAuth authorization server (dynamic client
@@ -222,6 +245,7 @@ The default timezone is `America/Sao_Paulo`.
 uv run python -m assistant serve [--reload]      # web app
 uv run python -m assistant reindex               # rebuild the index from the vault
 uv run python -m assistant check-daily <vault> [--reapply]
+uv run python -m assistant finance-sync          # fetch from the banks (connected accounts)
 uv run python -m assistant vapid-keys            # generate web push keys
 ```
 

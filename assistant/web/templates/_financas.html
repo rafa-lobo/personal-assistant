@@ -27,3 +27,11 @@
   </a>
 </li>
 {% endmacro %}
+
+{% macro sections(current) %}
+<nav class="chips" aria-label="Seções de finanças">
+  {% for key, label in (('', 'Lançamentos'), ('contas', 'Contas'), ('categorias', 'Categorias'), ('conexoes', 'Conexões')) %}
+  <a class="chip" href="/financas{% if key %}/{{ key }}{% endif %}" {% if key == current %}aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+{% endmacro %}

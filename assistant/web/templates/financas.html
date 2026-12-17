@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_financas.html" import category_options, flashes, transaction_item %}
+{% from "_financas.html" import category_options, flashes, transaction_item, sections %}
 {% block title %}Finanças · Assistente{% endblock %}
 {% block content %}
 <header class="head head-row">
@@ -7,11 +7,7 @@
   <a class="fab" href="/financas/nova" aria-label="Novo lançamento"><span class="fab-plus" aria-hidden="true">+</span><span class="fab-label">Novo lançamento</span></a>
 </header>
 {{ flashes(msg, None) }}
-<nav class="chips" aria-label="Seções de finanças">
-  <a class="chip" href="/financas" aria-current="page">Lançamentos</a>
-  <a class="chip" href="/financas/contas">Contas</a>
-  <a class="chip" href="/financas/categorias">Categorias</a>
-</nav>
+{{ sections('') }}
 {% set keep %}{% for k, v in filters.items() if v %}&{{ k }}={{ v | urlencode }}{% endfor %}{% endset %}
 <div class="month-nav">
   <a class="btn small" href="/financas?mes={{ prev_month }}{{ keep }}" aria-label="Mês anterior">‹</a>
