@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+
 import pytest
 
 from assistant.app import Services
@@ -17,6 +19,7 @@ ROOT = "2. Areas/Finanças Pessoais"
 
 @pytest.fixture
 def fin(settings, vault_dir):
+    shutil.rmtree(vault_dir / ROOT, ignore_errors=True)  # start without the example's data
     svc = Services(settings, {"ASSISTANT_CONFIG__FINANCAS__ATIVO": "true"})
     svc.sync_once()
     f = svc.finance

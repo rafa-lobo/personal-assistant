@@ -244,7 +244,7 @@ def test_trashed_task_without_id_does_not_break_sync(services, vault_dir):
 
 def test_finance_data_stays_out_of_general_search(tools, services, vault_dir):
     file = vault_dir / LEDGER
-    file.parent.mkdir(parents=True)
+    file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text("data,descricao\n2026-12-01,mercadinhoficticio\n")
     services.sync_once()
     assert tools.search("mercadinhoficticio")["results"] == []

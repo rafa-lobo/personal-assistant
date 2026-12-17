@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Finanças · Assistente{% endblock %}
+{% block content %}
+<div class="narrow">
+<header class="head"><h1>Finanças</h1></header>
+<section class="panel">
+  <p>O módulo de finanças está desligado.</p>
+  <p>Para ligar, inclua isto em <code>_sistema/config.yaml</code>, pelo Obsidian:</p>
+  <pre class="code">financas:
+  ativo: true</pre>
+</section>
+</div>
+{% endblock %}

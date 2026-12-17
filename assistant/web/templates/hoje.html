@@ -23,7 +23,10 @@
 <p class="flash warn">O schema do check-in não pôde ser lido. Veja <a href="/atencao">Atenção</a>.</p>
 {% endif %}
 <section class="block">
-  <h2 class="section-title">Check-ins</h2>
+  <div class="row-links">
+    <h2 class="section-title">Check-ins</h2>
+    {% if finance_on %}<a class="small" href="/habitos">Ver hábitos →</a>{% endif %}
+  </div>
   <ul class="cards">
     {% for c in cards %}
     <li>

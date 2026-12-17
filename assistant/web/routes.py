@@ -69,6 +69,7 @@ def render(request: Request, name: str, status_code: int = 200, **ctx: Any) -> H
         row = state.db.query_one("SELECT COUNT(*) AS n FROM problems")
         ctx.setdefault("problem_count", row["n"] if row else 0)
         ctx.setdefault("today_iso", state.checkins.today().isoformat())
+        ctx.setdefault("finance_on", state.services.finance.enabled)
     return templates.TemplateResponse(request, name, ctx, status_code=status_code)
 
 

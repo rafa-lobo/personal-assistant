@@ -19,18 +19,25 @@
   <main class="page">{% block content %}{% endblock %}</main>
   {% if nav %}
   {% set section = {'checkin': 'hoje', 'tarefa': 'tarefas', 'tarefa_form': 'tarefas'}.get(nav, nav) %}
-  {% set in_more = section in ('atencao', 'configuracoes') %}
+  {% set in_more = section in ('atencao', 'configuracoes') or (finance_on and section == 'habitos') %}
   <nav class="tabbar" aria-label="Navegação principal" x-data="{ more: false }" @keydown.escape.window="more = false">
     <span class="brand">Assistente</span>
     <a href="/" {% if section == 'hoje' %}aria-current="page"{% endif %}><span class="ico">☀️</span>Hoje</a>
     <a href="/tarefas" {% if section == 'tarefas' %}aria-current="page"{% endif %}><span class="ico">📋</span>Tarefas</a>
+    {% if finance_on %}
+    <a href="/financas" {% if section == 'financas' %}aria-current="page"{% endif %}><span class="ico">💰</span>Finanças</a>
+    {% else %}
     <a href="/habitos" {% if section == 'habitos' %}aria-current="page"{% endif %}><span class="ico">📈</span>Hábitos</a>
+    {% endif %}
     <button type="button" class="more-btn" :aria-expanded="more" aria-controls="more-sheet" @click="more = !more"
             {% if in_more %}aria-current="page"{% endif %}>
       <span class="ico">☰{% if problem_count %}<span class="badge" aria-label="{{ problem_count }} problemas">{{ problem_count }}</span>{% endif %}</span>Mais
     </button>
     <div class="backdrop" x-show="more" x-transition.opacity x-cloak @click="more = false"></div>
     <div id="more-sheet" class="more-sheet" :class="more && 'open'">
+      {% if finance_on %}
+      <a href="/habitos" {% if section == 'habitos' %}aria-current="page"{% endif %}><span class="ico">📈</span>Hábitos</a>
+      {% endif %}
       <a href="/atencao" {% if section == 'atencao' %}aria-current="page"{% endif %}>
         <span class="ico">⚠️</span>Atenção{% if problem_count %}<span class="badge">{{ problem_count }}</span>{% endif %}
       </a>

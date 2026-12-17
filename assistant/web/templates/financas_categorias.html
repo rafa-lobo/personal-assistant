@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "_financas.html" import flashes %}
+{% block title %}Categorias · Assistente{% endblock %}
+{% block content %}
+<header class="head"><h1>Categorias</h1></header>
+{{ flashes(msg, error) }}
+<nav class="chips" aria-label="Seções de finanças">
+  <a class="chip" href="/financas">Lançamentos</a>
+  <a class="chip" href="/financas/contas">Contas</a>
+  <a class="chip" href="/financas/categorias" aria-current="page">Categorias</a>
+</nav>
+{% macro fields(c=None) %}
+  <label class="field"><span>Grupo</span><input type="text" name="grupo" value="{{ c.grp if c }}" required maxlength="60"></label>
+  <label class="field"><span>Nome</span><input type="text" name="nome" value="{{ c.label if c }}" required maxlength="80"></label>
+  <label class="field"><span>Natureza</span>
+    <select name="natureza">{% for k, v in natures.items() %}<option value="{{ k }}" {% if c and c.nature == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
+  </label>
+  <label class="check"><input type="checkbox" name="essencial" value="sim" {% if c and c.essential %}checked{% endif %}> Essencial</label>
+{% endmacro %}
+<details class="panel" {% if not category_groups %}open{% endif %}>
+  <summary>Nova categoria</summary>
+  <form method="post" action="/financas/categorias" class="stack gap-top">
+    {{ fields() }}
+    <button class="btn primary">Criar categoria</button>
+  </form>
+</details>
+<div class="panel-grid">
+{% for group, items in category_groups.items() %}
+<section class="panel">
+  <h2 class="section-title">{{ group }}</h2>
+  {% for c in items %}
+  <details>
+    <summary>{{ c.label }}{% if c.essential %} ★{% endif %}</summary>
+    <form method="post" action="/financas/categorias" class="stack gap-top">
+      <input type="hidden" name="id" value="{{ c.id }}">
+      {{ fields(c) }}
+      <button class="btn">Salvar</button>
+    </form>
+  </details>
+  {% endfor %}
+</section>
+{% endfor %}
+</div>
+{% endblock %}

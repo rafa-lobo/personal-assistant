@@ -31,6 +31,7 @@ from .tasks.indexing import make_task_handler
 from .tasks.service import TaskService
 from .vault.service import Vault
 from .web.auth_routes import router as auth_router
+from .web.finance_routes import router as finance_router
 from .web.mcp_routes import router as mcp_router
 from .web.origin import SameOriginMiddleware
 from .web.routes import SetupRequired, router
@@ -312,6 +313,7 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(mcp_router)
     app.include_router(task_router)
+    app.include_router(finance_router)
     # Last: /mcp, the OAuth endpoints (/register, /authorize, /token, /revoke) and
     # the .well-known discovery documents, served by the MCP SDK.
     app.mount("/", mcp_app)

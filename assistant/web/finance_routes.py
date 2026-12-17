@@ -1,0 +1,365 @@
+"""Finance pages. Everything goes through FinanceService and nothing is cacheable."""
+
+from __future__ import annotations
+
+import functools
+import re
+import uuid
+from typing import Any
+from urllib.parse import quote
+
+import anyio
+from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from ..finance import money
+from ..finance.model import (
+    ACCOUNT_KINDS,
+    NATURES,
+    STATES,
+    FinanceError,
+    add_months,
+    parse_month,
+)
+from ..finance.service import USER
+from ..storage.base import StorageError
+from .formatting import MONTHS
+from .routes import page_user, render, templates
+
+NO_STORE = {"Cache-Control": "no-store"}
+PAGE_SIZE = 100
+
+
+def no_store(response: Response) -> None:
+    response.headers.update(NO_STORE)
+
+
+router = APIRouter(prefix="/financas", dependencies=[Depends(no_store)])
+
+
+def month_label(month: str) -> str:
+    return f"{MONTHS[int(month[5:7]) - 1]}/{month[:4]}"
+
+
+templates.env.filters["brl"] = money.brl
+templates.env.globals.update(month_label=month_label, finance_states=STATES)
+
+
+def _svc(request: Request):
+    return request.app.state.services.finance
+
+
+def page(request: Request, name: str, status_code: int = 200, **ctx: Any) -> HTMLResponse:
+    response = render(request, name, status_code=status_code, nav="financas", **ctx)
+    response.headers.update(NO_STORE)
+    return response
+
+
+def failed(request: Request, exc: Exception, status_code: int = 400) -> HTMLResponse:
+    return page(request, "erro.html", status_code, message=str(exc))
+
+
+def back(path: str, message: str) -> RedirectResponse:
+    return RedirectResponse(f"{path}?msg={quote(message)}", status_code=303, headers=NO_STORE)
+
+
+async def write(fn, **kwargs):
+    """Run a service write off the event loop, as the owner."""
+    return await anyio.to_thread.run_sync(functools.partial(fn, who=USER, **kwargs))
+
+
+def signed(value: str, direction: str) -> str:
+    """The forms ask for a positive amount plus Saída or Entrada."""
+    value = value.strip()
+    if value.startswith("-"):
+        raise FinanceError("digite o valor sem sinal e escolha saída ou entrada")
+    return f"-{value}" if direction == "saida" else value
+
+
+def day_number(value: str) -> int | None:
+    value = value.strip()
+    if not value:
+        return None
+    if not re.fullmatch(r"[0-9]{1,2}", value):
+        raise FinanceError("o dia deve ser um número de 1 a 31")
+    return int(value)
+
+
+def choices(svc) -> dict[str, Any]:
+    categories = svc.categories()
+    groups: dict[str, list] = {}
+    for category in categories:
+        groups.setdefault(category["grp"], []).append(category)
+    accounts = svc.accounts(include_inactive=True)
+    return {
+        "accounts": accounts,
+        "account_names": {a["id"]: a["name"] for a in accounts},
+        "category_groups": groups,
+        "category_names": {c["id"]: f"{c['grp']} · {c['label']}" for c in categories},
+    }
+
+
+@router.get("", response_class=HTMLResponse)
+def overview(
+    request: Request,
+    mes: str = "",
+    conta: str = "",
+    categoria: str = "",
+    estado: str = "",
+    q: str = "",
+    inicio: int = 0,
+):
+    page_user(request)
+    svc = _svc(request)
+    if not svc.enabled:
+        return page(request, "financas_desligado.html")
+    try:
+        month = parse_month(mes) if mes else f"{svc.today():%Y-%m}"
+        rows = svc.transactions(
+            month=month,
+            account=conta or None,
+            category=categoria or None,
+            state=estado or None,
+            text=q.strip() or None,
+            limit=PAGE_SIZE,
+            offset=inicio,
+        )
+        totals = svc.totals(month, conta or None)
+    except FinanceError as exc:
+        return failed(request, exc)
+    return page(
+        request,
+        "financas.html",
+        month=month,
+        prev_month=add_months(month, -1),
+        next_month=add_months(month, 1),
+        rows=rows,
+        totals=totals,
+        page_size=PAGE_SIZE,
+        filters={"conta": conta, "categoria": categoria, "estado": estado, "q": q},
+        msg=request.query_params.get("msg"),
+        **choices(svc),
+    )
+
+
+def _new_page(request: Request, form: dict, error: str | None = None, status_code: int = 200):
+    return page(
+        request,
+        "financas_novo.html",
+        status_code,
+        form=form,
+        error=error,
+        **choices(_svc(request)),
+    )
+
+
+@router.get("/nova", response_class=HTMLResponse)
+def new_page(request: Request):
+    page_user(request)
+    svc = _svc(request)
+    try:
+        svc.require()
+    except FinanceError as exc:
+        return failed(request, exc)
+    return _new_page(request, {"data": svc.today().isoformat(), "chave": uuid.uuid4().hex})
+
+
+@router.post("/nova", response_class=HTMLResponse)
+async def new_submit(request: Request):
+    page_user(request)
+    form = {k: str(v) for k, v in (await request.form()).items()}
+    try:
+        row = await write(
+            _svc(request).create_transaction,
+            account=form.get("conta", ""),
+            date=form.get("data", ""),
+            amount=signed(form.get("valor", ""), form.get("sentido", "saida")),
+            description=form.get("descricao", ""),
+            category=form.get("categoria") or None,
+            note=form.get("nota"),
+            key=form.get("chave") or None,
+        )
+    except (FinanceError, StorageError) as exc:
+        return _new_page(request, form, str(exc), 422)
+    return RedirectResponse(
+        f"/financas?mes={row['competencia']}&msg={quote('Lançamento criado')}",
+        status_code=303,
+        headers=NO_STORE,
+    )
+
+
+def _detail_page(request: Request, row_id: str, error: str | None = None, status_code: int = 200):
+    svc = _svc(request)
+    try:
+        svc.require()
+        row = svc.transaction(row_id)
+    except FinanceError as exc:
+        return failed(request, exc, 404)
+    return page(
+        request,
+        "financas_item.html",
+        status_code,
+        row=row,
+        amount=money.to_stored(abs(row["centavos"])).replace(".", ","),
+        split=svc.has_parts(row_id),
+        error=error,
+        msg=request.query_params.get("msg"),
+        **choices(svc),
+    )
+
+
+@router.get("/l/{row_id}", response_class=HTMLResponse)
+def detail(request: Request, row_id: str):
+    page_user(request)
+    return _detail_page(request, row_id)
+
+
+@router.post("/l/{row_id}", response_class=HTMLResponse)
+async def detail_submit(request: Request, row_id: str):
+    page_user(request)
+    form = {k: str(v) for k, v in (await request.form()).items()}
+    svc = _svc(request)
+    version, action = form.get("versao"), form.get("acao")
+    try:
+        if action == "categoria":
+            message = "Categoria confirmada" if form.get("categoria") else "Categoria removida"
+            await write(
+                svc.update_transaction,
+                transaction_id=row_id,
+                version=version,
+                category=form.get("categoria", ""),
+            )
+        elif action == "nota":
+            message = "Nota salva"
+            await write(
+                svc.update_transaction,
+                transaction_id=row_id,
+                version=version,
+                note=form.get("nota", ""),
+            )
+        elif action == "dados":
+            message = "Dados salvos"
+            await write(
+                svc.update_transaction,
+                transaction_id=row_id,
+                version=version,
+                date=form.get("data", ""),
+                amount=signed(form.get("valor", ""), form.get("sentido", "saida")),
+                description=form.get("descricao", ""),
+            )
+        elif action == "dividir":
+            total = svc.transaction(row_id)["centavos"]
+            direction = "saida" if total < 0 else "entrada"
+            parts = [
+                {
+                    "amount": signed(form[f"parte{i}"], direction),
+                    "category": form.get(f"categoria{i}") or None,
+                }
+                for i in range(1, 5)
+                if form.get(f"parte{i}", "").strip()
+            ]
+            await write(svc.split_transaction, transaction_id=row_id, parts=parts, version=version)
+            return back("/financas", "Lançamento dividido")
+        elif action == "remover":
+            await write(svc.update_transaction, transaction_id=row_id, version=version, remove=True)
+            return back("/financas", "Lançamento removido dos totais")
+        else:
+            raise FinanceError("ação desconhecida")
+    except (FinanceError, StorageError) as exc:
+        return _detail_page(request, row_id, str(exc), 422)
+    return back(f"/financas/l/{row_id}", message)
+
+
+def _accounts_page(request: Request, error: str | None = None, status_code: int = 200):
+    svc = _svc(request)
+    try:
+        svc.require()
+    except FinanceError as exc:
+        return failed(request, exc)
+    return page(
+        request,
+        "financas_contas.html",
+        status_code,
+        kinds=ACCOUNT_KINDS,
+        today=svc.today().isoformat(),
+        error=error,
+        msg=request.query_params.get("msg"),
+        **choices(svc),
+    )
+
+
+@router.get("/contas", response_class=HTMLResponse)
+def accounts_page(request: Request):
+    page_user(request)
+    return _accounts_page(request)
+
+
+@router.post("/contas", response_class=HTMLResponse)
+async def accounts_submit(request: Request):
+    page_user(request)
+    form = {k: str(v) for k, v in (await request.form()).items()}
+    svc = _svc(request)
+    try:
+        if form.get("acao") == "saldo":
+            await write(
+                svc.record_balance,
+                account=form.get("conta", ""),
+                amount=form.get("valor", ""),
+                date=form.get("data") or None,
+            )
+            return back("/financas/contas", "Saldo registrado")
+        editing = form.get("conta") or None
+        await write(
+            svc.save_account,
+            account_id=editing,
+            name=form.get("nome"),
+            kind=form.get("tipo") or None,
+            space=form.get("espaco") or None,
+            closing_day=day_number(form.get("fechamento", "")),
+            due_day=day_number(form.get("vencimento", "")),
+            active=(form.get("ativa") == "sim") if editing else None,
+        )
+    except (FinanceError, StorageError) as exc:
+        return _accounts_page(request, str(exc), 422)
+    return back("/financas/contas", "Conta salva")
+
+
+def _categories_page(request: Request, error: str | None = None, status_code: int = 200):
+    svc = _svc(request)
+    try:
+        svc.require()
+    except FinanceError as exc:
+        return failed(request, exc)
+    return page(
+        request,
+        "financas_categorias.html",
+        status_code,
+        natures=NATURES,
+        error=error,
+        msg=request.query_params.get("msg"),
+        **choices(svc),
+    )
+
+
+@router.get("/categorias", response_class=HTMLResponse)
+def categories_page(request: Request):
+    page_user(request)
+    return _categories_page(request)
+
+
+@router.post("/categorias", response_class=HTMLResponse)
+async def categories_submit(request: Request):
+    page_user(request)
+    form = {k: str(v) for k, v in (await request.form()).items()}
+    try:
+        await write(
+            _svc(request).save_category,
+            category_id=form.get("id") or None,
+            label=form.get("nome", ""),
+            group=form.get("grupo", ""),
+            nature=form.get("natureza", "despesa"),
+            essential=form.get("essencial") == "sim",
+        )
+    except (FinanceError, StorageError) as exc:
+        return _categories_page(request, str(exc), 422)
+    return back("/financas/categorias", "Categoria salva")

@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% from "_financas.html" import category_options, flashes %}
+{% block title %}Novo lançamento · Assistente{% endblock %}
+{% block content %}
+<div class="narrow">
+<header class="head"><p class="muted"><a href="/financas">← Voltar</a></p><h1>Novo lançamento</h1></header>
+{{ flashes(None, error) }}
+{% if not accounts %}
+<p class="muted">Primeiro crie uma <a href="/financas/contas">conta</a>.</p>
+{% else %}
+<form method="post" action="/financas/nova" class="task-form">
+  <input type="hidden" name="chave" value="{{ form.chave }}">
+  <div class="field-row">
+    <label class="field"><span>Valor (R$)</span><input type="text" name="valor" inputmode="decimal" value="{{ form.valor }}" required autofocus placeholder="0,00"></label>
+    <label class="field"><span>Sentido</span>
+      <select name="sentido"><option value="saida">Saída</option><option value="entrada" {% if form.sentido == 'entrada' %}selected{% endif %}>Entrada</option></select>
+    </label>
+  </div>
+  <label class="field"><span>Descrição</span><input type="text" name="descricao" value="{{ form.descricao }}" required maxlength="140"></label>
+  <div class="field-row">
+    <label class="field"><span>Data</span><input type="date" name="data" value="{{ form.data }}" required></label>
+    <label class="field"><span>Conta</span>
+      <select name="conta" required>{% for a in accounts if a.active %}<option value="{{ a.id }}" {% if a.id == form.conta %}selected{% endif %}>{{ a.name }}</option>{% endfor %}</select>
+    </label>
+  </div>
+  <label class="field"><span>Categoria</span>
+    <select name="categoria"><option value="">Decidir depois</option>{{ category_options(category_groups, form.categoria) }}</select>
+  </label>
+  <label class="field"><span>Nota <small class="muted">(opcional)</small></span><input type="text" name="nota" value="{{ form.nota }}" maxlength="500"></label>
+  <button class="btn primary big">Salvar</button>
+</form>
+{% endif %}
+</div>
+{% endblock %}

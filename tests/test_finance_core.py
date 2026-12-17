@@ -123,7 +123,7 @@ def test_empty_ledger_and_row_version():
 
 def test_finance_permission_opens_only_the_data_folder(services):
     vault = services.vault
-    path = f"{DATA}/Lançamentos/2026/2026-12.csv"
+    path = f"{DATA}/Lançamentos/2030/2030-01.csv"
     vault.write_text(path, "id\n", None, actor="teste", action="t", finance=True)
     vault.update_text(path, lambda t: t + "a\n", actor="teste", action="t", finance=True)
     assert vault.read_text(path)[0] == "id\na\n"

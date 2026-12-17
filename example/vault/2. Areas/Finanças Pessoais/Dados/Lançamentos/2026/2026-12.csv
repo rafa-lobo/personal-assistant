@@ -1,0 +1,5 @@
+id,conta,origem,id_externo,ids_anteriores,lote,data,competencia,fechamento,data_caixa,valor,moeda,valor_original,descricao,contraparte,tipo_banco,parcela,parcelas,fatura,status_banco,alerta,categoria,estado,decidido_por,decidido_em,pergunta,opcoes,nota,espaco,vinculo,recorrencia,parte_de
+exemplo00001,banco-exemplo,manual,,,,2026-12-01,2026-12,,2026-12-01,5000.00,BRL,,Salário fictício,,,,,,efetivado,,entradas.salario,confirmada,usuario,,,,,pessoal,,,
+exemplo00002,banco-exemplo,manual,,,,2026-12-05,2026-12,,2026-12-05,-1500.00,BRL,,Aluguel fictício,,,,,,efetivado,,casa.aluguel,confirmada,usuario,,,,,pessoal,,,
+exemplo00003,cartao-exemplo,manual,,,,2026-12-08,2026-12,2026-12-25,2027-01-03,-230.45,BRL,,Mercado Fictício,,,,,,efetivado,,comida.supermercado,sugerida,regra,,,,,pessoal,,,
+exemplo00004,cartao-exemplo,manual,,,,2026-12-10,2026-12,2026-12-25,2027-01-03,-62.00,BRL,,Loja Inventada,,,,,,efetivado,,,pendente,,,,,,pessoal,,,

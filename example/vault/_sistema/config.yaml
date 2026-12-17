@@ -21,6 +21,11 @@ pastas:
   reviews_habitos: "2. Areas/Hábitos/Reviews"
   schema_checkin: "_sistema/checkin/schema.json"
   feriados: "_sistema/feriados.md"
+financas:
+  ativo: true # módulo de finanças (desligado por padrão)
+  revisao:
+    lembrar: "19:00"
+    dias: 3
 busca:
   excluir: [] # pastas fora da busca; os dados financeiros já ficam de fora
 habitos:

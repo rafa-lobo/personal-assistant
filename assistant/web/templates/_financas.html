@@ -1,0 +1,29 @@
+{% macro category_options(groups, selected='') %}
+{% for group, items in groups.items() %}
+<optgroup label="{{ group }}">
+  {% for c in items %}<option value="{{ c.id }}" {% if c.id == selected %}selected{% endif %}>{{ c.label }}</option>{% endfor %}
+</optgroup>
+{% endfor %}
+{% endmacro %}
+
+{% macro flashes(msg, error) %}
+{% if msg %}<p class="flash ok" role="status">{{ msg }}</p>{% endif %}
+{% if error %}<p class="flash warn" role="alert">{{ error }}</p>{% endif %}
+{% endmacro %}
+
+{% macro transaction_item(r, account_names, category_names) %}
+<li>
+  <a class="txn" href="/financas/l/{{ r.id }}">
+    <span class="txn-main">
+      <span class="txn-title">{{ r.descricao or 'Sem descrição' }}</span>
+      <span class="task-sub">{{ r.data[8:10] }}/{{ r.data[5:7] }} · {{ account_names.get(r.conta, r.conta) }}{% if r.parcelas %} · {{ r.parcela }}/{{ r.parcelas }}{% endif %}</span>
+      <span class="task-sub">{{ category_names.get(r.categoria, r.categoria) if r.categoria else 'Sem categoria' }}</span>
+    </span>
+    <span class="txn-side">
+      <span class="amount {% if r.centavos > 0 %}ok-text{% endif %}">{{ r.centavos | brl }}</span>
+      <span class="state {{ r.estado }}">{{ finance_states[r.estado] }}</span>
+      {% if r.status_banco == 'pendente' %}<span class="task-sub">no banco: pendente</span>{% endif %}
+    </span>
+  </a>
+</li>
+{% endmacro %}

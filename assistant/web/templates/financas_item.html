@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% from "_financas.html" import category_options, flashes %}
+{% block title %}Lançamento · Assistente{% endblock %}
+{% block content %}
+<div class="narrow">
+<header class="head">
+  <p class="muted"><a href="/financas?mes={{ row.competencia }}">← Voltar</a></p>
+  <h1 class="amount">{{ row.centavos | brl }}</h1>
+  <p class="wrap">{{ row.descricao }}</p>
+  <p class="muted small">{{ row.data[8:10] }}/{{ row.data[5:7] }}/{{ row.data[:4] }} · {{ account_names.get(row.conta, row.conta) }} · {{ finance_states[row.estado] }}
+    {%- if row.data_caixa and row.data_caixa != row.data %} · sai da conta em {{ row.data_caixa[8:10] }}/{{ row.data_caixa[5:7] }}{% endif %}</p>
+</header>
+{{ flashes(msg, error) }}
+{% if row.status_banco == 'removido' %}<p class="flash warn">Removido: não entra nos totais.</p>{% endif %}
+{% if split %}<p class="flash warn">Dividido: as partes entram nos totais no lugar deste lançamento.</p>{% endif %}
+<section class="panel">
+  <form method="post" class="stack">
+    <input type="hidden" name="versao" value="{{ row.versao }}"><input type="hidden" name="acao" value="categoria">
+    {% if row.pergunta %}<p class="wrap">{{ row.pergunta }}</p>{% endif %}
+    <label class="field"><span>Categoria</span>
+      <select name="categoria"><option value="">Sem categoria</option>{{ category_options(category_groups, row.categoria) }}</select>
+    </label>
+    <button class="btn primary">Salvar e confirmar</button>
+  </form>
+</section>
+<section class="panel">
+  <form method="post" class="stack">
+    <input type="hidden" name="versao" value="{{ row.versao }}"><input type="hidden" name="acao" value="nota">
+    <label class="field"><span>Nota</span><input type="text" name="nota" value="{{ row.nota }}" maxlength="500"></label>
+    <button class="btn">Salvar nota</button>
+  </form>
+</section>
+{% if row.status_banco != 'removido' and not split %}
+{% if not row.parte_de %}
+<details class="panel">
+  <summary>Dividir</summary>
+  <form method="post" class="stack">
+    <input type="hidden" name="versao" value="{{ row.versao }}"><input type="hidden" name="acao" value="dividir">
+    <p class="muted small">As partes precisam somar {{ row.centavos | abs | brl }}.</p>
+    {% for i in range(1, 5) %}
+    <div class="field-row">
+      <input type="text" name="parte{{ i }}" inputmode="decimal" placeholder="0,00" aria-label="Valor da parte {{ i }}" {% if i < 3 %}required{% endif %}>
+      <select name="categoria{{ i }}" aria-label="Categoria da parte {{ i }}"><option value="">Sem categoria</option>{{ category_options(category_groups) }}</select>
+    </div>
+    {% endfor %}
+    <button class="btn">Dividir</button>
+  </form>
+</details>
+{% endif %}
+{% if row.origem == 'manual' %}
+<details class="panel">
+  <summary>Editar dados</summary>
+  <form method="post" class="stack">
+    <input type="hidden" name="versao" value="{{ row.versao }}"><input type="hidden" name="acao" value="dados">
+    <div class="field-row">
+      <label class="field"><span>Valor (R$)</span><input type="text" name="valor" inputmode="decimal" value="{{ amount }}" required></label>
+      <label class="field"><span>Sentido</span>
+        <select name="sentido"><option value="saida">Saída</option><option value="entrada" {% if row.centavos > 0 %}selected{% endif %}>Entrada</option></select>
+      </label>
+    </div>
+    <label class="field"><span>Data</span><input type="date" name="data" value="{{ row.data }}" required></label>
+    <label class="field"><span>Descrição</span><input type="text" name="descricao" value="{{ row.descricao }}" required maxlength="140"></label>
+    <button class="btn">Salvar dados</button>
+  </form>
+  <form method="post" class="stack gap-top" onsubmit="return confirm('Tirar este lançamento dos totais? Ele continua no arquivo.')">
+    <input type="hidden" name="versao" value="{{ row.versao }}"><input type="hidden" name="acao" value="remover">
+    <button class="btn">Remover dos totais</button>
+  </form>
+</details>
+{% endif %}
+{% endif %}
+</div>
+{% endblock %}

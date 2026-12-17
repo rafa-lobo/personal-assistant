@@ -70,11 +70,42 @@ See [`example/vault/`](example/vault) for a complete fictional vault:
 | `_sistema/tipos/tarefa.json` | JSON Schema for task files (a default is bundled) |
 | `_sistema/instrucoes-ia.md` | Instructions added to the MCP server's built-in ones |
 | `2. Areas/Hábitos/Check-ins/AAAA/AAAA-MM-DD.md` | One file per day, answers in frontmatter |
+| `<pastas.financas>/` | Finance: account notes, `Categorias.md`, ledgers in `Dados/` (see *Finance*) |
 | `**/Tarefas/*.md`, Inbox | Task notes: frontmatter `tipo: tarefa` plus a description and history |
 
 Field types: `pick`, `escala1a5`, `binario`, `gotas`, `texto`. A field with
 `quando: {campo, em}` is shown only when the other field's answer is in `em`;
 hidden fields write their `senao` value if they have one.
+
+### Finance
+
+Off by default. Turn it on by hand in `_sistema/config.yaml`:
+
+```yaml
+financas:
+  ativo: true
+  inicio: "2026-01-01"   # optional: first day to import
+  revisao: { lembrar: "19:00", dias: 3 }
+```
+
+Files live in `pastas.financas` (default `2. Areas/Finanças Pessoais`):
+
+| Path | Content |
+|---|---|
+| `Contas/<nome>.md` | `tipo: conta`, `id`, `nome`, `tipo_conta`, `espaco`, card `fechamento` and `vencimento` days |
+| `Categorias.md` | `tipo: categorias`, one `- {id, grupo, nome, natureza, essencial}` line per category |
+| `Dados/Lançamentos/AAAA/AAAA-MM.csv` | One row per transaction, in the file of the month it was created for |
+| `Dados/Saldos/AAAA.csv` | Balance snapshots |
+| `Dados/Faturas/AAAA.csv` | Card bills |
+| `Dados/Conexões.csv` | Which bank account feeds which account |
+
+- Amounts are negative for money out, in every account type.
+- Only the owner confirms a category. AIs and rules leave `sugerida` or `duvida`.
+- `Dados/` is written only by the finance service. A row nobody changed keeps its bytes,
+  and malformed rows are kept and reported in Atenção.
+- `competencia` is the month of the expense, `data_caixa` when it leaves the account.
+- Totals leave out removed rows and rows replaced by a split.
+- With finance on, the Finanças tab replaces Hábitos, which moves to Mais.
 
 ### Tasks
 
@@ -127,7 +158,10 @@ protected paths (see *How it works*) are never writable. Tools: `list_files`, `r
 `search`, `read_document` (PDF text), `create_note`, `edit_note`, `append`,
 `rewrite_note`, `move`, `delete`; `create_task`, `list_tasks`, `update_task`,
 `complete_task`, `snooze_task`, `mark_waiting`, `resume_task`, `cancel_task`;
-`record_checkin`, `get_checkins`, `habits_summary`, `status`.
+`record_checkin`, `get_checkins`, `habits_summary`, `status`; finance:
+`finance_guide`, `list_accounts`, `save_account`, `record_balance`, `list_categories`,
+`save_category`, `list_transactions`, `create_transaction`, `update_transaction`,
+`split_transaction`.
 
 - **Claude (web, desktop, mobile):** add a custom connector with the URL
   `<BASE_URL>/mcp`. The app is its own OAuth authorization server (dynamic client
