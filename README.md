@@ -93,7 +93,7 @@ Files live in `pastas.financas` (default `2. Areas/Finanças Pessoais`):
 
 | Path | Content |
 |---|---|
-| `Contas/<nome>.md` | `tipo: conta`, `id`, `nome`, `tipo_conta`, `espaco`, card `fechamento` and `vencimento` days |
+| `Contas/<nome>.md` | `tipo: conta`, `id`, `nome`, `tipo_conta`, `espaco`, card `fechamento` and `vencimento` days, optionally dated `ciclos` and `espacos` |
 | `Categorias.md` | `tipo: categorias`, one `- {id, grupo, nome, natureza, essencial}` line per category, optionally `icone` |
 | `Dados/Lançamentos/AAAA/AAAA-MM.csv` | One row per transaction, in the file of the month it was created for |
 | `Dados/Saldos/AAAA.csv` | Balance snapshots |
@@ -112,19 +112,57 @@ Files live in `pastas.financas` (default `2. Areas/Finanças Pessoais`):
 - `Dados/` is written only by the finance service. A row nobody changed keeps its bytes,
   and malformed rows are kept and reported in Atenção.
 - `competencia` is the month of the expense, `data_caixa` when it leaves the account.
+  See *Card cycles and spaces* for how a card's dates are derived.
 - `data_banco` is the bank's date when it isn't `data`, as with installments. `saldo_apos`
   is the balance after the transaction, when the bank sends it, and `descricao_banco` its
   raw wording, when that differs from `descricao`.
 - `descricao` stays as the bank sent it. `descricao_editada` is the owner's name for the
   row, with `descricao_editada_por`. A screen shows that name, else the counterparty of a
   transfer, else `descricao`. Search covers all of them and the note, without case or accents.
-- Totals leave out removed rows and rows replaced by a split.
+- Totals leave out removed rows and rows replaced by a split. Undoing a split marks its
+  parts `removido` (with `desfeita_por`, `desfeita_em`, `desfeita_aprovacao`), and the
+  original row counts again as it was. A part that changed since it was shown refuses
+  the whole undo.
 - The statement switches between Tudo, Conta and Crédito (cards), and its totals follow.
   `list_transactions` takes the same filter as `account_kind` (`conta` or `credito`).
 - With finance on, the Finanças tab replaces Hábitos, which moves to Mais.
 - Hoje shows the month's expenses (and what still has no category) and up to 3 purchases
   waiting for review, or the latest 3 when none is. It loads them from `/financas/resumo`
   after it opens, so they are never in the offline copy of Hoje.
+
+#### Card cycles and spaces
+
+An account note may date both. Notes without these lists keep working as they are.
+
+```yaml
+espaco: pessoal        # before the first of `espacos`
+fechamento: 25         # before the first of `ciclos`
+vencimento: 3
+ciclos:
+  - {desde: "2027-03", fechamento: 20, vencimento: 28}
+espacos:
+  - {espaco: casal, desde: "2027-03-15"}
+```
+
+- A cycle starts with the bill that closes in its month, so each month has one closing. A
+  purchase is on the first bill that closes on its day or later. An installment is placed
+  by that day in its own month.
+- A due date on a weekend or on a date in `feriados_AAAA` moves to the next business day.
+  `pessoais_AAAA` doesn't move it. The app knows no other holidays.
+- The bank's bill dates always win, also after it stops listing that bill, and a closing
+  it gave places the rows not on a bill yet. Without days or with an invalid list, a new
+  date stays empty and the screen says it is unknown.
+- `fechamento`, `data_caixa` and `espaco` in a ledger row are what was known when it was
+  written. Screens and tools derive all three when they read, so a change in the note or
+  in the holidays reaches existing rows without rewriting them. A sync brings the two date
+  cells of the rows the bank still lists along.
+- A row's space is its `espaco_editado`, else its account's on the row's `data`. `espaco`
+  in the row is used only when the account's note is gone.
+- Lists, searches and totals show one space. With several, the default is `pessoal` (else
+  the first by name) and the statement links to the others. Revisar lists every space.
+- The owner changes kind, space and cycles in *Contas*, and a row's space or a split on
+  its page. An AI needs the versions it showed and the owner's words, recorded with
+  `usuario via ia:<connection>` in the note or the row.
 
 #### Review
 
@@ -243,7 +281,7 @@ protected paths (see *How it works*) are never writable. Tools: `list_files`, `r
 `record_checkin`, `get_checkins`, `habits_summary`, `status`; finance:
 `finance_guide`, `list_accounts`, `save_account`, `record_balance`, `list_categories`,
 `save_category`, `list_transactions`, `create_transaction`, `update_transaction`,
-`split_transaction`, `finance_sync_status`, `sync_finance_now`, `map_account`, `review_queue`,
+`split_transaction`, `undo_split`, `set_transaction_space`, `finance_sync_status`, `sync_finance_now`, `map_account`, `review_queue`,
 `suggest_categories`, `flag_doubt`, `confirm_transactions`, `undo_confirmation`.
 
 - **Claude (web, desktop, mobile):** add a custom connector with the URL
