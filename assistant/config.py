@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     # Optional: drive-relative vault folder ("Documentos/MyVault"). When unset,
     # the folder is chosen in the app after the first sign-in.
     onedrive_vault_path: str = ""
+    # Pluggy (Open Finance), for finance. Nothing is imported until the owner connects
+    # each account in the app.
+    pluggy_client_id: str = ""
+    pluggy_client_secret: str = ""
+    pluggy_item_ids: str = ""  # comma separated
     vapid_public_key: str = ""
     vapid_private_key: str = ""
     vapid_subject: str = ""

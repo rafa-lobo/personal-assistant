@@ -21,6 +21,7 @@ from .config import Settings, get_settings
 from .db import Database
 from .finance import indexing as finance_indexing
 from .finance.service import FinanceService
+from .finance.sync import FinanceSync
 from .index.indexer import Indexer
 from .mcp_server.server import AssistantMCP
 from .reminders.engine import ReminderEngine
@@ -69,7 +70,8 @@ def build_storage(settings: Settings, db: Database, auth: MicrosoftAuth | None, 
 class Services:
     """Everything the app needs, built once. Also used by the CLI.
 
-    `graph_http` and `auth_app_factory` let tests replace Graph and msal.
+    `graph_http`, `auth_app_factory` and `pluggy_transport` let tests replace Graph,
+    msal and Pluggy.
     """
 
     def __init__(
@@ -79,6 +81,7 @@ class Services:
         *,
         graph_http=None,
         auth_app_factory=None,
+        pluggy_transport=None,
     ):
         self.settings = settings
         self.db = Database(settings.db_path)
@@ -105,6 +108,9 @@ class Services:
         self.checkins = CheckinService(self.vault)
         self.tasks = TaskService(self.vault)
         self.finance = FinanceService(self.vault)
+        self.finance_sync = FinanceSync(
+            self.finance, settings, refresh=self.sync_once, transport=pluggy_transport
+        )
         self.push = PushSender(
             self.db, settings.vapid_public_key, settings.vapid_private_key, settings.vapid_subject
         )
@@ -263,6 +269,7 @@ def start_scheduler(services: Services):
     scheduler = BackgroundScheduler(timezone="UTC")
     opts = {"max_instances": 1, "coalesce": True, "misfire_grace_time": 30}
     scheduler.add_job(services.sync_if_due, "interval", seconds=5, id="sync", **opts)
+    scheduler.add_job(services.finance_sync.run_if_due, "interval", minutes=15, id="bank", **opts)
     scheduler.add_job(services.run_reminders, CronTrigger(second=2), id="reminders", **opts)
     scheduler.start()
     return scheduler

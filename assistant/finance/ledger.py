@@ -17,6 +17,7 @@ COLUMNS = (
     "conta",
     "origem",
     "id_externo",
+    "id_banco",
     "ids_anteriores",
     "lote",
     # dates

@@ -183,8 +183,8 @@ def _balance(conn, path: str, row: dict[str, str]) -> str | None:
 
 def _bill(conn, path: str, row: dict[str, str]) -> str | None:
     conn.execute(
-        "INSERT INTO finance_bills (path, id, account, external_id, due, closing, cents)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO finance_bills (path, id, account, external_id, due, closing, cents, items)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (
             path,
             row["id"],
@@ -193,6 +193,7 @@ def _bill(conn, path: str, row: dict[str, str]) -> str | None:
             parse_date(row.get("vencimento"), "vencimento").isoformat(),
             row.get("fechamento") or None,
             money.parse_stored(row.get("valor", "")),
+            money.parse_stored(row["soma_itens"]) if row.get("soma_itens") else None,
         ),
     )
     return None
@@ -201,16 +202,21 @@ def _bill(conn, path: str, row: dict[str, str]) -> str | None:
 def _source(conn, path: str, row: dict[str, str]) -> str | None:
     if not row.get("conta") or not row.get("item"):
         return "conexão sem conta ou item"
+    active = row.get("ativa") == "sim"  # anything else imports nothing
+    if active and (row.get("aprovado_por") != "usuario" or not row.get("aprovado_em")):
+        return "conexão ativa sem a aprovação do dono"
     conn.execute(
-        "INSERT INTO finance_sources (path, id, account, item, since, active)"
-        " VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO finance_sources (path, id, account, item, since, active, proposed, approved)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (
             path,
             row["id"],
             row["conta"],
             row["item"],
             parse_date(row.get("desde"), "desde").isoformat(),
-            int(row.get("ativa") != "nao"),
+            int(active),
+            int(row.get("ativa") == "proposta"),
+            row.get("aprovado_em") or None,
         ),
     )
     return None
