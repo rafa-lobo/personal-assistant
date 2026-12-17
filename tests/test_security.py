@@ -3,15 +3,31 @@
 from __future__ import annotations
 
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
+
+from assistant.mcp_server.tools import VaultTools
+from assistant.vault.paths import ProtectedPath
+from assistant.vault.service import safe_filename
 
 from .test_mcp_server import rpc
 from .test_onedrive_app import OTHER, OWNER, FakeMsal, make_client, sign_in
 from .test_onedrive_app import drive as drive  # fixture
 
+ACTOR = "Claude"
+INSTRUCTIONS = "_sistema/instrucoes-ia.md"
+CONFIG = "_sistema/config.yaml"
+TRASH = "_sistema/lixeira"
+LEDGER = "2. Areas/Finanças Pessoais/Dados/Lançamentos/2026/2026-12.csv"
+
 
 @pytest.fixture(autouse=True)
 def _reset_fake_msal():
     FakeMsal.accounts, FakeMsal.revoked = [], False
+
+
+@pytest.fixture
+def tools(services) -> VaultTools:
+    return VaultTools(services)
 
 
 @pytest.fixture
@@ -87,3 +103,134 @@ def test_startup_keeps_the_owners_access(cloud):
     services.revoke_other_accounts()
     assert services.db.query_one("SELECT 1 FROM push_subscriptions") is not None
     assert services.db.query_one("SELECT 1 FROM sessions") is not None
+
+
+# ---- protected paths ----------------------------------------------------------
+
+SPELLINGS = [
+    "_sistema/instrucoes-ia.md",
+    "_Sistema/Instrucoes-IA.MD",
+    "_sistema./instrucoes-ia.md",
+    "_sistema /instrucoes-ia.md",
+    " _sistema/ instrucoes-ia.md",
+    "_sistema/instrucoes-ia.md.",
+    "_sistema\\instrucoes-ia.md",
+    "x/../_sistema/instrucoes-ia.md",
+    CONFIG,
+    "_SISTEMA/CONFIG.YAML",
+    f"{TRASH}/2026-12-01/nota.md",
+    "_Sistema/Lixeira/2026-12-01/nota.md",
+    "_sistema/lixeira./nota.md",
+    LEDGER,
+    LEDGER.upper(),
+    "2. Areas/Financ\u0327as Pessoais/Dados/x.csv",  # decomposed Unicode
+]
+
+
+@pytest.mark.parametrize("path", SPELLINGS)
+def test_generic_tools_cannot_write_protected_paths(tools, path):
+    for call in (
+        lambda: tools.create_note(path, "x", actor=ACTOR),
+        lambda: tools.edit_note(path, "a", "b", actor=ACTOR),
+        lambda: tools.append(path, "x", actor=ACTOR),
+        lambda: tools.rewrite_note(path, "x", "v", actor=ACTOR),
+        lambda: tools.delete(path, actor=ACTOR),
+        lambda: tools.move("0. Inbox/Ideias soltas.md", path, actor=ACTOR),
+    ):
+        with pytest.raises(ToolError, match="protegido|lixeira"):
+            call()
+
+
+@pytest.mark.parametrize("path", [INSTRUCTIONS, CONFIG])
+def test_protected_files_cannot_be_moved_away(tools, vault_dir, path):
+    with pytest.raises(ToolError, match="protegido"):
+        tools.move(path, "0. Inbox/levado.md", actor=ACTOR)
+    assert (vault_dir / path).exists()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "0. Inbox/ .obsidian/app.json",
+        "0. Inbox/.. /x.md",
+        "0. Inbox/... /x.md",
+        "0. Inbox/a:b.md",
+        "0. Inbox/a\nb.md",
+    ],
+)
+def test_disguised_paths_are_refused(tools, path):
+    with pytest.raises(ToolError):
+        tools.create_note(path, "x", actor=ACTOR)
+
+
+def test_similar_names_are_not_protected(tools):
+    for path in (
+        "_sistema/lixeira-notas.md",
+        "2. Areas/Finanças Pessoais/Dados extras.md",
+        "2. Areas/Finanças Pessoais/Contexto.md",
+    ):
+        assert tools.create_note(path, "ok", actor=ACTOR)["created"]
+
+
+def test_trash_restores_but_never_into_a_protected_path(tools):
+    trashed = tools.delete("0. Inbox/Ideias soltas.md", actor=ACTOR)["moved_to"]
+    with pytest.raises(ToolError, match="protegido"):
+        tools.move(trashed, LEDGER, actor=ACTOR)
+    assert tools.move(trashed, "0. Inbox/Ideias soltas.md", actor=ACTOR)["path"]
+
+
+def test_dot_dot_cannot_pose_as_a_restore(services, vault_dir):
+    with pytest.raises(ProtectedPath):
+        services.vault.move(f"{TRASH}/../config.yaml", "0. Inbox/levado.md", actor=ACTOR)
+    assert (vault_dir / CONFIG).exists()
+
+
+def test_trash_guard_holds_on_case_insensitive_onedrive(cloud):
+    _, services = cloud
+    tools = VaultTools(services)
+    tools.create_note("0. Inbox/rascunho.md", "original", actor=ACTOR)
+    trashed = tools.delete("0. Inbox/rascunho.md", actor=ACTOR)["moved_to"]
+    with pytest.raises(ToolError, match="lixeira"):
+        tools.edit_note(trashed.replace("_sistema", "_Sistema"), "original", "x", actor=ACTOR)
+    assert services.vault.read_text(trashed)[0] == "original"
+
+
+@pytest.mark.parametrize(
+    "area",
+    [
+        "[[_sistema/lixeira/_Area|X]]",
+        "[[2. Areas/Finanças Pessoais/Dados/_Dados|X]]",
+        "[[.obsidian/_Area|X]]",
+    ],
+)
+def test_task_tools_are_not_a_way_around_the_guard(tools, vault_dir, area):
+    before = {p for p in vault_dir.rglob("*") if p.is_file()}
+    with pytest.raises(ToolError):
+        tools.create_task(title="Escapar", area=area, actor=ACTOR)
+    assert {p for p in vault_dir.rglob("*") if p.is_file()} == before
+
+
+def test_task_title_cannot_make_a_hidden_file():
+    assert not safe_filename(".NET: estudar").startswith(".")
+    assert safe_filename(" . ") == "Sem título"
+
+
+def test_trashed_task_stops_being_a_task(tools, services):
+    path = tools.create_task(title="Descartável", when="2026-12-01", actor=ACTOR)["path"]
+    trashed = tools.delete(path, actor=ACTOR)["moved_to"]
+    assert not services.db.query_one("SELECT 1 FROM tasks WHERE title = 'Descartável'")
+    services.indexer.reindex_all()
+    assert not services.db.query_one("SELECT 1 FROM tasks WHERE title = 'Descartável'")
+    tools.move(trashed, path, actor=ACTOR)
+    assert services.db.query_one("SELECT 1 FROM tasks WHERE title = 'Descartável'")
+
+
+def test_trashed_task_without_id_does_not_break_sync(services, vault_dir):
+    folder = vault_dir / TRASH / "2026-12-01"
+    folder.mkdir(parents=True)
+    note = folder / "Antiga.md"
+    note.write_text("---\ntipo: tarefa\ntitulo: Antiga\nstatus: aberta\nmodo: unica\n---\n")
+    before = note.read_text()
+    services.sync_once()
+    assert note.read_text() == before
+    assert services.db.query_one("SELECT last_error FROM sync_state")[0] is None

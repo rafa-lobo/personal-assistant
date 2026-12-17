@@ -1,7 +1,8 @@
 """The single write path to the vault.
 
-Every write goes through `Vault`: it writes to storage with a version check,
-reindexes the file at once and records the operation in the audit log.
+Every write goes through `Vault`: it refuses protected paths (see `paths`),
+writes to storage with a version check, reindexes the file at once and records
+the operation in the audit log.
 Nothing is ever deleted: "delete" moves the file to the trash folder.
 """
 
@@ -14,8 +15,16 @@ from collections.abc import Callable
 
 from ..index.indexer import Indexer
 from ..runtime import Runtime
-from ..storage.base import AlreadyExists, FileMeta, NotFound, Storage, VersionConflict
+from ..storage.base import (
+    AlreadyExists,
+    FileMeta,
+    NotFound,
+    Storage,
+    VersionConflict,
+    normalize_path,
+)
 from .frontmatter import normalize_newlines
+from .paths import check_changeable, check_writable, in_trash
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +59,7 @@ class Vault:
         action: str,
         summary: str = "",
     ) -> FileMeta:
+        check_writable(path, self.runtime.config)
         data = normalize_newlines(text).encode("utf-8")
         meta = self.storage.write(path, data, expected_version)
         self.indexer.index(meta, data)
@@ -72,6 +82,7 @@ class Vault:
         so it must only change what the operation is about. `create` builds the
         initial text when the file does not exist.
         """
+        check_writable(path, self.runtime.config)
         for attempt in range(2):
             try:
                 text, meta = self.read_text(path)
@@ -94,6 +105,13 @@ class Vault:
         raise AssertionError("unreachable")
 
     def move(self, source: str, destination: str, *, actor: str, action: str = "move") -> FileMeta:
+        source = normalize_path(source)  # resolve ".." before asking whether it is in the trash
+        if not in_trash(source, self.runtime.config):  # moving out of the trash restores
+            check_changeable(source, self.runtime.config)
+        check_writable(destination, self.runtime.config)
+        return self._move(source, destination, actor, action)
+
+    def _move(self, source: str, destination: str, actor: str, action: str) -> FileMeta:
         meta = self.storage.move(source, destination)
         self.indexer.remove(source)
         self.indexer.index(meta)
@@ -101,10 +119,11 @@ class Vault:
         return meta
 
     def trash(self, path: str, *, actor: str) -> FileMeta:
+        path = check_changeable(path, self.runtime.config)
         today = dt.datetime.now(self.runtime.tz).date().isoformat()
         base = f"{self.runtime.config.folder('lixeira')}/{today}/{path}"
         destination = unique_path(base, self.exists)
-        return self.move(path, destination, actor=actor, action="delete")
+        return self._move(path, destination, actor, "delete")
 
     def audit(self, actor: str, action: str, path: str | None, summary: str = "") -> None:
         self.db.execute(
@@ -125,5 +144,6 @@ def unique_path(path: str, exists: Callable[[str], bool]) -> str:
 
 
 def safe_filename(title: str) -> str:
-    name = "".join("-" if c in INVALID_NAME_CHARS else c for c in title).strip().rstrip(".")
+    name = "".join("-" if c in INVALID_NAME_CHARS or ord(c) < 32 else c for c in title)
+    name = name.strip(" .")  # a leading dot would make a hidden file
     return name or "Sem título"

@@ -23,6 +23,7 @@ from ..vault.frontmatter import (
     normalize_newlines,
     to_jsonable,
 )
+from ..vault.paths import in_trash, within
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +47,7 @@ class Indexer:
         self.runtime = runtime
         self.type_handlers: dict[str, TypeHandler] = {}
         self.remove_hooks: list[RemoveHook] = []
+        self._rule_roots: frozenset[str] | None = None
 
     # ---- public API ------------------------------------------------------
 
@@ -53,6 +55,7 @@ class Indexer:
         """Apply storage changes since the last call. Returns the number applied."""
         changes = self.storage.changes()
         self.apply_changes(changes)
+        self.apply_path_rules()
         ack = getattr(self.storage, "ack", None)  # remote storage re-delivers unacked changes
         if ack is not None:
             ack(changes)
@@ -77,6 +80,20 @@ class Indexer:
                 self.index(change.meta)
         if changes:
             self.refresh_conflicts()
+
+    def apply_path_rules(self) -> None:
+        """Re-index the folders with special indexing rules, on startup (the index may
+        come from an older version of the app) and when the config moves those rules."""
+        roots = frozenset([self.runtime.config.folder("lixeira")])
+        if roots == self._rule_roots:
+            return
+        affected = roots | (self._rule_roots or frozenset())
+        rows = self.db.query("SELECT path, item_id, version, size FROM files WHERE is_text = 1")
+        for row in rows:
+            if any(within(row["path"], root) for root in affected):
+                meta = FileMeta(row["path"], row["version"], row["size"], item_id=row["item_id"])
+                self.index(meta, reload_runtime=False)
+        self._rule_roots = roots
 
     def reindex_all(self) -> dict[str, int]:
         with self.db.connect() as conn:
@@ -165,7 +182,11 @@ class Indexer:
                     (path, str(title), text),
                 )
                 self._index_checkin(conn, path, fm)
-            if ftype in self.type_handlers and not any(k == "leitura" for k, _ in problems):
+            if (
+                ftype in self.type_handlers
+                and not in_trash(path, self.runtime.config)  # trashed tasks are not tasks
+                and not any(k == "leitura" for k, _ in problems)
+            ):
                 for msg in self.type_handlers[ftype](conn, path, fm):
                     problems.append(("validacao", msg))
             for kind, msg in problems:

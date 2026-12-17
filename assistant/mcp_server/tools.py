@@ -25,12 +25,12 @@ from ..storage.base import (
     NotFound,
     StorageError,
     VersionConflict,
-    is_ignored,
     is_text_path,
     normalize_path,
 )
 from ..tasks.service import ActionResult, TaskError
 from ..vault.frontmatter import Document, FrontmatterError, to_jsonable
+from ..vault.paths import check_writable, is_hidden
 
 LIST_LIMIT = 500
 READ_LIMIT_MAX = 100_000
@@ -52,20 +52,18 @@ class VaultTools:
 
     # ---- paths --------------------------------------------------------------
 
-    def _trash(self) -> str:
-        return self.runtime.config.folder("lixeira").strip("/")
-
     def _path(self, path: str, *, writing: bool = False) -> str:
         try:
             rel = normalize_path(path)
         except InvalidPath as exc:
             raise _err(f"caminho inválido: {exc}") from None
-        if is_ignored(rel):
+        if is_hidden(rel):
             raise _err(f"caminho fora do alcance do vault (pastas ocultas como .obsidian): {rel}")
-        if writing and (rel == self._trash() or rel.startswith(self._trash() + "/")):
-            raise _err(
-                f"a lixeira ({self._trash()}) é só leitura; para apagar, use a ferramenta delete"
-            )
+        if writing:
+            try:
+                check_writable(rel, self.runtime.config)
+            except InvalidPath as exc:
+                raise _err(str(exc)) from None
         return rel
 
     def _folder(self, folder: str | None) -> str:
@@ -232,6 +230,8 @@ class VaultTools:
         dst = self._path(destination, writing=True)
         try:
             meta = self.vault.move(src, dst, actor=actor)
+        except InvalidPath as exc:
+            raise _err(str(exc)) from None
         except NotFound:
             raise _err(f"arquivo não encontrado: {src}") from None
         except AlreadyExists:

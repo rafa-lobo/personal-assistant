@@ -8,6 +8,7 @@ of that operation.
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import posixpath
 import re
 import sqlite3
@@ -15,8 +16,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from ..storage.base import NotFound
+from ..storage.base import InvalidPath, NotFound
 from ..vault.frontmatter import Document, FrontmatterError, to_jsonable
+from ..vault.paths import check_writable
 from ..vault.service import Vault, safe_filename, unique_path
 from .durations import Duration, DurationError
 from .model import (
@@ -34,6 +36,7 @@ from .model import (
 )
 from .schedule import follow_up, next_occurrence
 
+log = logging.getLogger(__name__)
 HISTORY_HEADING = "## Histórico"
 _WIKILINK = re.compile(r"^\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]$")
 FIELD_ORDER = [
@@ -245,6 +248,8 @@ class TaskService:
             self.vault.update_text(path, transform, actor=actor, action=action, summary=action)
         except NotFound:
             raise TaskError(f"arquivo da tarefa não encontrado: {path}") from None
+        except InvalidPath as exc:
+            raise TaskError(str(exc)) from None
         if resolution and row["id"]:
             self.resolve_occurrences(row["id"], resolution)
         return ActionResult(row["id"], path, message.get("text", ""))
@@ -481,7 +486,11 @@ class TaskService:
 
         folder = self.folder_for(project) or self.folder_for(area)
         base = f"{folder}/Tarefas" if folder else self.runtime.config.folder("tarefas_sem_area")
-        path = unique_path(f"{base}/{safe_filename(title)}.md", self.vault.exists)
+        try:
+            wanted = check_writable(f"{base}/{safe_filename(title)}.md", self.runtime.config)
+        except InvalidPath as exc:
+            raise TaskError(str(exc)) from None
+        path = unique_path(wanted, self.vault.exists)
         doc = Document(has_frontmatter=True)
         for key in FIELD_ORDER:
             if key in fm:
@@ -521,6 +530,8 @@ class TaskService:
                 )
             except NotFound:
                 continue
+            except InvalidPath as exc:  # one unwritable file must not stop the sync
+                log.warning("cannot write an id into %s: %s", row["path"], type(exc).__name__)
         return len(rows)
 
 

@@ -41,6 +41,7 @@ DEFAULTS: dict[str, Any] = {
         "rotinas": "_sistema/rotinas",
         "tipos": "_sistema/tipos",
         "instrucoes_ia": "_sistema/instrucoes-ia.md",
+        "financas": "2. Areas/Finanças Pessoais",
     },
     "habitos": [],
     "escalas": [],

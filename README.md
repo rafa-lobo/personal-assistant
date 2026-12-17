@@ -47,7 +47,13 @@ vault (local folder or OneDrive)
   `python -m assistant reindex` rebuilds the index from the files.
 - **Edits are surgical.** Frontmatter is edited line by line: only the keys being
   written change, so comments, key order, quoting and unknown keys survive.
-- **Nothing is deleted.** "Delete" moves files to `_sistema/lixeira/<date>/`.
+- **Nothing is deleted.** "Delete" moves files to `_sistema/lixeira/<date>/`. Tasks
+  there stop being tasks until they are moved back.
+- **Some paths are protected.** Neither the app's note tools nor the task tools write
+  to hidden folders, the trash, `_sistema/config.yaml`, the AI instructions or
+  `<pastas.financas>/Dados/` (default `2. Areas/Finanças Pessoais/Dados/`). The check
+  ignores case, accent composition and stray dots or spaces, as OneDrive does. Edit
+  the config and the instructions by hand in the vault.
 
 ## The vault
 
@@ -115,7 +121,7 @@ The app serves an MCP server (streamable HTTP) at `<BASE_URL>/mcp`, so AI client
 read and edit the vault, manage tasks and reminders, and record check-ins. Every
 write goes through the same code as the web app (validation, eTag checks, audit
 log with the connection's name), deletes move files to `_sistema/lixeira/`, and
-`.obsidian/` and the trash are never writable. Tools: `list_files`, `read_file`,
+protected paths (see *How it works*) are never writable. Tools: `list_files`, `read_file`,
 `search`, `read_document` (PDF text), `create_note`, `edit_note`, `append`,
 `rewrite_note`, `move`, `delete`; `create_task`, `list_tasks`, `update_task`,
 `complete_task`, `snooze_task`, `mark_waiting`, `resume_task`, `cancel_task`;
