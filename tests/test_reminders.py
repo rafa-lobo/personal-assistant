@@ -36,6 +36,8 @@ def at(day: dt.date, hh: int, mm: int = 0) -> dt.datetime:
 
 def only_tasks(services, keep: set[str]):
     """Keep only some tasks active, to test one rule at a time."""
+    # Nothing to review either: that reminder goes out at 19:00, and some tests use the real clock.
+    services.db.execute("UPDATE finance_transactions SET state = 'confirmada'")
     marks = ",".join("?" * len(keep))
     services.db.execute(
         f"UPDATE tasks SET status = 'feita' WHERE id NOT IN ({marks}) OR id IS NULL", tuple(keep)
