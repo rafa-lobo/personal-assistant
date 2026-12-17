@@ -195,6 +195,14 @@ uv run python -m assistant vapid-keys            # generate web push keys
 read/write round trip byte for byte (after LF normalization), and with
 `--reapply` reports what re-submitting each completed check-in would change.
 
+## Security
+
+- One deployment, one owner: see *OneDrive and Microsoft sign-in*.
+- State-changing requests from browsers on other sites are refused (`Origin` and
+  `Sec-Fetch-Site`). The MCP and OAuth endpoints accept other origins, as they never
+  use cookies. Behind a proxy, keep the `Host` header or set `BASE_URL` correctly.
+- Writes to protected paths are refused: see *How it works*.
+
 ## Development
 
 ```bash

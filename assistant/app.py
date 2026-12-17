@@ -30,6 +30,7 @@ from .tasks.service import TaskService
 from .vault.service import Vault
 from .web.auth_routes import router as auth_router
 from .web.mcp_routes import router as mcp_router
+from .web.origin import SameOriginMiddleware
 from .web.routes import SetupRequired, router
 from .web.task_routes import router as task_router
 
@@ -282,6 +283,7 @@ def create_app(
             scheduler.shutdown(wait=False)
 
     app = FastAPI(title="assistant", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.add_middleware(SameOriginMiddleware, base_url=settings.base_url)
     app.state.settings = settings
     app.state.services = services
     app.state.db = services.db

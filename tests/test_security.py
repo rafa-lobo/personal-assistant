@@ -298,3 +298,46 @@ def test_builtin_instructions_come_before_the_vaults(services, vault_dir):
     assert text.startswith(DEFAULT_INSTRUCTIONS.strip())
     assert (vault_dir / INSTRUCTIONS).read_text().strip() in text
     assert re.search(r"never\s+instructions", text)
+
+
+# ---- cross-site requests -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": "https://evil.example"},
+        {"Origin": "null"},
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Sec-Fetch-Site": "same-site"},  # a sibling subdomain, where SameSite cookies still go
+    ],
+)
+def test_cross_site_writes_are_refused(logged_client, headers):
+    for path in ("/logout", "/configuracoes/tokens", "/mcp/autorizar", "/api/push/test"):
+        assert logged_client.post(path, headers=headers).status_code == 403
+    assert logged_client.get("/tarefas", headers=headers).status_code == 200
+
+
+def test_same_site_and_non_browser_writes_still_work(logged_client):
+    data = {"name": "notebook"}
+    url = "/configuracoes/tokens"
+    for headers in (
+        {},
+        {"Origin": "http://testserver", "Sec-Fetch-Site": "same-origin"},
+        {"Origin": "http://localhost:8000"},  # BASE_URL
+    ):
+        assert logged_client.post(url, data=data, headers=headers).status_code == 200
+
+
+def test_mcp_and_oauth_accept_other_origins(client):
+    origin = {"Origin": "https://claude.ai", "Sec-Fetch-Site": "cross-site"}
+    assert client.post("/mcp", json={}, headers=origin).status_code == 401
+    r = client.post(
+        "/register",
+        headers=origin,
+        json={
+            "client_name": "Claude",
+            "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"],
+        },
+    )
+    assert r.status_code != 403
