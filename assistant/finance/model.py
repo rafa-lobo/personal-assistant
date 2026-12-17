@@ -16,6 +16,8 @@ ACCOUNT_KINDS = {
     "investimento": "Investimento",
     "dinheiro": "Dinheiro",
 }
+# The statement's two sides. Whatever isn't a credit card is "conta", so they add up to all.
+ACCOUNT_SIDES = {"conta": "Conta", "credito": "Crédito"}
 NATURES = {
     "despesa": "Despesa",
     "receita": "Receita",

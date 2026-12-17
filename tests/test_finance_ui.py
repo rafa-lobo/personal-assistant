@@ -144,6 +144,67 @@ def test_month_of_fifteen_hundred_rows_is_paged(logged_client, svc):
     assert first.count('<li id="l-') == 500 and "inicio=500" in first
 
 
+@pytest.mark.parametrize(
+    ("tipo", "shown", "hidden"),
+    [
+        ("credito", "exemplo00003", "exemplo00002"),
+        ("conta", "exemplo00002", "exemplo00003"),
+    ],
+)
+def test_statement_shows_one_kind_of_account(logged_client, svc, tipo, shown, hidden):
+    html = logged_client.get(f"{MONTH}&tipo={tipo}").text
+    assert f'id="l-{shown}"' in html and f'id="l-{hidden}"' not in html
+    switch = re.search(r'<nav class="switch".*?</nav>', html, re.S).group(0)
+    assert re.search(rf'tipo={tipo}[^>]*aria-current="page"', switch)
+    assert f'name="tipo" value="{tipo}"' in html  # a search stays in it
+    assert f"tipo={tipo}" in re.search(r'href="([^"]+)" aria-label="Mês anterior"', html).group(1)
+    assert f"tipo%3D{tipo}" in item(html, shown)  # and so does the way back from a row
+    assert "Filtrado" not in html
+
+
+def test_day_totals_follow_the_switch(logged_client, svc):
+    for account, amount in (("banco-exemplo", "-10"), ("cartao-exemplo", "-30")):
+        svc.finance.create_transaction(
+            who="usuario",
+            account=account,
+            date="2026-12-14",
+            amount=amount,
+            description="Teste inventado",
+            category="comida.fora",
+        )
+    for tipo, total in (("", "40,00"), ("conta", "10,00"), ("credito", "30,00")):
+        html = logged_client.get(f"{MONTH}&tipo={tipo}").text
+        day = r'14 dez(?: 2026)?</h3>\s*<span class="amount">−'
+        assert re.search(f"{day}{total}</span>", html)
+
+
+def test_account_and_credit_add_up_to_everything(svc):
+    f = svc.finance
+    parts = [f.totals("2026-12", account_kind=kind) for kind in ("conta", "credito")]
+    whole = f.totals("2026-12")
+    for key, cents in whole["cents"].items():
+        assert cents == sum(p["cents"][key] for p in parts)
+    assert whole["count"] == sum(p["count"] for p in parts)
+
+
+def test_a_row_of_an_unknown_account_is_on_the_account_side(logged_client, svc):
+    from_bank(svc, "exemplo00003", conta="conta-sumida")
+    html = logged_client.get(f"{MONTH}&tipo=conta").text
+    assert 'id="l-exemplo00003"' in html
+
+
+def test_the_switch_drops_the_account_and_keeps_the_search(logged_client):
+    html = logged_client.get(f"{MONTH}&conta=cartao-exemplo&q=mercado").text
+    link = re.search(r'<a href="([^"]*tipo=conta[^"]*)"', html).group(1)
+    assert "q=mercado" in link and "conta=cartao" not in link
+    html = logged_client.get(f"{MONTH}&tipo=credito&q=mercado").text
+    assert f'href="{MONTH}&amp;tipo=credito">Limpar</a>' in html
+
+
+def test_an_unknown_kind_is_refused(logged_client):
+    assert logged_client.get(f"{MONTH}&tipo=debito").status_code == 400
+
+
 @pytest.mark.parametrize("url", ["/configuracoes", MONTH, "/financas/contas"])
 def test_settings_are_a_gear(logged_client, url):
     html = logged_client.get(url).text

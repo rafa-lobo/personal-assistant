@@ -605,7 +605,7 @@ summary.fact::-webkit-details-marker { display: none; }
 
 /* Review */
 .switch { display: flex; gap: 20px; }
-.switch a { display: flex; align-items: center; min-height: 44px; color: var(--text-2); font-size: 0.875rem; text-decoration: none; }
+.switch a { display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; color: var(--text-2); font-size: 0.875rem; text-decoration: none; }
 .switch a[aria-current="page"] { color: var(--text); font-weight: 600; }
 .group-head { display: flex; align-items: center; gap: 8px; margin: 18px 0 6px; font-size: 1rem; font-weight: 600; }
 .group-head > span { min-width: 0; overflow-wrap: anywhere; }

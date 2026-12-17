@@ -585,7 +585,9 @@ class VaultTools:
         out = {**page, "items": [for_ai(row) for row in page["items"]]}
         out["sum"] = money.to_stored(out.pop("soma"))
         if filters.get("month"):
-            totals = self.finance.totals(filters["month"], filters.get("account"))
+            totals = self.finance.totals(
+                filters["month"], filters.get("account"), filters.get("account_kind")
+            )
             cents = totals.pop("cents")
             totals["amounts"] = {k: money.to_stored(v) for k, v in cents.items()}
             out["month_totals"] = totals

@@ -118,6 +118,8 @@ Files live in `pastas.financas` (default `2. Areas/Finanças Pessoais`):
   row, with `descricao_editada_por`. A screen shows that name, else the counterparty of a
   transfer, else `descricao`. Search covers all of them and the note, without case or accents.
 - Totals leave out removed rows and rows replaced by a split.
+- The statement switches between Tudo, Conta and Crédito (cards), and its totals follow.
+  `list_transactions` takes the same filter as `account_kind` (`conta` or `credito`).
 - With finance on, the Finanças tab replaces Hábitos, which moves to Mais.
 
 #### Review

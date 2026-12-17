@@ -200,3 +200,22 @@ def test_tools_show_the_bank_facts():
     shown = for_ai(row)
     assert (shown["posted_date"], shown["balance_after"]) == ("2026-12-07", "90.50")
     assert shown["untrusted_text"]["bank_wording"] == "MERC LTDA"
+
+
+def test_mcp_filters_by_account_kind(tools):
+    credit = tools.list_transactions(month="2026-12", account_kind="credito")
+    assert {r["id"] for r in credit["items"]} == {"exemplo00003", "exemplo00004"}
+    assert credit["sum"] == "-292.45"
+    assert credit["month_totals"]["count"] == 2
+    account = tools.list_transactions(month="2026-12", account_kind="conta")
+    assert "cartao-exemplo" not in {r.get("conta") for r in account["items"]}
+    with pytest.raises(ToolError, match="credito"):
+        tools.list_transactions(account_kind="debito")
+
+
+def test_mcp_serves_the_account_kind_filter(logged_client):
+    svc = logged_client.app.state.services
+    token = logged_client.app.state.mcp.oauth.create_manual("Assistente", svc.owner())
+    args = {"month": "2026-12", "account_kind": "credito"}
+    result = call(logged_client, token, "list_transactions", **args)["structuredContent"]
+    assert result["total"] == 2

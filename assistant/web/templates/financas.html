@@ -12,6 +12,14 @@
   <h2>{{ month_label(month) }}</h2>
   <a class="icon-btn" href="/financas?mes={{ next_month }}{{ keep }}" aria-label="Próximo mês">{{ icon('chevron-right') }}</a>
 </div>
+{# Switching drops the account, which is on one of the sides. The status links keep both. #}
+{% set searched %}{% for k in ('q', 'categoria', 'estado') if filters[k] %}&amp;{{ k }}={{ filters[k] | urlencode }}{% endfor %}{% endset %}
+{% set scope %}{% for k in ('tipo', 'conta') if filters[k] %}&amp;{{ k }}={{ filters[k] | urlencode }}{% endfor %}{% endset %}
+<nav class="switch" aria-label="Conta ou crédito">
+  {% for key, label in sides.items() %}
+  <a href="/financas?mes={{ month }}{% if key %}&amp;tipo={{ key }}{% endif %}{{ searched }}" {% if key == filters.tipo %}aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
 <dl class="summary">
   {% for key, label in (('receita', 'Receitas'), ('despesa', 'Despesas'), ('divida', 'Dívidas')) %}
   <div><dt>{{ label }}</dt><dd class="amount {% if totals.cents[key] > 0 %}ok-text{% endif %}">{{ totals.cents[key] | valor }}</dd></div>
@@ -19,8 +27,8 @@
 </dl>
 <p class="month-status">
   <span>{{ totals.reviewed_percent }}% revisado</span>
-  {% if totals.suggested %}<a class="suggested" href="/financas?mes={{ month }}&amp;estado=sugerida"><i class="mark"></i>{{ totals.suggested }} {{ 'sugerida' if totals.suggested == 1 else 'sugeridas' }}</a>{% endif %}
-  {% if totals.uncategorized %}<a class="attention" href="/financas?mes={{ month }}&amp;categoria=-">{{ icon('circle-help', 's') }}{{ totals.uncategorized }} sem categoria</a>{% endif %}
+  {% if totals.suggested %}<a class="suggested" href="/financas?mes={{ month }}{{ scope }}&amp;estado=sugerida"><i class="mark"></i>{{ totals.suggested }} {{ 'sugerida' if totals.suggested == 1 else 'sugeridas' }}</a>{% endif %}
+  {% if totals.uncategorized %}<a class="attention" href="/financas?mes={{ month }}{{ scope }}&amp;categoria=-">{{ icon('circle-help', 's') }}{{ totals.uncategorized }} sem categoria</a>{% endif %}
 </p>
 {% if totals.cents.sem_categoria_entradas or totals.cents.sem_categoria_saidas %}
 <p class="aside-line">Ainda fora do resumo:
@@ -30,6 +38,7 @@
 {% endif %}
 <form class="search-form" method="get" action="/financas" role="search">
   <input type="hidden" name="mes" value="{{ month }}">
+  {% if filters.tipo %}<input type="hidden" name="tipo" value="{{ filters.tipo }}">{% endif %}
   <label class="search">{{ icon('search', 's') }}<input type="text" name="q" value="{{ filters.q }}" placeholder="Buscar" aria-label="Buscar" enterkeyhint="search"></label>
   <details class="filters" {% if filters.conta or filters.categoria or filters.estado %}open{% endif %}>
     <summary aria-label="Filtros">{{ icon('list-filter') }}</summary>
@@ -51,8 +60,8 @@
     </div>
   </details>
 </form>
-{% if keep %}
-<p class="aside-line filtered"><span>Filtrado: {{ rows.total }}, soma <span class="amount">{{ rows.soma | valor }}</span></span><a href="/financas?mes={{ month }}">Limpar</a></p>
+{% if searched or filters.conta %}
+<p class="aside-line filtered"><span>Filtrado: {{ rows.total }}, soma <span class="amount">{{ rows.soma | valor }}</span></span><a href="/financas?mes={{ month }}{% if filters.tipo %}&amp;tipo={{ filters.tipo }}{% endif %}">Limpar</a></p>
 {% endif %}
 {% if groups %}
 <div class="col-titles" aria-hidden="true"><span>Descrição</span><span>Categoria</span><span>Pago com</span><span>Valor</span></div>

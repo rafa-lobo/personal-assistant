@@ -23,6 +23,7 @@ from .convert import OWN_ACCOUNT
 from .ledger import COLUMNS, Ledger, LedgerError, render, row_version
 from .model import (
     ACCOUNT_KINDS,
+    ACCOUNT_SIDES,
     BALANCE_COLUMNS,
     CONFIRMED,
     DEFAULT_SPACE,
@@ -58,6 +59,14 @@ LIVE = (
     " AND NOT EXISTS (SELECT 1 FROM finance_transactions p"
     " WHERE p.id = t.parent AND p.bank_status = 'removido')"
 )
+_IS_CARD = "EXISTS (SELECT 1 FROM finance_accounts a WHERE a.id = t.account AND a.kind = 'cartao')"
+
+
+def of_side(account_kind: str) -> str:
+    """The condition for one of ACCOUNT_SIDES."""
+    if account_kind not in ACCOUNT_SIDES:
+        raise FinanceError("tipo de conta inválido: use " + ", ".join(ACCOUNT_SIDES))
+    return _IS_CARD if account_kind == "credito" else f"NOT {_IS_CARD}"
 
 
 def is_user(who: str) -> bool:
@@ -355,6 +364,7 @@ class FinanceService:
         *,
         month: str | None = None,
         account: str | None = None,
+        account_kind: str | None = None,
         category: str | None = None,
         state: str | None = None,
         text: str | None = None,
@@ -362,6 +372,7 @@ class FinanceService:
         offset: int = 0,
     ) -> dict[str, Any]:
         """Rows that count, newest first. category="-" means without category.
+        account_kind is one of ACCOUNT_SIDES.
         `soma` adds up every row that matched, not only this page."""
         self.require()
         where, params = [LIVE], []
@@ -371,6 +382,8 @@ class FinanceService:
         if account:
             where.append("t.account = ?")
             params.append(account)
+        if account_kind:
+            where.append(of_side(account_kind))
         if category == "-":
             where.append("t.category IS NULL")
         elif category:
@@ -400,7 +413,9 @@ class FinanceService:
             )
         return {"total": total, "offset": offset, "soma": cents, "items": [view(r) for r in rows]}
 
-    def totals(self, month: str, account: str | None = None) -> dict[str, Any]:
+    def totals(
+        self, month: str, account: str | None = None, account_kind: str | None = None
+    ) -> dict[str, Any]:
         """Totals by nature. Rows without category are shown apart, never guessed."""
         self.require()
         params: list[Any] = [parse_month(month)]
@@ -408,6 +423,8 @@ class FinanceService:
         if account:
             extra = " AND t.account = ?"
             params.append(account)
+        if account_kind:
+            extra += f" AND {of_side(account_kind)}"
         rows = self.db.query(
             "SELECT t.cents, t.state, t.category,"
             " (SELECT c.nature FROM finance_categories c WHERE c.id = t.category LIMIT 1) AS nature"

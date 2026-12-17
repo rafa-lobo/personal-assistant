@@ -17,6 +17,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from ..finance import looks, money, suggest
 from ..finance.model import (
     ACCOUNT_KINDS,
+    ACCOUNT_SIDES,
     DOUBT,
     NATURES,
     STATES,
@@ -150,6 +151,7 @@ def overview(
     request: Request,
     mes: str = "",
     conta: str = "",
+    tipo: str = "",
     categoria: str = "",
     estado: str = "",
     q: str = "",
@@ -164,13 +166,14 @@ def overview(
         rows = svc.transactions(
             month=month,
             account=conta or None,
+            account_kind=tipo or None,
             category=categoria or None,
             state=estado or None,
             text=q.strip() or None,
             limit=PAGE_SIZE,
             offset=inicio,
         )
-        totals = svc.totals(month, conta or None)
+        totals = svc.totals(month, conta or None, tipo or None)
     except FinanceError as exc:
         return failed(request, exc)
     shown = choices(svc)
@@ -187,7 +190,8 @@ def overview(
         rows=rows,
         totals=totals,
         page_size=PAGE_SIZE,
-        filters={"conta": conta, "categoria": categoria, "estado": estado, "q": q},
+        filters={"tipo": tipo, "conta": conta, "categoria": categoria, "estado": estado, "q": q},
+        sides={"": "Tudo", **ACCOUNT_SIDES},
         msg=request.query_params.get("msg"),
         **shown,
     )
