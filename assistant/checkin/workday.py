@@ -15,12 +15,15 @@ _LIST_KEY = re.compile(r"^(feriados|pessoais)_\d{4}$")
 
 
 class Holidays:
-    def __init__(self, dates: dict[dt.date, str] | None = None):
+    def __init__(self, dates: dict[dt.date, str] | None = None, public: set[dt.date] | None = None):
         self.dates = dates or {}
+        # `feriados_AAAA` only: a personal day off doesn't close banks.
+        self.public = set(self.dates) if public is None else public
 
     @classmethod
     def from_frontmatter(cls, data: dict[str, Any]) -> Holidays:
         dates: dict[dt.date, str] = {}
+        public: set[dt.date] = set()
         for key, items in data.items():
             if not _LIST_KEY.match(str(key)) or not isinstance(items, list):
                 continue
@@ -32,10 +35,18 @@ class Holidays:
                 day = _to_date(item)
                 if day:
                     dates[day] = name
-        return cls(dates)
+                    if str(key).startswith("feriados"):
+                        public.add(day)
+        return cls(dates, public)
 
     def is_workday(self, day: dt.date) -> bool:
         return day.weekday() < 5 and day not in self.dates
+
+    def next_business_day(self, day: dt.date) -> dt.date:
+        """`day`, or the first day after it when banks open."""
+        while day.weekday() >= 5 or day in self.public:
+            day += dt.timedelta(days=1)
+        return day
 
     def name(self, day: dt.date) -> str | None:
         return self.dates.get(day)

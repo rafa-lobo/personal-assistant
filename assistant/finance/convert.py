@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -17,8 +18,9 @@ from .model import (
     FinanceError,
     add_months,
     bank_text,
+    billed_day,
     card_dates,
-    day_in_month,
+    closings_by_month,
 )
 
 BANK_TZ = ZoneInfo("America/Sao_Paulo")  # the banks' calendar, whatever the vault's time zone
@@ -74,6 +76,8 @@ def transaction(
     account: dict[str, Any],
     bills: dict[str, dict[str, Any]],
     own_documents: set[str],
+    stored_bills: dict[str, tuple[dt.date | None, dt.date]] | None = None,
+    business_day: Callable[[dt.date], dt.date] | None = None,
 ) -> Incoming:
     external = external_id(raw.get("id"))
     meta = raw.get("creditCardMetadata") or {}
@@ -112,14 +116,18 @@ def transaction(
     closing, cash, bill_id = None, None if card else posted, None
     if card:
         bill_id = external_id(meta["billId"]) if meta.get("billId") else None
-        if bill_id in bills:
-            bill = bills[bill_id]
-            cash = bank_date(bill.get("dueDate"))
-            if bill.get("billClosingDate"):
-                closing = bank_date(bill["billClosingDate"])
+        known = {**(stored_bills or {}), **{k: _bill_dates(b) for k, b in bills.items()}}
+        if bill_id in known:  # also one the bank no longer lists
+            closing, cash = known[bill_id]
         else:
-            billed = day_in_month(competence, day.day) if number else posted
-            closing, cash = card_dates(billed, account["closing_day"], account["due_day"])
+            closing, cash = card_dates(
+                billed_day(day, posted, competence, number),
+                account["closing_day"],
+                account["due_day"],
+                account["cycles"],
+                business_day=business_day,
+                closings=closings_by_month(known.values()),
+            )
 
     provider, operation = raw.get("providerId"), raw.get("operationType")
     # Some banks send a bill payment with the type of a purchase, as a credit.
@@ -150,6 +158,11 @@ def transaction(
         "status_banco": BANK_PENDING if raw.get("status") == "PENDING" else POSTED,
     }
     return Incoming(external, cells, sign * size, day, posted, bill_id)
+
+
+def _bill_dates(bill: dict[str, Any]) -> tuple[dt.date | None, dt.date]:
+    closing = bill.get("billClosingDate")
+    return bank_date(closing) if closing else None, bank_date(bill.get("dueDate"))
 
 
 def bill_facts(bill: dict[str, Any]) -> dict[str, str]:

@@ -16,6 +16,7 @@ from .model import (
     PENDING,
     SLUG,
     FinanceError,
+    account_history,
     parse_date,
     transaction_problem,
 )
@@ -61,26 +62,31 @@ def make_note_handlers(runtime: Runtime):
             errors.append(f"conta: id repetido ({account_id})")
         if errors:
             return errors
+        history = account_history(fm)
         conn.execute(
             "INSERT OR REPLACE INTO finance_accounts"
             " (path, id, name, kind, space, closing_day, due_day, active,"
-            " institution, initials, color)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " institution, initials, color, cycles, spaces, history_error)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 path,
                 account_id,
                 str(fm.get("nome") or account_id),
                 fm["tipo_conta"],
-                str(fm.get("espaco") or DEFAULT_SPACE),
+                history["space"],
                 fm.get("fechamento"),
                 fm.get("vencimento"),
                 int(fm.get("ativa") is not False),
                 str(fm.get("instituicao") or "")[:60] or None,
                 str(fm.get("sigla") or "")[:2].upper() or None,
                 _one_of(fm.get("cor"), looks.COLORS),
+                json.dumps(history["cycles"]),
+                json.dumps(history["spaces"]),
+                history["history_error"],
             ),
         )
-        return []
+        # A bad list is reported and left unused. It must not cost the account.
+        return [f"conta: {history['history_error']}"] if history["history_error"] else []
 
     def categories(conn: sqlite3.Connection, path: str, fm: dict) -> list[str]:
         if not within(path, runtime.config.folder("financas")):
@@ -151,10 +157,15 @@ def _transaction(conn, path: str, row: dict[str, str]) -> str | None:
         "SELECT 1 FROM finance_transactions WHERE id = ? AND path != ?", (row["id"], path)
     ).fetchone():
         return "id também existe em outro arquivo"
+    override = row.get("espaco_editado") or None
+    warning = None
+    if override and not SLUG.fullmatch(override):
+        override, warning = None, "espaco_editado inválido: vale o espaço da conta"
     conn.execute(
         "INSERT INTO finance_transactions (path, id, account, source, external_id, batch, date,"
         " competence, cash_date, cents, description, category, state, bank_status, space, parent,"
-        " version, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " version, data, space_override)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             path,
             row["id"],
@@ -174,9 +185,10 @@ def _transaction(conn, path: str, row: dict[str, str]) -> str | None:
             row.get("parte_de") or None,
             row_version(row),
             json.dumps(row, ensure_ascii=False),
+            override,
         ),
     )
-    return None
+    return warning
 
 
 def _balance(conn, path: str, row: dict[str, str]) -> str | None:

@@ -3,7 +3,7 @@
 <ul class="rows">
   <li>
     <a class="line-row" href="/financas?mes={{ month }}">
-      <span class="line-main">Despesas em {{ month_name }}
+      <span class="line-main">Despesas em {{ month_name }}{% if totals.spaces | length > 1 %}, {{ totals.space | espaco | lower }}{% endif %}
         <small class="under">
           {%- if not totals.count %}nenhum lançamento no mês
           {%- else %}{{ totals.reviewed_percent }}% revisado

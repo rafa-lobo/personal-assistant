@@ -54,9 +54,15 @@ COLUMNS = (
     "descricao_editada_por",
     # relations
     "espaco",
+    "espaco_editado",
+    "espaco_editado_por",
+    "espaco_aprovacao",
     "vinculo",
     "recorrencia",
     "parte_de",
+    "desfeita_por",
+    "desfeita_em",
+    "desfeita_aprovacao",
 )
 
 

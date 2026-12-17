@@ -18,8 +18,10 @@ from ..finance import looks, money, suggest
 from ..finance.model import (
     ACCOUNT_KINDS,
     ACCOUNT_SIDES,
+    DEFAULT_SPACE,
     DOUBT,
     NATURES,
+    REMOVED,
     STATES,
     SUGGESTED,
     FinanceError,
@@ -72,7 +74,12 @@ def month_label(month: str) -> str:
     return f"{MONTHS[int(month[5:7]) - 1].capitalize()} {month[:4]}"
 
 
+def space_label(space: str) -> str:
+    return space.replace("-", " ").capitalize()
+
+
 templates.env.filters["brl"] = money.brl
+templates.env.filters["espaco"] = space_label
 templates.env.filters["valor"] = amount
 templates.env.globals.update(
     month_label=month_label,
@@ -131,6 +138,14 @@ def day_number(value: str) -> int | None:
     return int(value)
 
 
+def month_url(svc, row: dict[str, Any]) -> str:
+    """The statement where a row is: its month, in its space."""
+    url = f"/financas?mes={row['competencia']}"
+    if row["espaco"] != svc.spaces()[0]:
+        url += f"&{urlencode({'espaco': row['espaco']})}"
+    return url
+
+
 def choices(svc) -> dict[str, Any]:
     categories = svc.categories()
     groups: dict[str, list] = {}
@@ -156,6 +171,7 @@ def overview(
     categoria: str = "",
     estado: str = "",
     q: str = "",
+    espaco: str = "",
     inicio: int = 0,
 ):
     page_user(request)
@@ -171,10 +187,11 @@ def overview(
             category=categoria or None,
             state=estado or None,
             text=q.strip() or None,
+            space=espaco or None,
             limit=PAGE_SIZE,
             offset=inicio,
         )
-        totals = svc.totals(month, conta or None, tipo or None)
+        totals = svc.totals(month, conta or None, tipo or None, space=rows["space"])
     except FinanceError as exc:
         return failed(request, exc)
     shown = choices(svc)
@@ -191,7 +208,14 @@ def overview(
         rows=rows,
         totals=totals,
         page_size=PAGE_SIZE,
-        filters={"tipo": tipo, "conta": conta, "categoria": categoria, "estado": estado, "q": q},
+        filters={
+            "espaco": espaco,
+            "tipo": tipo,
+            "conta": conta,
+            "categoria": categoria,
+            "estado": estado,
+            "q": q,
+        },
         sides={"": "Tudo", **ACCOUNT_SIDES},
         msg=request.query_params.get("msg"),
         **shown,
@@ -262,11 +286,7 @@ async def new_submit(request: Request):
         )
     except (FinanceError, StorageError) as exc:
         return _new_page(request, form, str(exc), 422)
-    return RedirectResponse(
-        f"/financas?mes={row['competencia']}&msg={quote('Lançamento criado')}",
-        status_code=303,
-        headers=NO_STORE,
-    )
+    return back(month_url(_svc(request), row), "Lançamento criado")
 
 
 def _detail_page(
@@ -280,16 +300,25 @@ def _detail_page(
     try:
         svc.require()
         row = svc.transaction(row_id)
+        parent = None
+        if row.get("parte_de") and row.get("versao_origem") and row.get("status_banco") != REMOVED:
+            parent = svc.transaction(row["parte_de"])
     except FinanceError as exc:
         return failed(request, exc, 404)
+    parts, spaces = svc.parts(row_id), svc.spaces()
     return page(
         request,
         "financas_item.html",
         status_code,
         row=row,
-        volta=local_list(volta) or f"/financas?mes={row['competencia']}",
+        volta=local_list(volta) or month_url(svc, row),
         amount=money.to_stored(abs(row["centavos"])).replace(".", ","),
-        split=svc.has_parts(row_id),
+        split=bool(parts),
+        parts=parts,
+        parent=parent,
+        today=svc.today(),
+        spaces=spaces,
+        space_options=list(dict.fromkeys([*spaces, DEFAULT_SPACE])),
         error=error,
         msg=request.query_params.get("msg"),
         **choices(svc),
@@ -305,7 +334,8 @@ def detail(request: Request, row_id: str, volta: str = ""):
 @router.post("/l/{row_id}", response_class=HTMLResponse)
 async def detail_submit(request: Request, row_id: str):
     page_user(request)
-    form = {k: str(v) for k, v in (await request.form()).items()}
+    submitted = await request.form()
+    form = {k: str(v) for k, v in submitted.items()}
     svc = _svc(request)
     version, action = form.get("versao"), form.get("acao")
     volta = local_list(form.get("volta"))
@@ -362,6 +392,21 @@ async def detail_submit(request: Request, row_id: str):
             ]
             await write(svc.split_transaction, transaction_id=row_id, parts=parts, version=version)
             return back(volta or "/financas", "Lançamento dividido")
+        elif action == "espaco":
+            message = "Espaço salvo"
+            await write(
+                svc.set_space,
+                transaction_id=row_id,
+                space=form.get("espaco", ""),
+                version=version,
+            )
+        elif action == "juntar":
+            message = "Divisão desfeita"
+            items = [{"id": row_id, "version": version or ""}]
+            for value in submitted.getlist("item"):
+                part, _, seen = str(value).partition("|")
+                items.append({"id": part, "version": seen})
+            await write(svc.undo_split, transaction_id=row_id, items=items)
         elif action == "remover":
             await write(svc.update_transaction, transaction_id=row_id, version=version, remove=True)
             return back(volta or "/financas", "Lançamento removido dos totais")
@@ -413,6 +458,12 @@ async def accounts_submit(request: Request):
             )
             return back("/financas/contas", "Saldo registrado")
         editing = form.get("conta") or None
+        if form.get("acao") in HISTORY_ACTIONS:
+            message, fields = _history_change(form)
+            await write(
+                svc.save_account, account_id=editing, version=form.get("versao") or None, **fields
+            )
+            return back("/financas/contas", message)
         await write(
             svc.save_account,
             account_id=editing,
@@ -425,10 +476,37 @@ async def accounts_submit(request: Request):
             institution=form.get("instituicao"),
             initials=form.get("sigla"),
             color=form.get("cor"),
+            version=form.get("versao") or None,
         )
     except (FinanceError, StorageError) as exc:
         return _accounts_page(request, str(exc), 422)
     return back("/financas/contas", "Conta salva")
+
+
+HISTORY_ACTIONS = ("ciclo", "tirar_ciclo", "espaco_desde", "tirar_espaco")
+
+
+def _history_change(form: dict[str, str]) -> tuple[str, dict[str, Any]]:
+    """(message, what to save) for one dated change of an account."""
+    action, since = form["acao"], form.get("desde", "").strip()
+    if not form.get("conta"):
+        raise FinanceError("escolha a conta")
+    if not since:
+        raise FinanceError("diga desde quando vale")
+    if action == "ciclo":
+        return "Ciclo salvo", {
+            "cycle_from": since,
+            "closing_day": day_number(form.get("fechamento", "")),
+            "due_day": day_number(form.get("vencimento", "")),
+        }
+    if action == "tirar_ciclo":
+        return "Ciclo removido", {"remove_cycle": since}
+    if action == "espaco_desde":
+        return "Espaço salvo", {
+            "space": form.get("espaco", "").strip().lower(),
+            "space_from": since,
+        }
+    return "Mudança de espaço removida", {"remove_space": since}
 
 
 def _categories_page(request: Request, error: str | None = None, status_code: int = 200):

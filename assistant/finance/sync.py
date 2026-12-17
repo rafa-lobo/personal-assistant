@@ -31,6 +31,7 @@ from .model import (
     FinanceError,
     bank_text,
     parse_date,
+    space_of,
 )
 from .pluggy import PluggyClient, PluggyError
 from .review import FinanceReview
@@ -401,8 +402,18 @@ class FinanceSync:
         raw_transactions = client.transactions(source)
         raw_bills = client.bills(source) if card else []
         bills = {convert.external_id(b.get("id")): b for b in raw_bills}
+        stored = self.finance.stored_bills(account["id"]) if card else {}
+        business_day = self.finance.runtime.holidays.next_business_day
         incoming = [
-            convert.transaction(raw, card=card, account=account, bills=bills, own_documents=own)
+            convert.transaction(
+                raw,
+                card=card,
+                account=account,
+                bills=bills,
+                own_documents=own,
+                stored_bills=stored,
+                business_day=business_day,
+            )
             for raw in raw_transactions
         ]
         if len({n.external_id for n in incoming}) != len(incoming):
@@ -446,7 +457,7 @@ class FinanceSync:
         rows, path_of, split = [], {}, set()
         for path, ledger in self._ledgers().items():
             for row in ledger.rows:
-                if row.get("parte_de"):
+                if row.get("parte_de") and row.get("status_banco") != REMOVED:
                     split.add(row["parte_de"])
                 if row.get("conta") != conta:
                     continue
@@ -488,7 +499,7 @@ class FinanceSync:
                 "origem": "pluggy",
                 # By purchase date: installments still to come of an old purchase are history.
                 "lote": HISTORY if new.day < history_before else "",
-                "espaco": account["space"],
+                "espaco": space_of(new.day.isoformat(), account["space"], account["spaces"]),
                 "estado": PENDING,
                 "alerta": "possivel_duplicata" if maybe_duplicate else "",
             }

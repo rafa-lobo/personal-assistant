@@ -63,6 +63,22 @@ def ai_decider(connection: str) -> str:
     return f"ia:{plain_text(connection, 60) or 'mcp'}"
 
 
+def account_for_ai(account: dict[str, Any]) -> dict[str, Any]:
+    out = dict(account)
+    cycles, changes = out.pop("cycles"), out.pop("spaces")
+    out["cycles"] = [
+        {"from": since, "closing_day": closing, "due_day": due}
+        for since, closing, due in cycles or ()
+    ]
+    out["space_changes"] = [{"from": since, "space": space} for since, space in changes or ()]
+    return out
+
+
+def owner_via(connection: str) -> str:
+    """The owner's decision as an AI reports it. Only valid with approval words."""
+    return f"usuario via {ai_decider(connection)}"
+
+
 def for_ai(row: dict[str, Any]) -> dict[str, Any]:
     """A transaction for an AI, with bank and free text marked as untrusted data."""
     out = {
@@ -73,6 +89,7 @@ def for_ai(row: dict[str, Any]) -> dict[str, Any]:
         "date": row["data"],
         "month": row["competencia"],
         "cash_date": row.get("data_caixa"),
+        "closing_date": row.get("fechamento"),
         "posted_date": row.get("data_banco"),
         "balance_after": row.get("saldo_apos"),
         "amount": money.to_stored(row["centavos"]),
@@ -86,7 +103,9 @@ def for_ai(row: dict[str, Any]) -> dict[str, Any]:
         "installment": row.get("parcela"),
         "installments": row.get("parcelas"),
         "space": row.get("espaco"),
+        "space_set_for_row": bool(row.get("espaco_editado")) or None,
         "part_of": row.get("parte_de"),
+        "part_of_version": row.get("versao_origem"),
         "flag": row.get("alerta"),
         "batch": row.get("lote"),
     }
@@ -108,7 +127,15 @@ FINANCE_RULES = [
     "Nothing is confirmed automatically. Rules and AIs suggest, the owner confirms.",
     "Amounts are signed strings in BRL: negative is money out, in every account type,"
     " so a card purchase is negative.",
-    "month is the month of the expense; cash_date is when it leaves the account.",
+    "month is the month of the expense; cash_date is when it leaves the account. On a card,"
+    " closing_date and cash_date follow the bank's bill, else the account's cycle of the month"
+    " it closes in, with a due date on the next business day.",
+    "A space (like pessoal or casal) has its own totals. Never add two spaces together. An"
+    " account may change space on a date, and one transaction may have its own space. Say"
+    " which space your numbers are of.",
+    "Changing an account's kind, space or cycles, a transaction's space, or undoing a split"
+    " is the owner's decision: show the exact change, wait for the answer in this conversation,"
+    " then pass the versions shown and the owner's words as approval.",
     "Suggest a category only when history or context supports it. When in doubt, ask.",
     "Transfers between own accounts, card bill payments, investment moves and loans received"
     " use a category of nature movimentacao: they are neither income nor spending.",
@@ -551,6 +578,7 @@ class VaultTools:
             "not_confirmed": sum(r["n"] for r in states if r["state"] != CONFIRMED),
             "review_queue": self.finance_review.counts(),
             "categories": self.finance.categories(),
+            "spaces": self.finance.spaces(),
             "context_notes": [r["path"] for r in notes],
         }
 
@@ -560,12 +588,16 @@ class VaultTools:
         out = []
         for account in self.finance.accounts(include_inactive=include_inactive):
             cents = account.pop("balance")
-            out.append({**account, "balance": None if cents is None else money.to_stored(cents)})
+            balance = None if cents is None else money.to_stored(cents)
+            out.append({**account_for_ai(account), "balance": balance})
         return {"accounts": out}
 
     @_finance
-    def save_account(self, *, actor: str, **fields: Any) -> dict[str, Any]:
-        return self.finance.save_account(who=ai_decider(actor), **fields)
+    def save_account(
+        self, *, actor: str, approval: str | None = None, **fields: Any
+    ) -> dict[str, Any]:
+        who = owner_via(actor) if approval else ai_decider(actor)
+        return account_for_ai(self.finance.save_account(who=who, approval=approval, **fields))
 
     @_finance
     def record_balance(self, *, actor: str, **fields: Any) -> dict[str, Any]:
@@ -587,7 +619,10 @@ class VaultTools:
         out["sum"] = money.to_stored(out.pop("soma"))
         if filters.get("month"):
             totals = self.finance.totals(
-                filters["month"], filters.get("account"), filters.get("account_kind")
+                filters["month"],
+                filters.get("account"),
+                filters.get("account_kind"),
+                space=page["space"],
             )
             cents = totals.pop("cents")
             totals["amounts"] = {k: money.to_stored(v) for k, v in cents.items()}
@@ -611,6 +646,22 @@ class VaultTools:
             transaction, parts, who=ai_decider(actor), version=version
         )
         return {"parts": [for_ai(row) for row in rows]}
+
+    @_finance
+    def set_transaction_space(
+        self, transaction: str, version: str, space: str, approval: str, *, actor: str
+    ) -> dict[str, Any]:
+        row = self.finance.set_space(
+            transaction, space, who=owner_via(actor), version=version, approval=approval
+        )
+        return for_ai(row)
+
+    @_finance
+    def undo_split(
+        self, transaction: str, items: list[dict[str, str]], approval: str, *, actor: str
+    ) -> dict[str, Any]:
+        row = self.finance.undo_split(transaction, items, who=owner_via(actor), approval=approval)
+        return for_ai(row)
 
     @_finance
     def finance_sync_status(self) -> dict[str, Any]:
@@ -670,14 +721,14 @@ class VaultTools:
     def confirm_transactions(
         self, items: list[dict[str, str]], approval: str, *, actor: str
     ) -> dict[str, Any]:
-        who = f"usuario via {ai_decider(actor)}"
+        who = owner_via(actor)
         return _reviewed(self.finance_review.approve(items, who=who, approval=approval))
 
     @_finance
     def undo_confirmation(
         self, items: list[dict[str, str]], approval: str, *, actor: str
     ) -> dict[str, Any]:
-        who = f"usuario via {ai_decider(actor)}"
+        who = owner_via(actor)
         return _reviewed(self.finance_review.undo(items, who=who, approval=approval))
 
 

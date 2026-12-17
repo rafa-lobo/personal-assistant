@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_financas.html" import category, category_options, category_select, flashes, payment_mark, picker with context %}
+{% from "_financas.html" import category, category_options, category_select, flashes, payment_mark, picker, transaction_item with context %}
 {% block title %}Lançamento · Assistente{% endblock %}
 {% macro hidden(action) %}
 <input type="hidden" name="versao" value="{{ row.versao }}"><input type="hidden" name="volta" value="{{ volta }}"><input type="hidden" name="acao" value="{{ action }}">
@@ -21,7 +21,7 @@
   <p class="hero-date">{{ full_day(row.data) }}</p>
   <p class="hero-state {% if row.estado == 'sugerida' %}suggested{% elif row.estado != 'confirmada' %}attention{% endif %}">{{ finance_states[row.estado] }}</p>
 </div>
-{% if row.status_banco == 'removido' %}<p class="flash warn">Removido: não entra nos totais.</p>{% endif %}
+{% if row.status_banco == 'removido' %}<p class="flash warn">{% if row.desfeita_por %}Parte de uma divisão desfeita{% else %}Removido{% endif %}: não entra nos totais.</p>{% endif %}
 {% if split %}<p class="flash warn">Dividido: as partes entram nos totais no lugar deste lançamento.</p>{% endif %}
 {% if row.alerta %}<p class="flash warn">{{ icon('triangle-alert', 's') }} {{ alerts.get(row.alerta, row.alerta) }}. Confira em <a href="/financas/revisar">Revisar</a>.</p>{% endif %}
 {% if row.pergunta %}<p class="ask wrap">{{ row.pergunta }}</p>{% endif %}
@@ -62,8 +62,29 @@
   {% if row.data_banco %}
   <div class="fact"><small>Lançado em</small><span class="fact-value">{{ full_day(row.data_banco) }}</span></div>
   {% endif %}
-  {% if row.data_caixa and row.data_caixa != row.data %}
-  <div class="fact"><small>{{ 'Fatura' if account.kind == 'cartao' else 'Sai da conta' }}</small><span class="fact-value">{% if account.kind == 'cartao' %}vence {% endif %}{{ full_day(row.data_caixa) | lower }}</span></div>
+  {% if account.kind == 'cartao' %}
+  <div class="fact"><small>Fatura</small><span class="fact-value">
+    {%- if row.fechamento %}fecha {{ day_label(row.fechamento, today) | lower }}<br>{% endif -%}
+    {%- if row.data_caixa %}vence {{ day_label(row.data_caixa, today) | lower }}{% else %}<span class="attention">vencimento desconhecido</span>{% endif -%}
+  </span></div>
+  {% elif row.data_caixa and row.data_caixa != row.data %}
+  <div class="fact"><small>Sai da conta</small><span class="fact-value">{{ full_day(row.data_caixa) | lower }}</span></div>
+  {% endif %}
+  {% if parent %}
+  <a class="fact fact-link" href="/financas/l/{{ parent.id }}?volta={{ volta | urlencode }}"><small>Parte de</small><span class="fact-value"><span class="amount">{{ parent.centavos | brl }}</span>, ver a divisão</span>{{ icon('chevron-right', 's') }}</a>
+  {% endif %}
+  {% if live and (spaces | length > 1 or row.espaco_editado) %}
+  <details class="fact-edit">
+    <summary class="fact"><small>Espaço</small><span class="fact-value">{{ row.espaco | espaco }}{% if row.espaco_editado %} <span class="muted small">só este lançamento</span>{% endif %}</span>{{ icon('pencil', 's') }}</summary>
+    <form method="post" action="{{ action }}" class="fact-form">
+      {{ hidden('espaco') }}
+      <select name="espaco" aria-label="Espaço">
+        <option value="">O da conta: {{ row.espaco_conta | espaco }}</option>
+        {% for s in space_options %}<option value="{{ s }}" {% if s == row.espaco_editado %}selected{% endif %}>{{ s | espaco }}</option>{% endfor %}
+      </select>
+      <button class="btn">Salvar espaço</button>
+    </form>
+  </details>
   {% endif %}
   <details class="fact-edit">
     <summary class="fact"><small>Nota</small><span class="fact-value {% if not row.nota %}muted{% endif %}">{{ row.nota or 'Adicionar' }}</span>{{ icon('pencil', 's') }}</summary>
@@ -74,6 +95,16 @@
     </form>
   </details>
 </div>
+
+{% if split and row.status_banco != 'removido' %}
+<h2 class="group-head">Partes</h2>
+<ul class="rows parts">{% for p in parts %}{{ transaction_item(p, volta) }}{% endfor %}</ul>
+<form method="post" action="{{ action }}" class="undo-split" onsubmit="return confirm('Desfazer a divisão? As partes saem dos totais e este lançamento volta.')">
+  {{ hidden('juntar') }}
+  {% for p in parts %}<input type="hidden" name="item" value="{{ p.id }}|{{ p.versao }}">{% endfor %}
+  <button class="btn">Desfazer divisão</button>
+</form>
+{% endif %}
 
 {% if live and row.estado == 'sugerida' and row.categoria in category_marks and not row.alerta %}
 <form method="post" action="{{ action }}" class="confirm">

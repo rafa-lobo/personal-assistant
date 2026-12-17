@@ -25,26 +25,15 @@ from .model import (
     FinanceError,
     plain_text,
 )
-from .service import LIVE, RULE, FinanceService, is_user, view
+from .service import IS_SPLIT, LIVE, RULE, FinanceService, decider, is_user, view
 
 log = logging.getLogger(__name__)
 
-VIA = "usuario via ia:"
 BATCH_MAX = 200
-QUESTION_MAX, APPROVAL_MAX = 200, 200
+QUESTION_MAX = 200
 LATEST_READ = 200  # enough rows for a few purchases, installments included
 
 Decide = Callable[[Ledger, dict[str, str], dict[str, str]], dict[str, str]]
-
-
-def decider(who: str, approval: str | None) -> str:
-    """The cell that records the approval, after checking that `who` may decide."""
-    if is_user(who):
-        return ""
-    words = plain_text(approval, APPROVAL_MAX)
-    if who.startswith(VIA) and len(words) >= 2:
-        return words
-    raise FinanceError("só o dono confirma: no app, ou aprovando na conversa com a IA")
 
 
 def check_counts(ledger: Ledger, row: dict[str, str]) -> None:
@@ -96,7 +85,7 @@ class FinanceReview:
             " ORDER BY t.date DESC, t.id",
             (CONFIRMED, HISTORY),
         )
-        items = [view(r) for r in rows]
+        items = self.finance.views(rows)
         order = {SUGGESTED: 0, DOUBT: 1}
         items.sort(
             key=lambda r: (
@@ -125,7 +114,7 @@ class FinanceReview:
                 " ORDER BY t.date DESC, t.id LIMIT ?",
                 (today.isoformat(), LATEST_READ),
             )
-            found = purchases.purchases([view(r) for r in rows])
+            found = purchases.purchases(self.finance.views(rows))
         totals = self.finance.totals(f"{today:%Y-%m}")
         return {
             "totals": totals,
@@ -141,12 +130,11 @@ class FinanceReview:
             "SELECT t.* FROM finance_transactions t"
             " WHERE COALESCE(json_extract(t.data, '$.alerta'), '') != ''"
             " AND COALESCE(t.bank_status, '') != ?"
-            " AND (t.state = ? OR EXISTS"
-            " (SELECT 1 FROM finance_transactions c WHERE c.parent = t.id))"
+            f" AND (t.state = ? OR {IS_SPLIT})"
             " ORDER BY t.date DESC, t.id",
             (REMOVED, CONFIRMED),
         )
-        return [view(r) for r in rows]
+        return self.finance.views(rows)
 
     def recent(self, limit: int = 20) -> list[dict[str, Any]]:
         self.finance.require()
@@ -156,7 +144,7 @@ class FinanceReview:
             " ORDER BY json_extract(t.data, '$.decidido_em') DESC, t.id LIMIT ?",
             (CONFIRMED, limit),
         )
-        return [view(r) for r in rows]
+        return self.finance.views(rows)
 
     # ---- deciding ------------------------------------------------------------
 

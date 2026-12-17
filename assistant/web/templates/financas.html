@@ -6,6 +6,9 @@
 {{ top() }}
 {{ sections('') }}
 {{ flashes(msg, None) }}
+{% for a in accounts if a.history_error %}
+<p class="flash warn wrap" role="alert">{{ a.name }}: {{ a.history_error }}. Corrija a nota da conta no Obsidian.</p>
+{% endfor %}
 {% set keep %}{% for k, v in filters.items() if v %}&amp;{{ k }}={{ v | urlencode }}{% endfor %}{% endset %}
 <div class="month-nav">
   <a class="icon-btn" href="/financas?mes={{ prev_month }}{{ keep }}" aria-label="Mês anterior">{{ icon('chevron-left') }}</a>
@@ -13,13 +16,20 @@
   <a class="icon-btn" href="/financas?mes={{ next_month }}{{ keep }}" aria-label="Próximo mês">{{ icon('chevron-right') }}</a>
 </div>
 {# Switching drops the account, which is on one of the sides. The status links keep both. #}
+{% set in_space %}{% if filters.espaco %}&amp;espaco={{ filters.espaco | urlencode }}{% endif %}{% endset %}
 {% set searched %}{% for k in ('q', 'categoria', 'estado') if filters[k] %}&amp;{{ k }}={{ filters[k] | urlencode }}{% endfor %}{% endset %}
-{% set scope %}{% for k in ('tipo', 'conta') if filters[k] %}&amp;{{ k }}={{ filters[k] | urlencode }}{% endfor %}{% endset %}
+{% set scope %}{% for k in ('espaco', 'tipo', 'conta') if filters[k] %}&amp;{{ k }}={{ filters[k] | urlencode }}{% endfor %}{% endset %}
 <nav class="switch" aria-label="Conta ou crédito">
   {% for key, label in sides.items() %}
-  <a href="/financas?mes={{ month }}{% if key %}&amp;tipo={{ key }}{% endif %}{{ searched }}" {% if key == filters.tipo %}aria-current="page"{% endif %}>{{ label }}</a>
+  <a href="/financas?mes={{ month }}{{ in_space }}{% if key %}&amp;tipo={{ key }}{% endif %}{{ searched }}" {% if key == filters.tipo %}aria-current="page"{% endif %}>{{ label }}</a>
   {% endfor %}
 </nav>
+{% if rows.spaces | length > 1 %}
+<p class="space-line">
+  <span>Espaço <b>{{ rows.space | espaco }}</b></span>
+  {% for s in rows.spaces if s != rows.space %}<a href="/financas?mes={{ month }}&amp;espaco={{ s | urlencode }}{% if filters.tipo %}&amp;tipo={{ filters.tipo }}{% endif %}{{ searched }}">Ver {{ s | espaco }}</a>{% endfor %}
+</p>
+{% endif %}
 <dl class="summary">
   {% for key, label in (('receita', 'Receitas'), ('despesa', 'Despesas'), ('divida', 'Dívidas')) %}
   <div><dt>{{ label }}</dt><dd class="amount {% if totals.cents[key] > 0 %}ok-text{% endif %}">{{ totals.cents[key] | valor }}</dd></div>
@@ -38,6 +48,7 @@
 {% endif %}
 <form class="search-form" method="get" action="/financas" role="search">
   <input type="hidden" name="mes" value="{{ month }}">
+  {% if filters.espaco %}<input type="hidden" name="espaco" value="{{ filters.espaco }}">{% endif %}
   {% if filters.tipo %}<input type="hidden" name="tipo" value="{{ filters.tipo }}">{% endif %}
   <label class="search">{{ icon('search', 's') }}<input type="text" name="q" value="{{ filters.q }}" placeholder="Buscar" aria-label="Buscar" enterkeyhint="search"></label>
   <details class="filters" {% if filters.conta or filters.categoria or filters.estado %}open{% endif %}>
@@ -61,7 +72,7 @@
   </details>
 </form>
 {% if searched or filters.conta %}
-<p class="aside-line filtered"><span>Filtrado: {{ rows.total }}, soma <span class="amount">{{ rows.soma | valor }}</span></span><a href="/financas?mes={{ month }}{% if filters.tipo %}&amp;tipo={{ filters.tipo }}{% endif %}">Limpar</a></p>
+<p class="aside-line filtered"><span>Filtrado: {{ rows.total }}, soma <span class="amount">{{ rows.soma | valor }}</span></span><a href="/financas?mes={{ month }}{{ in_space }}{% if filters.tipo %}&amp;tipo={{ filters.tipo }}{% endif %}">Limpar</a></p>
 {% endif %}
 {% if groups %}
 <div class="col-titles" aria-hidden="true"><span>Descrição</span><span>Categoria</span><span>Pago com</span><span>Valor</span></div>

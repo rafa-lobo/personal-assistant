@@ -4,12 +4,17 @@
 {% block content %}
 {{ settings_head('contas') }}
 {{ flashes(msg, error) }}
+{% macro short_date(d) %}{{ d[8:10] }}/{{ d[5:7] }}/{{ d[:4] }}{% endmacro %}
+{% macro change(a, action) %}
+<input type="hidden" name="acao" value="{{ action }}"><input type="hidden" name="conta" value="{{ a.id }}"><input type="hidden" name="versao" value="{{ a.version }}">
+{% endmacro %}
 {% macro fields(a=None) %}
   <label class="field"><span>Nome</span><input type="text" name="nome" value="{{ a.name if a }}" required maxlength="60"></label>
   <label class="field"><span>Tipo</span>
     <select name="tipo">{% for k, v in kinds.items() %}<option value="{{ k }}" {% if a and a.kind == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
   </label>
-  <label class="field"><span>Espaço</span><input type="text" name="espaco" value="{{ a.space if a else 'pessoal' }}"></label>
+  <label class="field"><span>Espaço{% if a and a.spaces %} <small class="muted">(antes de {{ short_date(a.spaces[0][0]) }})</small>{% endif %}</span><input type="text" name="espaco" value="{{ a.space if a else 'pessoal' }}"></label>
+  {% if a and a.cycles %}<p class="muted small before">Os dias abaixo valem antes de {{ month_label(a.cycles[0][0]) | lower }}.</p>{% endif %}
   <div class="field-row">
     <label class="field"><span>Fecha no dia <small class="muted">(cartão)</small></span><input type="number" name="fechamento" min="1" max="31" value="{{ a.closing_day or '' if a }}"></label>
     <label class="field"><span>Vence no dia <small class="muted">(cartão)</small></span><input type="number" name="vencimento" min="1" max="31" value="{{ a.due_day or '' if a }}"></label>
@@ -24,11 +29,12 @@
 {% endmacro %}
 <div class="panel-grid">
 {% for a in accounts %}
-<section class="panel">
+<section class="panel account">
   <h2 class="section-title">{{ bank(a.id) }} {{ a.name }} <small class="muted">{{ kinds[a.kind] }}{% if not a.active %} · inativa{% endif %}</small></h2>
   {% if a.balance is not none %}
   <p class="amount">{{ a.balance | brl }} <small class="muted">{% if a.kind == 'cartao' %}limite usado, inclui parcelas futuras, {% endif %}em {{ a.balance_date[8:10] }}/{{ a.balance_date[5:7] }}/{{ a.balance_date[:4] }}</small></p>
   {% else %}<p class="muted">Sem saldo registrado.</p>{% endif %}
+  {% if a.history_error %}<p class="flash warn wrap" role="alert">{{ a.history_error }}. Corrija a nota da conta no Obsidian.</p>{% endif %}
   <details>
     <summary>Registrar saldo</summary>
     <form method="post" action="/financas/contas" class="stack gap-top">
@@ -41,10 +47,54 @@
   <details>
     <summary>Editar conta</summary>
     <form method="post" action="/financas/contas" class="stack gap-top">
-      <input type="hidden" name="conta" value="{{ a.id }}">
+      <input type="hidden" name="conta" value="{{ a.id }}"><input type="hidden" name="versao" value="{{ a.version }}">
       {{ fields(a) }}
       <label class="check"><input type="checkbox" name="ativa" value="sim" {% if a.active %}checked{% endif %}> Conta ativa</label>
       <button class="btn">Salvar</button>
+    </form>
+  </details>
+  {% if a.kind == 'cartao' %}
+  <details>
+    <summary>Ciclo da fatura</summary>
+    <ul class="periods">
+      {% if a.closing_day %}<li><span>{% if a.cycles %}Antes de {{ month_label(a.cycles[0][0]) | lower }}: fecha{% else %}Fecha{% endif %} dia {{ a.closing_day }}{% if a.due_day %}, vence dia {{ a.due_day }}{% endif %}</span></li>
+      {% elif not a.cycles %}<li><span class="attention">Sem ciclo: fechamento e vencimento desconhecidos</span></li>{% endif %}
+      {% for since, closing, due in a.cycles or [] %}
+      <li><span>Desde {{ month_label(since) | lower }}: fecha dia {{ closing }}, vence dia {{ due }}</span>
+        <form method="post" action="/financas/contas">{{ change(a, 'tirar_ciclo') }}<input type="hidden" name="desde" value="{{ since }}"><button class="btn" aria-label="Remover o ciclo de {{ month_label(since) | lower }}">Remover</button></form>
+      </li>
+      {% endfor %}
+    </ul>
+    <form method="post" action="/financas/contas" class="stack gap-top">
+      {{ change(a, 'ciclo') }}
+      <label class="field"><span>A partir da fatura que fecha em</span><input type="month" name="desde" required placeholder="AAAA-MM" pattern="[0-9]{4}-[0-9]{2}"></label>
+      <div class="field-row">
+        <label class="field"><span>Fecha no dia</span><input type="number" name="fechamento" min="1" max="31" required></label>
+        <label class="field"><span>Vence no dia</span><input type="number" name="vencimento" min="1" max="31" required></label>
+      </div>
+      <p class="muted small">Vencimento em fim de semana ou feriado passa para o próximo dia útil. As datas que o banco informa valem sempre.</p>
+      <button class="btn">Salvar ciclo</button>
+    </form>
+  </details>
+  {% endif %}
+  <details>
+    <summary>Espaço por data</summary>
+    <ul class="periods">
+      <li><span>{% if a.spaces %}Antes de {{ short_date(a.spaces[0][0]) }}: {% endif %}{{ a.space | espaco }}</span></li>
+      {% for since, space in a.spaces or [] %}
+      <li><span>Desde {{ short_date(since) }}: {{ space | espaco }}</span>
+        <form method="post" action="/financas/contas">{{ change(a, 'tirar_espaco') }}<input type="hidden" name="desde" value="{{ since }}"><button class="btn" aria-label="Remover a mudança de {{ short_date(since) }}">Remover</button></form>
+      </li>
+      {% endfor %}
+    </ul>
+    <form method="post" action="/financas/contas" class="stack gap-top">
+      {{ change(a, 'espaco_desde') }}
+      <div class="field-row">
+        <label class="field"><span>Espaço</span><input type="text" name="espaco" required autocapitalize="none" placeholder="casal"></label>
+        <label class="field"><span>A partir de</span><input type="date" name="desde" required></label>
+      </div>
+      <p class="muted small">Cada espaço tem seus totais. O que veio antes da data fica no espaço anterior.</p>
+      <button class="btn">Salvar espaço</button>
     </form>
   </details>
 </section>

@@ -15,11 +15,12 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from ..storage.base import AlreadyExists, NotFound, VersionConflict
-from ..vault.frontmatter import Document, FrontmatterError, parse_yaml
+from ..vault.frontmatter import Document, FrontmatterError, to_jsonable
 from ..vault.paths import finance_data
 from ..vault.service import Vault, safe_filename, unique_path
-from . import looks, money
+from . import looks, money, notes
 from .convert import OWN_ACCOUNT
+from .derived import Derived, account_shown
 from .ledger import COLUMNS, Ledger, LedgerError, render, row_version
 from .model import (
     ACCOUNT_KINDS,
@@ -36,26 +37,35 @@ from .model import (
     SUGGESTED,
     TRANSFER_TYPES,
     FinanceError,
-    card_dates,
+    account_history,
+    account_version,
+    cycle_month,
     fold,
     parse_date,
     parse_month,
     plain_text,
     slug,
+    space_of,
     transaction_problem,
 )
 
 USER, RULE = "usuario", "regra"
+VIA = "usuario via ia:"
+APPROVAL_MAX = 200
 NOTE_MAX = 500
 LIST_MAX = 500
 SEARCHED = ("descricao_editada", "descricao", "contraparte", "nota")
 _KEY = re.compile(r"[a-z0-9]{8,32}")
 
+# A row replaced by its split. Parts of an undone split stay, as removed.
+IS_SPLIT = (
+    "EXISTS (SELECT 1 FROM finance_transactions c"
+    " WHERE c.parent = t.id AND COALESCE(c.bank_status, '') != 'removido')"
+)
 # A row that counts: not removed, not replaced by its split, not part of a removed row.
 LIVE = (
     "COALESCE(t.bank_status, '') != 'removido'"
-    " AND NOT EXISTS (SELECT 1 FROM finance_transactions c"
-    " WHERE c.parent = t.id AND COALESCE(c.bank_status, '') != 'removido')"
+    f" AND NOT {IS_SPLIT}"
     " AND NOT EXISTS (SELECT 1 FROM finance_transactions p"
     " WHERE p.id = t.parent AND p.bank_status = 'removido')"
 )
@@ -72,6 +82,16 @@ def of_side(account_kind: str) -> str:
 def is_user(who: str) -> bool:
     """Exact match: a connection's name can't pass for the owner, as it comes after 'ia:'."""
     return who == USER
+
+
+def decider(who: str, approval: str | None) -> str:
+    """The cell that records the approval, after checking that `who` may decide."""
+    if is_user(who):
+        return ""
+    words = plain_text(approval, APPROVAL_MAX)
+    if who.startswith(VIA) and len(words) >= 2:
+        return words
+    raise FinanceError("só o dono decide: no app, ou aprovando na conversa com a IA")
 
 
 def audit_actor(who: str) -> str:
@@ -167,19 +187,19 @@ class FinanceService:
         where = "" if include_inactive else " WHERE a.active = 1"
         rows = self.db.query(
             "SELECT a.id, a.name, a.kind, a.space, a.closing_day, a.due_day, a.active,"
-            " a.institution, a.initials, a.color,"
+            " a.institution, a.initials, a.color, a.cycles, a.spaces, a.history_error,"
             " (SELECT b.cents FROM finance_balances b WHERE b.account = a.id"
             "  ORDER BY b.date DESC, b.rowid DESC LIMIT 1) AS balance,"
             " (SELECT MAX(b.date) FROM finance_balances b WHERE b.account = a.id) AS balance_date"
             f" FROM finance_accounts a{where} ORDER BY a.name"
         )
-        return [dict(r) for r in rows]
+        return [account_shown(r) for r in rows]
 
     def account(self, account_id: str) -> dict[str, Any]:
         row = self.db.query_one("SELECT * FROM finance_accounts WHERE id = ?", (account_id,))
         if row is None:
             raise FinanceError(f"conta não encontrada: {account_id}")
-        return dict(row)
+        return account_shown(row)
 
     def save_account(
         self,
@@ -195,10 +215,25 @@ class FinanceService:
         institution: str | None = None,
         initials: str | None = None,
         color: str | None = None,
+        cycle_from: str | None = None,
+        remove_cycle: str | None = None,
+        space_from: str | None = None,
+        remove_space: str | None = None,
+        version: str | None = None,
+        approval: str | None = None,
     ) -> dict[str, Any]:
         """Create (no id) or change (id) an account. None leaves a field as it is;
-        "" clears institution, initials or color."""
+        "" clears institution, initials or color.
+
+        With cycle_from (a month), closing_day and due_day are a cycle from the bill that
+        closes in it. With space_from (a date), space is from that day on. Without them
+        they are what applied before the first dated change.
+
+        Kind, space and cycles decide dates and totals of rows that exist: only the owner
+        changes them, or his approval words with the version that was shown."""
         self.require()
+        if approval:  # checked even when nothing needs it: it goes to the audit log as one
+            decider(who, approval)
         if color and color not in looks.COLORS:
             raise FinanceError("cor inválida: use " + ", ".join(looks.COLORS))
         if initials:
@@ -215,6 +250,28 @@ class FinanceService:
         if space is not None and not SLUG.fullmatch(space):
             raise FinanceError("espaço inválido: use letras minúsculas, números e hífen")
         name = plain_text(name, 60) if name is not None else None
+        edits: dict[str, tuple[str, dict[str, Any] | None]] = {}  # list -> (desde, entry)
+        if cycle_from:
+            if not (closing_day and due_day):
+                raise FinanceError("um ciclo precisa de fechamento e vencimento")
+            since = cycle_month(cycle_from)
+            entry = {"desde": since, "fechamento": closing_day, "vencimento": due_day}
+            edits["ciclos"] = (since, entry)
+            closing_day = due_day = None
+        elif remove_cycle:
+            edits["ciclos"] = (cycle_month(remove_cycle), None)
+        if space_from:
+            if not space:
+                raise FinanceError("diga qual espaço começa nesta data")
+            since = parse_date(space_from, "desde").isoformat()
+            edits["espacos"] = (since, {"espaco": space, "desde": since})
+            space = None
+        elif remove_space:
+            edits["espacos"] = (parse_date(remove_space, "desde").isoformat(), None)
+        if (cycle_from and remove_cycle) or (space_from and remove_space):
+            raise FinanceError("uma mudança datada por vez: salve ou remova")
+        if edits and not account_id:
+            raise FinanceError("crie a conta antes de datar ciclos e espaços")
         values = {
             "nome": name or None,
             "tipo_conta": kind,
@@ -234,12 +291,25 @@ class FinanceService:
                     doc = Document.parse(text)
                     try:
                         current = doc.data()
+                        before = account_history(to_jsonable(current))
+                        for key, value in values.items():
+                            # Clearing what isn't there must not add an empty key.
+                            if value is not None and (value != "" or current.get(key)):
+                                doc.set(key, value, current=current)
+                        for key, (since, entry) in edits.items():
+                            _put_dated(doc, key, since, entry)
+                        after = account_history(to_jsonable(doc.data()))
                     except FrontmatterError as exc:
                         raise FinanceError(f"{path}: {exc}") from None
-                    for key, value in values.items():
-                        # Clearing what isn't there must not add an empty key.
-                        if value is not None and (value != "" or current.get(key)):
-                            doc.set(key, value, current=current)
+                    if "ciclos" in edits:
+                        if after["kind"] != "cartao":
+                            raise FinanceError("só cartão tem ciclo de fatura")
+                        if after["cycles"] is None:
+                            raise FinanceError(after["history_error"])
+                    if "espacos" in edits and after["spaces"] is None:
+                        raise FinanceError(after["history_error"])
+                    if account_version(after) != account_version(before):
+                        self._decide_account(doc, current, before, who, version, approval)
                     return doc.render()
 
                 self.vault.update_text(
@@ -262,6 +332,21 @@ class FinanceService:
                     path, doc.render(), None, actor=audit_actor(who), action="finance_account"
                 )
         return self.account(account_id)
+
+    def _decide_account(self, doc, current, before, who, version, approval) -> None:
+        """Check who changes what decides dates and totals, and record it in the note."""
+        words = decider(who, approval)
+        if not version and not is_user(who):
+            raise FinanceError("mande a versão da conta que foi mostrada ao dono")
+        if version and version != account_version(before):
+            raise FinanceError("a conta mudou desde que foi exibida; confira de novo")
+        if not is_user(who) or "decidido_por" in current:
+            for key, value in (
+                ("decidido_por", who),
+                ("decidido_em", self.stamp()),
+                ("aprovacao", words),
+            ):
+                doc.set(key, value, current=current)
 
     def _free_account_id(self, base: str) -> str:
         candidate, n = base, 2
@@ -344,6 +429,61 @@ class FinanceService:
 
     # ---- transactions: reading -----------------------------------------------
 
+    def _derived(self) -> Derived:
+        return Derived(self.db, self.runtime.holidays)
+
+    def views(self, rows: Iterable[Any], derived: Derived | None = None) -> list[dict[str, Any]]:
+        """Rows as they are shown: with the space, card dates and split that apply today."""
+        derived = derived or self._derived()
+        out = []
+        for row in rows:
+            shown = view(row)
+            shown.update(derived.dates(row))
+            if closing := shown.get("fechamento"):
+                try:
+                    parse_date(closing)
+                except FinanceError:  # typed by hand, and nothing better is known
+                    shown["fechamento"] = ""
+            shown["espaco"] = derived.space(row)
+            shown["espaco_conta"] = derived.account_space(row)
+            shown["espaco_editado"] = row["space_override"] or ""
+            if parent := row["parent"] and derived.parents.get(row["parent"]):
+                shown["versao_origem"] = parent["version"]
+            out.append(shown)
+        return out
+
+    def stored_bills(self, account_id: str) -> dict[str, tuple[dt.date | None, dt.date]]:
+        """(closing, due) of each bill the bank ever gave for an account."""
+        bills = self._derived().bills.items()
+        return {bill: dates for (account, bill), dates in bills if account == account_id}
+
+    def spaces(self, derived: Derived | None = None) -> list[str]:
+        """Every space some row is or may be in. The first is the default view: no total
+        adds two of them."""
+        derived = derived or self._derived()
+        found = set()
+        for account in derived.accounts.values():
+            found.add(account["space"])
+            found.update(space for _, space in account["spaces"] or ())
+        for row in self.db.query(
+            "SELECT DISTINCT t.space_override AS space FROM finance_transactions t"
+            f" WHERE t.space_override IS NOT NULL AND {LIVE}"
+            " UNION SELECT DISTINCT t.space FROM finance_transactions t"
+            f" WHERE t.account NOT IN (SELECT id FROM finance_accounts) AND {LIVE}"
+        ):
+            found.add(row["space"])
+        return sorted(found, key=lambda space: (space != DEFAULT_SPACE, space)) or [DEFAULT_SPACE]
+
+    def _in_space(
+        self, rows: list, space: str | None, derived: Derived
+    ) -> tuple[list, str, list[str]]:
+        """(the rows of that space, the space, every space). None is the default one."""
+        spaces = self.spaces(derived)
+        if space and space not in spaces:
+            raise FinanceError("espaço desconhecido: use " + ", ".join(spaces))
+        wanted = space or spaces[0]
+        return [r for r in rows if derived.space(r) == wanted], wanted, spaces
+
     def _row(self, transaction_id: str):
         rows = self.db.query("SELECT * FROM finance_transactions WHERE id = ?", (transaction_id,))
         if not rows:
@@ -351,13 +491,21 @@ class FinanceService:
         return rows[0]
 
     def transaction(self, transaction_id: str) -> dict[str, Any]:
-        return view(self._row(transaction_id))
+        return self.views([self._row(transaction_id)])[0]
+
+    def _parts(self, transaction_id: str) -> list:
+        return self.db.query(
+            "SELECT * FROM finance_transactions"
+            " WHERE parent = ? AND COALESCE(bank_status, '') != ? ORDER BY rowid",
+            (transaction_id, REMOVED),
+        )
+
+    def parts(self, transaction_id: str) -> list[dict[str, Any]]:
+        """What replaces the row in totals. Not the parts of a split that was undone."""
+        return self.views(self._parts(transaction_id))
 
     def has_parts(self, transaction_id: str) -> bool:
-        row = self.db.query_one(
-            "SELECT 1 FROM finance_transactions WHERE parent = ?", (transaction_id,)
-        )
-        return row is not None
+        return bool(self._parts(transaction_id))
 
     def transactions(
         self,
@@ -368,11 +516,12 @@ class FinanceService:
         category: str | None = None,
         state: str | None = None,
         text: str | None = None,
+        space: str | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> dict[str, Any]:
-        """Rows that count, newest first. category="-" means without category.
-        account_kind is one of ACCOUNT_SIDES.
+        """Rows that count in one space, newest first. category="-" means without category.
+        account_kind is one of ACCOUNT_SIDES. space=None is the default one.
         `soma` adds up every row that matched, not only this page."""
         self.require()
         where, params = [LIVE], []
@@ -394,29 +543,35 @@ class FinanceService:
                 raise FinanceError("estado inválido: use " + ", ".join(STATES))
             where.append("t.state = ?")
             params.append(state)
-        sql = f"FROM finance_transactions t WHERE {' AND '.join(where)}"
-        order = "ORDER BY t.date DESC, t.id"
-        limit, offset = max(1, min(limit, LIST_MAX)), max(0, offset)
+        matched = self.db.query(
+            f"SELECT t.* FROM finance_transactions t WHERE {' AND '.join(where)}"
+            " ORDER BY t.date DESC, t.id",
+            tuple(params),
+        )
+        derived = self._derived()
+        found, space, spaces = self._in_space(matched, space, derived)
         if wanted := " ".join(fold(text).split()):
             # SQLite folds neither accents nor non-ASCII case, so the match happens here.
-            matched = self.db.query(f"SELECT t.* {sql} {order}", tuple(params))
-            found = [r for r in matched if wanted in _searchable(json.loads(r["data"]))]
-            total, cents = len(found), sum(r["cents"] for r in found)
-            rows = found[offset : offset + limit]
-        else:
-            counted = self.db.query_one(
-                f"SELECT COUNT(*) AS n, COALESCE(SUM(t.cents), 0) AS cents {sql}", tuple(params)
-            )
-            total, cents = counted["n"], counted["cents"]
-            rows = self.db.query(
-                f"SELECT t.* {sql} {order} LIMIT ? OFFSET ?", (*params, limit, offset)
-            )
-        return {"total": total, "offset": offset, "soma": cents, "items": [view(r) for r in rows]}
+            found = [r for r in found if wanted in _searchable(json.loads(r["data"]))]
+        limit, offset = max(1, min(limit, LIST_MAX)), max(0, offset)
+        return {
+            "total": len(found),
+            "offset": offset,
+            "soma": sum(r["cents"] for r in found),
+            "space": space,
+            "spaces": spaces,
+            "items": self.views(found[offset : offset + limit], derived),
+        }
 
     def totals(
-        self, month: str, account: str | None = None, account_kind: str | None = None
+        self,
+        month: str,
+        account: str | None = None,
+        account_kind: str | None = None,
+        *,
+        space: str | None = None,
     ) -> dict[str, Any]:
-        """Totals by nature. Rows without category are shown apart, never guessed."""
+        """One space's totals by nature. Rows without category are shown apart, never guessed."""
         self.require()
         params: list[Any] = [parse_month(month)]
         extra = ""
@@ -425,12 +580,13 @@ class FinanceService:
             params.append(account)
         if account_kind:
             extra += f" AND {of_side(account_kind)}"
-        rows = self.db.query(
-            "SELECT t.cents, t.state, t.category,"
+        every = self.db.query(
+            "SELECT t.*,"
             " (SELECT c.nature FROM finance_categories c WHERE c.id = t.category LIMIT 1) AS nature"
             f" FROM finance_transactions t WHERE {LIVE} AND t.competence = ?{extra}",
             tuple(params),
         )
+        rows, space, spaces = self._in_space(every, space, self._derived())
         out = dict.fromkeys((*NATURES, "sem_categoria_entradas", "sem_categoria_saidas"), 0)
         for row in rows:
             key = row["nature"] or (
@@ -440,6 +596,8 @@ class FinanceService:
         confirmed = sum(1 for r in rows if r["state"] == CONFIRMED)
         return {
             "month": month,
+            "space": space,
+            "spaces": spaces,
             "cents": out,
             "count": len(rows),
             "suggested": sum(1 for r in rows if r["state"] == SUGGESTED),
@@ -503,7 +661,8 @@ class FinanceService:
                 "moeda": "BRL",
                 "descricao": description,
                 "status_banco": POSTED,
-                "espaco": acc["space"],
+                # Read only when the account's note is gone. Not an override.
+                "espaco": space_of(day.isoformat(), acc["space"], acc["spaces"]),
                 "nota": plain_text(note, NOTE_MAX),
                 **self._dates(acc, day),
                 **(self.judgment(category, who) if category else {"estado": PENDING}),
@@ -520,7 +679,7 @@ class FinanceService:
     def _dates(self, account: dict[str, Any], day: dt.date) -> dict[str, str]:
         closing, cash = None, day
         if account["kind"] == "cartao":
-            closing, cash = card_dates(day, account["closing_day"], account["due_day"])
+            closing, cash = self._derived().estimate(account, day)
         return {
             "competencia": f"{day:%Y-%m}",
             "fechamento": closing.isoformat() if closing else "",
@@ -604,6 +763,45 @@ class FinanceService:
             self.edit_csv(indexed["path"], change, who=who, action="finance_update")
             return self.transaction(transaction_id)
 
+    def set_space(
+        self,
+        transaction_id: str,
+        space: str,
+        *,
+        who: str,
+        version: str | None = None,
+        approval: str | None = None,
+    ) -> dict[str, Any]:
+        """The space of one row, whatever its account's. "" goes back to the account's."""
+        self.require()
+        words = decider(who, approval)
+        if not version and not is_user(who):
+            raise FinanceError("mande a versão do lançamento que foi mostrada ao dono")
+        with self.lock:
+            indexed = self._row(transaction_id)
+            if indexed["bank_status"] == REMOVED:
+                raise FinanceError("lançamento removido")
+            if self.has_parts(transaction_id):
+                raise FinanceError("lançamento dividido: mude o espaço das partes")
+            if space:
+                known = {DEFAULT_SPACE, *self.spaces()}
+                if space not in known or not SLUG.fullmatch(space):
+                    raise FinanceError(
+                        "espaço desconhecido: crie o espaço numa conta antes de usar"
+                    )
+            changes = {
+                "espaco_editado": space,
+                "espaco_editado_por": who,
+                "espaco_aprovacao": words,
+            }
+
+            def change(ledger: Ledger) -> None:
+                self.fresh(ledger, transaction_id, version)
+                ledger.update(transaction_id, changes)
+
+            self.edit_csv(indexed["path"], change, who=who, action="finance_space")
+            return self.transaction(transaction_id)
+
     def fresh(self, ledger: Ledger, transaction_id: str, version: str | None) -> dict[str, str]:
         """The row as it is in the file now, refused if it isn't the version that was seen."""
         current = ledger.get(transaction_id)
@@ -669,6 +867,66 @@ class FinanceService:
 
             self.edit_csv(indexed["path"], change, who=who, action="finance_split")
             return [self.transaction(i) for i in ids]
+
+    def undo_split(
+        self,
+        transaction_id: str,
+        items: list[dict[str, str]],
+        *,
+        who: str,
+        approval: str | None = None,
+    ) -> dict[str, Any]:
+        """The row counts again and its parts stay in the file, as removed.
+
+        `items` are the row and every part, each with the version that was shown: all of
+        it is undone, or nothing is."""
+        self.require()
+        words = decider(who, approval)
+        if any(not i.get("id") or not i.get("version") for i in items):
+            raise FinanceError("cada lançamento precisa de id e versão")
+        seen = {i["id"]: i["version"] for i in items}
+        with self.lock:
+            indexed = self._row(transaction_id)
+            parts = self._parts(transaction_id)
+            if not parts:
+                raise FinanceError("este lançamento não está dividido")
+            if indexed["bank_status"] == REMOVED:
+                raise FinanceError("lançamento removido")
+            ids = {p["id"] for p in parts}
+            if len(seen) != len(items) or set(seen) != {transaction_id, *ids}:
+                raise FinanceError(
+                    f"envie o lançamento dividido e as {len(ids)} partes, com as versões"
+                )
+            if any(p["path"] != indexed["path"] for p in parts):
+                raise FinanceError("as partes estão em outro arquivo: junte-as no mesmo mês")
+            stamp = self.stamp()
+
+            def change(ledger: Ledger) -> None:
+                now = {
+                    r["id"]
+                    for r in ledger.rows
+                    if r.get("parte_de") == transaction_id and r.get("status_banco") != REMOVED
+                }
+                if now != ids:
+                    raise FinanceError("a divisão mudou desde que foi exibida; confira de novo")
+                rows = {row_id: self.fresh(ledger, row_id, v) for row_id, v in seen.items()}
+                for row_id in sorted(ids):
+                    ledger.update(
+                        row_id,
+                        {
+                            "status_banco": REMOVED,
+                            "desfeita_por": who,
+                            "desfeita_em": stamp,
+                            "desfeita_aprovacao": words,
+                        },
+                    )
+                parent = rows[transaction_id]
+                if parent.get("alerta") == "valor_alterado_dividido":
+                    changed = "valor_alterado" if parent.get("estado") == CONFIRMED else ""
+                    ledger.update(transaction_id, {"alerta": changed})
+
+            self.edit_csv(indexed["path"], change, who=who, action="finance_undo_split")
+            return self.transaction(transaction_id)
 
     # ---- balances ------------------------------------------------------------
 
@@ -740,8 +998,23 @@ def _amount(text: object, *, zero: bool = False) -> int:
     return cents
 
 
-def _flow(value: object) -> str:
-    return json.dumps(value, ensure_ascii=False)
+def _put_dated(doc: Document, key: str, since: str, entry: dict[str, Any] | None) -> None:
+    """Add, change or take out the entry of `ciclos` or `espacos` that starts at `since`."""
+    read = cycle_month if key == "ciclos" else lambda value: parse_date(value).isoformat()
+
+    def matches(item: object) -> bool:
+        try:
+            return isinstance(item, dict) and read(item.get("desde")) == since
+        except FinanceError:
+            return False
+
+    current = to_jsonable(doc.data()).get(key)
+    if current is not None and not isinstance(current, list):
+        raise FinanceError(f"'{key}' inválido: edite no Obsidian")
+    exists = any(matches(item) for item in current or ())
+    if entry is None and not exists:
+        raise FinanceError("não há mudança nessa data")
+    notes.edit_list(doc, key, matches, entry, adding=not exists)
 
 
 def _put_category(text: str, item: dict[str, Any], adding: bool) -> str:
@@ -751,42 +1024,6 @@ def _put_category(text: str, item: dict[str, Any], adding: bool) -> str:
         doc.data()
     except FrontmatterError as exc:
         raise FinanceError(f"Categorias: {exc}") from None
-    lines = doc.lines
-    start = next((i for i, ln in enumerate(lines) if ln.startswith("categorias:")), None)
-    if start is None:
-        doc.has_frontmatter = True
-        lines.append("categorias:")
-        start = len(lines) - 1
-    elif lines[start].split(":", 1)[1].strip() == "[]":
-        lines[start] = "categorias:"
-    elif lines[start].split(":", 1)[1].strip():
-        raise FinanceError("'categorias' em formato de uma linha: edite no Obsidian")
-    last, indent = start, "  "
-    for i in range(start + 1, len(lines)):
-        line = lines[i]
-        stripped = line.lstrip()
-        if line and line == stripped and not stripped.startswith(("-", "#")):
-            break  # the next key
-        if not stripped or stripped.startswith("#"):
-            continue
-        last = i
-        if not stripped.startswith("- "):
-            continue
-        indent = line[: len(line) - len(stripped)]
-        if adding or not stripped.startswith("- {"):
-            continue
-        try:
-            current = parse_yaml(stripped[2:])
-        except FrontmatterError:
-            continue
-        if isinstance(current, dict) and str(current.get("id")) == item["id"]:
-            merged = {**current, **item}
-            if merged != current:
-                body = ", ".join(f"{k}: {_flow(v)}" for k, v in merged.items())
-                lines[i] = f"{indent}- {{{body}}}"
-            return doc.render()
-    if not adding:
-        raise FinanceError("categoria escrita em várias linhas: edite no Obsidian")
-    body = ", ".join(f"{k}: {_flow(v)}" for k, v in item.items())
-    lines.insert(last + 1, f"{indent}- {{{body}}}")
+    same = item["id"]
+    notes.edit_list(doc, "categorias", lambda c: str(c.get("id")) == same, item, adding=adding)
     return doc.render()
