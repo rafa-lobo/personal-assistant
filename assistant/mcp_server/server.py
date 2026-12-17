@@ -262,7 +262,9 @@ class AssistantMCP:
 
         @tool(annotations=READ)
         async def habits_summary(weeks: int = 4) -> dict[str, Any]:
-            """Streaks, completion rates and scale averages over the last `weeks` weeks."""
+            """Streaks, completion rates and scale averages over the last `weeks` weeks.
+            last_7_days has each habit's last 7 days, today included, oldest first. state:
+            feito, nao_feito or sem_dado (no record, which is not a miss)."""
             return await run(t.habits_summary, weeks)
 
         @tool(annotations=READ)

@@ -5,6 +5,7 @@ A personal assistant that runs as a PWA on your phone and uses a markdown vault
 
 - **Daily check-ins** by touch, with forms generated from a JSON schema in the vault.
 - **Habit dashboards**: streaks, 8-week maps, 30-day trends.
+- **Hoje**: check-ins, tasks, a preview of finances and the last 7 days of up to 5 habits.
 - **Tasks and nagging reminders** with web push (one-off, recurring, waiting-for).
 - **OneDrive** storage and Microsoft sign-in (the vault stays editable in Obsidian).
 - *(in progress)* An **MCP server** so AI assistants (Claude, Codex…) can read and
@@ -121,6 +122,9 @@ Files live in `pastas.financas` (default `2. Areas/Finanças Pessoais`):
 - The statement switches between Tudo, Conta and Crédito (cards), and its totals follow.
   `list_transactions` takes the same filter as `account_kind` (`conta` or `credito`).
 - With finance on, the Finanças tab replaces Hábitos, which moves to Mais.
+- Hoje shows the month's expenses (and what still has no category) and up to 3 purchases
+  waiting for review, or the latest 3 when none is. It loads them from `/financas/resumo`
+  after it opens, so they are never in the offline copy of Hoje.
 
 #### Review
 

@@ -1,0 +1,27 @@
+{# Hoje's finance preview. A fragment: never put it inside the page, which is kept offline. #}
+{% from "_financas.html" import transaction_item with context %}
+<ul class="rows">
+  <li>
+    <a class="line-row" href="/financas?mes={{ month }}">
+      <span class="line-main">Despesas em {{ month_name }}
+        <small class="under">
+          {%- if not totals.count %}nenhum lançamento no mês
+          {%- else %}{{ totals.reviewed_percent }}% revisado
+          {%- if totals.cents.sem_categoria_saidas %} · mais <span class="amount">{{ totals.cents.sem_categoria_saidas | valor }}</span> sem categoria{% endif %}
+          {%- endif %}</small>
+      </span>
+      <span class="line-amount amount">{{ totals.cents.despesa | valor }}</span>
+    </a>
+  </li>
+  {# The next bill goes here (stage 5c). #}
+  {% set volta = '/financas/revisar' if waiting else '/financas' %}
+  {% for p in shown %}{{ transaction_item(p.row, volta, p=p) }}{% endfor %}
+  <li>
+    <a class="line-row" href="/financas/revisar">
+      {% if waiting %}<span class="line-main suggested">Revisar {{ waiting }} {{ 'lançamento' if waiting == 1 else 'lançamentos' }}</span>
+      {% elif flags %}<span class="line-main attention">Conferir {{ flags }} {{ 'alerta' if flags == 1 else 'alertas' }}</span>
+      {% else %}<span class="line-main muted">Nada novo para revisar</span>{% endif %}
+      {{ icon('chevron-right', 's') }}
+    </a>
+  </li>
+</ul>

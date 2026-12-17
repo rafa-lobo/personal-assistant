@@ -41,6 +41,7 @@ templates.env.filters["tojson_attr"] = lambda v: json.dumps(v, ensure_ascii=Fals
 router = APIRouter()
 # Nothing personal stays in the browser's own cache, which logout cannot clear.
 NO_STORE = {"Cache-Control": "no-store"}
+HABITS_ON_TODAY = 5
 
 
 class SetupRequired(Exception):
@@ -163,6 +164,8 @@ def today_page(request: Request):
                         "complete": complete,
                     }
                 )
+    tracked = habit_stats.tracked(svc.runtime.config.habits)[:HABITS_ON_TODAY]
+    data = habit_stats.load_checkins(request.app.state.db) if tracked else {}
     tasks = request.app.state.tasks
     response = render(
         request,
@@ -172,6 +175,8 @@ def today_page(request: Request):
         overdue=tasks.list("overdue"),
         due_today=tasks.list("today"),
         waiting=tasks.list("waiting"),
+        habits=[habit_stats.habit_stats(h, data, today) for h in tracked],
+        states={"done": DONE, "missed": MISSED, "no_data": NO_DATA},
         saved=request.query_params.get("salvo"),
         schema_ok=schema is not None,
         first_sync=request.app.state.services.first_sync_running,
@@ -243,9 +248,7 @@ def habits_page(request: Request):
         {f.name: k for k in schema.kind_names for f in schema.kind(k).fields} if schema else {}
     )
     habits = []
-    for h in runtime.config.habits:
-        if not isinstance(h, dict) or "campo" not in h:
-            continue
+    for h in habit_stats.tracked(runtime.config.habits):
         st = habit_stats.habit_stats(h, data, today)
         grid = charts.habit_grid(st, today, field_kind.get(h["campo"]))
         habits.append({"stats": st, "grid": grid})

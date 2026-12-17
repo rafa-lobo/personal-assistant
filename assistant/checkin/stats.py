@@ -10,6 +10,7 @@ from typing import Any
 from .daily import COMPLETE
 
 DONE, MISSED, NO_DATA, FUTURE = "feito", "nao_feito", "sem_dado", "futuro"
+RECENT_DAYS = 7
 
 
 @dataclass
@@ -20,6 +21,7 @@ class HabitStats:
     best_streak: int
     done_4w: int
     answered_4w: int
+    last_days: list[dict[str, Any]]  # the last RECENT_DAYS, oldest first
     grid: list[list[dict[str, Any]]]  # 7 rows (Mon..Sun) x N week columns
 
     @property
@@ -55,6 +57,11 @@ def load_checkins(db) -> dict[dt.date, dict[str, Any]]:
             continue
         out[day] = {"fields": json.loads(row["fields"]), "statuses": json.loads(row["statuses"])}
     return out
+
+
+def tracked(habits: list[Any]) -> list[dict[str, Any]]:
+    """The configured habits that can be read: each needs a `campo`."""
+    return [h for h in habits if isinstance(h, dict) and "campo" in h]
 
 
 def habit_state(habit: dict[str, Any], fields: dict[str, Any] | None) -> str:
@@ -115,6 +122,8 @@ def habit_stats(
             answered += 1
             done += s == DONE
 
+    recent = [today - dt.timedelta(days=i) for i in range(RECENT_DAYS - 1, -1, -1)]
+
     # Grid: columns are weeks (oldest first), rows Monday..Sunday; last column holds today.
     last_monday = today - dt.timedelta(days=today.weekday())
     first_monday = last_monday - dt.timedelta(weeks=weeks - 1)
@@ -133,6 +142,7 @@ def habit_stats(
         best_streak=best,
         done_4w=done,
         answered_4w=answered,
+        last_days=[{"date": d, "state": state(d)} for d in recent],
         grid=grid,
     )
 

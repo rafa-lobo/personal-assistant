@@ -16,7 +16,7 @@
   <h1>Finanças</h1>
   <div class="head-actions">
     <a class="icon-btn settings-link" href="/financas/contas" aria-label="Configurar finanças">{{ icon('settings') }}</a>
-    <a class="btn primary new-txn" href="/financas/nova" aria-label="Novo lançamento">{{ icon('plus') }}<span class="wide-only">Novo lançamento</span></a>
+    <a class="btn primary add-btn" href="/financas/nova" aria-label="Novo lançamento">{{ icon('plus') }}<span class="wide-only">Novo lançamento</span></a>
   </div>
 </header>
 {% endmacro %}
@@ -82,11 +82,16 @@
 {% endif %}
 {% endmacro %}
 
-{% macro transaction_item(r, volta, earlier=false) %}
+{% macro installments(r, p=None) -%}
+{% if p and p.count > 1 %} <small>{{ p.count }}x {{ p.each }}{% if p.count | string != r.parcelas %} de {{ r.parcelas }}{% endif %}</small>
+{%- elif r.parcelas %} <small>{{ r.parcela }}/{{ r.parcelas }}</small>{% endif %}
+{%- endmacro %}
+
+{% macro transaction_item(r, volta, earlier=false, p=None) %}
 <li id="l-{{ r.id }}">
   <a class="txn {% if not r.categoria or r.estado == 'duvida' or r.alerta %}needs{% endif %}" href="/financas/l/{{ r.id }}?volta={{ volta | urlencode }}">
-    <span class="txn-title">{{ r.titulo or 'Sem descrição' }}{% if r.parcelas %} <small>{{ r.parcela }}/{{ r.parcelas }}</small>{% endif %}{% if earlier %} <small>de {{ r.data[8:10] }}/{{ r.data[5:7] }}</small>{% endif %}</span>
-    <span class="txn-amount amount {% if r.centavos > 0 %}ok-text{% endif %}">{{ r.centavos | valor }}</span>
+    <span class="txn-title">{{ r.titulo or 'Sem descrição' }}{{ installments(r, p) }}{% if earlier %} <small>de {{ r.data[8:10] }}/{{ r.data[5:7] }}</small>{% endif %}</span>
+    <span class="txn-amount amount {% if r.centavos > 0 %}ok-text{% endif %}">{{ (p.cents if p else r.centavos) | valor }}</span>
     {{ category(r) }}
     {{ origin(r) }}
     {{ notes(r) }}

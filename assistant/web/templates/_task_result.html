@@ -1,4 +1,4 @@
 <li class="task result {% if ok %}ok{% else %}error{% endif %}" id="task-{{ task_id }}">
-  <span>{{ message }}</span>
+  <span>{% if ok %}{{ icon('check', 's') }} {% endif %}{{ message }}</span>
   <a href="/t/{{ task_id }}">ver tarefa</a>
 </li>

@@ -46,8 +46,8 @@ FILTERS = {
     "feitas": ("Feitas", ["done"]),
 }
 ACTION_MESSAGES = {
-    "done": "Concluída ✓",
-    "resolved": "Resolvida ✓",
+    "done": "Concluída",
+    "resolved": "Resolvida",
     "snooze1h": "Adiada 1 hora",
     "tomorrow": "Adiada para amanhã",
     "still_waiting": "Contagem reiniciada",
@@ -279,7 +279,7 @@ async def task_action(request: Request, task_id: str):
             message = "Cancelada"
         elif action == "complete":
             svc.complete(task_id, form.get("note") or None, actor="app")
-            message = "Concluída ✓"
+            message = "Concluída"
         else:
             svc.apply_action(task_id, action, actor="app")
             message = ACTION_MESSAGES.get(action, "Feito")

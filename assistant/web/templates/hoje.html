@@ -1,13 +1,13 @@
 {% extends "base.html" %}
-{% from "_tasks.html" import task_item %}
+{% from "_tasks.html" import add_task, task_item %}
 {% block title %}Hoje · Assistente{% endblock %}
 {% block content %}
 <header class="head head-row">
   <div>
     <h1>Hoje</h1>
-    <p class="muted">{{ long_date(today) }}</p>
+    <p class="muted head-date">{{ long_date(today) }}</p>
   </div>
-  <a class="fab" href="/tarefas/nova" aria-label="Nova tarefa"><span class="fab-plus" aria-hidden="true">+</span><span class="fab-label">Nova tarefa</span></a>
+  {{ add_task() }}
 </header>
 {% if connection_problem %}
 <p class="flash warn">{{ connection_problem }} <a href="/auth/login">Entrar de novo</a></p>
@@ -16,46 +16,83 @@
 <p class="flash ok">Baixando o vault do OneDrive… os dados aparecem em instantes. <a href="/">Atualizar</a></p>
 {% endif %}
 {% if problem_count %}
-<p class="flash warn"><a href="/atencao">⚠️ {{ problem_count }} {{ "item precisa" if problem_count == 1 else "itens precisam" }} de atenção</a></p>
+<a class="flash warn flash-line" href="/atencao">{{ icon('triangle-alert', 's') }}{{ problem_count }} {{ "item precisa" if problem_count == 1 else "itens precisam" }} de atenção</a>
 {% endif %}
-{% if saved %}<p class="flash ok">Check-in salvo. ✨</p>{% endif %}
+{% if saved %}<p class="flash ok flash-line">{{ icon('check', 's') }}Check-in salvo.</p>{% endif %}
 {% if not schema_ok %}
 <p class="flash warn">O schema do check-in não pôde ser lido. Veja <a href="/atencao">Atenção</a>.</p>
 {% endif %}
-<section class="block">
-  <div class="row-links">
-    <h2 class="section-title">Check-ins</h2>
-    {% if finance_on %}<a class="small" href="/habitos">Ver hábitos →</a>{% endif %}
-  </div>
-  <ul class="cards">
+<div class="today">
+<div>
+<section id="hoje-checkins">
+  <div class="today-head"><h2>Check-ins</h2></div>
+  <ul class="rows">
     {% for c in cards %}
     <li>
-      <a class="card {% if c.complete %}done{% endif %}" href="/checkin?d={{ c.day.isoformat() }}&t={{ c.kind }}">
-        <span class="card-title">{{ c.title }}</span>
-        <span class="card-sub">{{ c.day_label }} · {% if c.complete %}feito ✓{% else %}pendente{% endif %}</span>
+      <a class="line-row" href="/checkin?d={{ c.day.isoformat() }}&t={{ c.kind }}">
+        <span class="line-main">{{ c.title }}{% if c.day != today %} <small>{{ c.day_label }}</small>{% endif %}</span>
+        {% if c.complete %}<span class="line-state ok-text">{{ icon('check', 's') }}feito</span>
+        {% else %}<span class="line-state muted">pendente</span>{% endif %}
       </a>
     </li>
     {% endfor %}
   </ul>
 </section>
 
+<div id="hoje-tarefas">
 {% if overdue %}
-<section class="block">
-  <h2 class="section-title">Atrasadas</h2>
+<section>
+  <div class="today-head"><h2>Atrasadas</h2></div>
   <ul class="tasks">{% for t in overdue %}{{ task_item(t, today) }}{% endfor %}</ul>
 </section>
 {% endif %}
-
-<section class="block">
-  <h2 class="section-title">Tarefas de hoje</h2>
+<section>
+  <div class="today-head"><h2>Tarefas de hoje</h2></div>
   {% if due_today %}
   <ul class="tasks">{% for t in due_today %}{{ task_item(t, today) }}{% endfor %}</ul>
   {% else %}
-  <p class="muted">Nada marcado para hoje.</p>
+  <p class="muted today-empty">Nada marcado para hoje.</p>
   {% endif %}
 </section>
-
 {% if waiting %}
-<p class="row-links block"><a href="/tarefas?f=aguardando">⏳ {{ waiting|length }} aguardando</a></p>
+<a class="waiting-link" href="/tarefas?f=aguardando">{{ icon('clock', 's') }}{{ waiting|length }} aguardando</a>
 {% endif %}
+</div>
+</div>
+
+<div>
+{% if finance_on %}
+<section id="hoje-financas">
+  <div class="today-head"><h2>Finanças</h2><a href="/financas">Ver tudo</a></div>
+  {# Loaded afterwards: this page is kept for offline use and must not hold amounts or descriptions. #}
+  <div class="preview" data-preview hx-get="/financas/resumo" hx-trigger="load" hx-request='{"timeout": 15000}' aria-live="polite">
+    <p class="preview-note loading">Carregando…</p>
+    <noscript><style>.loading { display: none; }</style><p class="preview-note">Veja o mês em Ver tudo.</p></noscript>
+  </div>
+</section>
+{% endif %}
+
+{% if habits %}
+<section id="hoje-habitos">
+  <div class="today-head"><h2>Hábitos</h2><a href="/habitos">Ver tudo</a></div>
+  <ul class="rows">
+    {% for h in habits %}
+    {% set done = h.last_days | selectattr('state', 'equalto', states.done) | list | length %}
+    {% set missed = h.last_days | selectattr('state', 'equalto', states.missed) | list | length %}
+    <li>
+      <a class="habit-row" href="/habitos">
+        <span class="line-main">{{ h.label }}
+          <small class="under">{% if not h.current_streak %}sem sequência{% elif h.current_streak == 1 %}1 dia seguido{% else %}{{ h.current_streak }} dias seguidos{% endif %}</small>
+        </span>
+        <span class="days" role="img" aria-label="Últimos {{ h.last_days | length }} dias: {{ done }} com o hábito feito, {{ missed }} sem, {{ h.last_days | length - done - missed }} sem registro">
+          {%- for day in h.last_days %}<i class="cell {{ day.state }}"></i>{% endfor -%}
+        </span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+</div>
+</div>
 {% endblock %}

@@ -11,7 +11,7 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 import anyio
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ..finance import looks, money, suggest
@@ -39,10 +39,11 @@ from .finance_view import (
     day_label,
     full_day,
     local_list,
+    purchase_shown,
     statement,
 )
-from .formatting import MONTHS
-from .routes import NO_STORE, page_user, render, templates
+from .formatting import MONTHS, MONTHS_LONG
+from .routes import NO_STORE, api_user, page_user, render, templates
 
 PAGE_SIZE = 500  # a whole month, so each day's total is whole
 QUEUE_SIZE = 100
@@ -195,6 +196,31 @@ def overview(
         msg=request.query_params.get("msg"),
         **shown,
     )
+
+
+@router.get("/resumo", response_class=HTMLResponse)
+def preview(request: Request):
+    """Hoje's finance preview, fetched after that page opens so it is never in the offline copy."""
+    try:
+        api_user(request)
+    except HTTPException as exc:
+        # Not a redirect: the login page would be put inside Hoje.
+        return Response(status_code=exc.status_code, headers=NO_STORE)
+    svc = _svc(request)
+    if not svc.enabled:
+        return Response(status_code=404, headers=NO_STORE)
+    found = request.app.state.services.finance_review.preview()
+    month = found["totals"]["month"]
+    ctx = {
+        "month": month,
+        "month_name": MONTHS_LONG[int(month[5:7]) - 1],
+        "totals": found["totals"],
+        "waiting": found["waiting"],
+        "flags": found["flags"],
+        "shown": [purchase_shown(p) for p in found["purchases"]],
+        **choices(svc),
+    }
+    return templates.TemplateResponse(request, "_financas_resumo.html", ctx, headers=NO_STORE)
 
 
 def _new_page(request: Request, form: dict, error: str | None = None, status_code: int = 200):
@@ -570,7 +596,7 @@ def _queue_groups(rows: list[dict[str, Any]], known: dict[str, Any]) -> list[dic
         else:
             # A row that doesn't say who was paid is never grouped with another.
             key = ("pending", suggest.merchant(row) or row["id"])
-        cents = sum(r["centavos"] for r in found)
+        shown = purchase_shown(found)
         group = groups.setdefault(
             key,
             {
@@ -581,14 +607,11 @@ def _queue_groups(rows: list[dict[str, Any]], known: dict[str, Any]) -> list[dic
                 "cents": 0,
             },
         )
-        group["cents"] += cents
+        group["cents"] += shown["cents"]
         category = row.get("categoria") or "" if key[0] != "pending" else ""
         group["purchases"].append(
             {
-                "row": row,
-                "count": len(found),
-                "cents": cents,
-                "each": amount(abs(row["centavos"])).lstrip("+"),
+                **shown,
                 "value": " ".join(f"{r['id']}|{r['versao']}|{category}" for r in found),
             }
         )

@@ -7,7 +7,7 @@
   <h1>{{ task.title }}</h1>
   <p class="muted">
     {{ due_label(task, today) }}
-    {% set rep = describe_repeat(task) %}{% if rep %} · 🔁 {{ rep }}{% endif %}
+    {% set rep = describe_repeat(task) %}{% if rep %} · {{ icon('repeat', 's') }} {{ rep }}{% endif %}
     {% set place = place_label(task) %}{% if place %} · {{ place }}{% endif %}
   </p>
 </header>

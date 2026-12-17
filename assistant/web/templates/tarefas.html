@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% from "_tasks.html" import task_item %}
+{% from "_tasks.html" import add_task, task_item %}
 {% block title %}Tarefas · Assistente{% endblock %}
 {% block content %}
 <header class="head head-row">
   <h1>Tarefas</h1>
-  <a class="fab" href="/tarefas/nova" aria-label="Nova tarefa"><span class="fab-plus" aria-hidden="true">+</span><span class="fab-label">Nova tarefa</span></a>
+  {{ add_task() }}
 </header>
 {% if msg %}<p class="flash ok">{{ msg }}</p>{% endif %}
 <nav class="chips" aria-label="Filtros">

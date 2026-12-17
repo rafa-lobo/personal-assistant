@@ -160,7 +160,7 @@ def test_navigation_has_three_tabs_and_more(logged_client):
     # The example vault has a broken note, so the badge and the Hoje warning show.
     assert 'class="badge"' in nav
     assert "de atenção" in html
-    assert 'class="fab"' in html
+    assert 'href="/tarefas/nova"' in html
     # Check-in pages highlight Hoje; Ajustes highlights the "Mais" button.
     checkin = logged_client.get("/checkin?d=2026-12-01&t=matinal").text
     assert '<a href="/" aria-current="page">' in checkin

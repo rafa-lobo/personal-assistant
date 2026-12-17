@@ -43,6 +43,23 @@
   document.addEventListener("scroll", hide, { passive: true });
 })();
 
+// The finance preview on Hoje is never kept offline, so it says why it is missing.
+(() => {
+  const fail = (event, text) => {
+    const box = event.detail?.elt?.closest?.("[data-preview]");
+    if (!box) return;
+    const note = document.createElement("p");
+    note.className = "preview-note";
+    note.textContent = text;
+    box.replaceChildren(note);
+  };
+  document.addEventListener("htmx:sendError", (e) => fail(e, "Sem conexão"));
+  document.addEventListener("htmx:timeout", (e) => fail(e, "Sem resposta. Abra de novo daqui a pouco."));
+  document.addEventListener("htmx:responseError", (e) =>
+    fail(e, e.detail.xhr.status === 401 ? "Sessão expirada. Entre de novo." : "Não foi possível carregar.")
+  );
+})();
+
 // The login page means no session: drop the pages kept for offline use. The worker does
 // it too, but it doesn't see every way that page is shown.
 if (document.querySelector("[data-clear-pages]") && "caches" in window) {

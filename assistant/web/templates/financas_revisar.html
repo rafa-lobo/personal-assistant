@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_financas.html" import category_select, flashes, notes, origin, picker, sections, top with context %}
+{% from "_financas.html" import category_select, flashes, installments, notes, origin, picker, sections, top with context %}
 {% block title %}Revisar · Assistente{% endblock %}
 {% macro hidden(action, p=None) %}
 <input type="hidden" name="acao" value="{{ action }}">
@@ -9,9 +9,7 @@
 {% endmacro %}
 {% macro facts(r, p=None) %}
 <a class="txn review-txn" href="/financas/l/{{ r.id }}?volta={{ here | urlencode }}">
-  <span class="txn-title">{{ r.titulo or 'Sem descrição' }}
-    {%- if p and p.count > 1 %} <small>{{ p.count }}x {{ p.each }}{% if p.count | string != r.parcelas %} de {{ r.parcelas }}{% endif %}</small>
-    {%- elif r.parcelas %} <small>{{ r.parcela }}/{{ r.parcelas }}</small>{% endif %}</span>
+  <span class="txn-title">{{ r.titulo or 'Sem descrição' }}{{ installments(r, p) }}</span>
   <span class="txn-amount amount {% if r.centavos > 0 %}ok-text{% endif %}">{{ (p.cents if p else r.centavos) | valor }}</span>
   <span class="txn-when">{{ day_label(r.data, today) }}</span>
   {{ origin(r) }}

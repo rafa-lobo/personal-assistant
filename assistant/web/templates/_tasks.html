@@ -1,11 +1,15 @@
 {# Task list item with one-tap actions (htmx). #}
+{% macro add_task() %}
+<a class="btn primary add-btn" href="/tarefas/nova" aria-label="Nova tarefa">{{ icon('plus') }}<span class="wide-only">Nova tarefa</span></a>
+{% endmacro %}
+
 {% macro task_item(t, today, actions=True) %}
 <li class="task {{ t.status }}" id="task-{{ t.id }}">
   <a class="task-main" href="/t/{{ t.id }}">
     <span class="task-title">{{ t.title }}</span>
     <span class="task-sub">
       {{ due_label(t, today) }}
-      {% set rep = describe_repeat(t) %}{% if rep %} · 🔁 {{ rep }}{% endif %}
+      {% set rep = describe_repeat(t) %}{% if rep %} · {{ icon('repeat', 's') }} {{ rep }}{% endif %}
       {% set place = place_label(t) %}{% if place %} · {{ place }}{% endif %}
     </span>
   </a>

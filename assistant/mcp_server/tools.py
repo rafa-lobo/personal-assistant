@@ -474,9 +474,7 @@ class VaultTools:
         today = self.checkins.today()
         days = [today - dt.timedelta(days=i) for i in range(weeks * 7)]
         habits = []
-        for h in self.runtime.config.habits:
-            if not isinstance(h, dict) or "campo" not in h:
-                continue
+        for h in habit_stats.tracked(self.runtime.config.habits):
             st = habit_stats.habit_stats(h, data, today)
             states = [habit_stats.habit_state(h, (data.get(d) or {}).get("fields")) for d in days]
             done = states.count(habit_stats.DONE)
@@ -485,6 +483,9 @@ class VaultTools:
                 {
                     "field": st.field,
                     "label": st.label,
+                    "last_7_days": [
+                        {"date": d["date"].isoformat(), "state": d["state"]} for d in st.last_days
+                    ],
                     "current_streak": st.current_streak,
                     "best_streak": st.best_streak,
                     "done": done,

@@ -67,6 +67,16 @@ def categories_shown(categories: list[dict[str, Any]]) -> dict[str, dict[str, st
     }
 
 
+def purchase_shown(found: list[dict[str, Any]]) -> dict[str, Any]:
+    """One purchase, which may be several installments."""
+    return {
+        "row": found[0],
+        "count": len(found),
+        "cents": sum(r["centavos"] for r in found),
+        "each": amount(abs(found[0]["centavos"])).lstrip("+"),
+    }
+
+
 def statement(
     page: dict[str, Any], month: str, categories: dict[str, dict[str, str]]
 ) -> list[dict[str, Any]]:

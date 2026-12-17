@@ -32,6 +32,7 @@ log = logging.getLogger(__name__)
 VIA = "usuario via ia:"
 BATCH_MAX = 200
 QUESTION_MAX, APPROVAL_MAX = 200, 200
+LATEST_READ = 200  # enough rows for a few purchases, installments included
 
 Decide = Callable[[Ledger, dict[str, str], dict[str, str]], dict[str, str]]
 
@@ -110,6 +111,28 @@ class FinanceReview:
     def to_review(self, *, history: bool = False) -> int:
         """How many decisions wait: a purchase in installments is one."""
         return len(purchases.purchases(self.open_rows(history=history)))
+
+    def preview(self, limit: int = 3) -> dict[str, Any]:
+        """For Hoje: the month's totals and the newest purchases waiting for a decision,
+        or the latest ones when none waits."""
+        today = self.finance.today()
+        waiting = purchases.purchases(self.open_rows())
+        if waiting:
+            found = sorted(waiting, key=lambda p: p[0]["data"], reverse=True)
+        else:
+            rows = self.db.query(
+                f"SELECT t.* FROM finance_transactions t WHERE {LIVE} AND t.date <= ?"
+                " ORDER BY t.date DESC, t.id LIMIT ?",
+                (today.isoformat(), LATEST_READ),
+            )
+            found = purchases.purchases([view(r) for r in rows])
+        totals = self.finance.totals(f"{today:%Y-%m}")
+        return {
+            "totals": totals,
+            "waiting": len(waiting),
+            "flags": len(self.flags()),
+            "purchases": found[:limit],
+        }
 
     def flags(self) -> list[dict[str, Any]]:
         """Warnings on rows that aren't in the queue: confirmed, or replaced by their parts."""
