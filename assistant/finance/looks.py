@@ -120,16 +120,20 @@ NATURE_ICONS = {
     "movimentacao": "arrow-left-right",
 }
 
-PAYMENTS = {  # key: icon, what a screen reader says
-    "credito": ("credit-card", "cartão de crédito"),
-    "pix": ("pix", "Pix"),
-    "boleto": ("barcode", "boleto ou convênio"),
-    "debito": ("wallet-cards", "cartão de débito"),
-    "transferencia": ("arrow-left-right", "transferência"),
-    "tarifa": ("percent", "tarifa, juros ou crédito"),
-    "aplicacao": ("piggy-bank", "aplicação"),
-    "dinheiro": ("banknote", "dinheiro"),
-    "conta": ("wallet", "conta"),
+# Four marks in all, so credit stands out: it is drawn as a filled card with the bank's
+# initial, and is the only mark in the bank's color. The others are sprite icons.
+CARD, BARCODE, PERCENT, ARROWS = "cartao", "barcode", "percent", "arrow-left-right"
+PAYMENTS = {  # key: mark, how it is called in words
+    "credito": (CARD, "cartão de crédito"),
+    "boleto": (BARCODE, "boleto ou convênio"),
+    "tarifa": (PERCENT, "tarifa, juros ou encargo"),
+    "pix": (ARROWS, "Pix"),
+    "debito": (ARROWS, "cartão de débito"),
+    "transferencia": (ARROWS, "transferência"),
+    "credito_liberado": (ARROWS, "crédito liberado"),
+    "aplicacao": (ARROWS, "aplicação"),
+    "dinheiro": (ARROWS, "dinheiro"),
+    "conta": (ARROWS, "conta"),
 }
 _PAYMENT_TYPES = {
     **dict.fromkeys(TRANSFER_TYPES, "transferencia"),
@@ -139,7 +143,7 @@ _PAYMENT_TYPES = {
     "BOLETO": "boleto",
     "CONVENIO_ARRECADACAO": "boleto",
     "CARTAO": "debito",
-    "OPERACAO_CREDITO": "tarifa",
+    "OPERACAO_CREDITO": "credito_liberado",
     "RESGATE_APLIC_FINANCEIRA": "aplicacao",
     "RENDIMENTO_APLIC_FINANCEIRA": "aplicacao",
     "SAQUE": "dinheiro",
@@ -150,7 +154,7 @@ _NOT_A_BANKS_NAME = frozenset(_GENERIC_NAMES.split())
 
 
 def payment(account_kind: str | None, bank_type: str | None) -> tuple[str, str]:
-    """(icon, label), from the account and the type the bank gave. Never a guess from text."""
+    """(mark, label), from the account and the type the bank gave. Never a guess from text."""
     code = bank_type or ""
     if account_kind == "cartao":
         key = "credito"

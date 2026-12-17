@@ -16,7 +16,7 @@
   </div>
   <div class="field-row">
     <label class="field"><span>Sigla <small class="muted">(1 ou 2)</small></span><input type="text" name="sigla" maxlength="2" value="{{ a.initials or '' if a }}" placeholder="{{ account_marks[a.id].initials if a }}"></label>
-    <label class="field"><span>Cor</span>
+    <label class="field"><span>Cor <small class="muted">(do cartão)</small></span>
       <select name="cor"><option value="">Automática</option>{% for k in colors %}<option value="{{ k }}" {% if a and a.color == k %}selected{% endif %}>{{ k | capitalize }}</option>{% endfor %}</select>
     </label>
   </div>

@@ -15,7 +15,7 @@
 <header class="head head-row">
   <h1>Finanças</h1>
   <div class="head-actions">
-    <a class="icon-btn settings-link" href="/financas/contas" aria-label="Configurar finanças">{{ icon('settings-2') }}</a>
+    <a class="icon-btn settings-link" href="/financas/contas" aria-label="Configurar finanças">{{ icon('settings') }}</a>
     <a class="btn primary new-txn" href="/financas/nova" aria-label="Novo lançamento">{{ icon('plus') }}<span class="wide-only">Novo lançamento</span></a>
   </div>
 </header>
@@ -31,22 +31,35 @@
 {% macro settings_head(current) %}
 <header class="back-row"><a class="icon-btn" href="/financas" aria-label="Voltar para Finanças">{{ icon('chevron-left') }}</a><h1>Configurar finanças</h1></header>
 <nav class="sections settings" aria-label="Configuração de finanças">
-  {% for key, name, label in (('contas', 'wallet-cards', 'Contas'), ('categorias', 'tags', 'Categorias'), ('conexoes', 'link', 'Conexões')) %}
+  {% for key, name, label in (('contas', 'landmark', 'Contas'), ('categorias', 'tags', 'Categorias'), ('conexoes', 'link', 'Conexões')) %}
   <a href="/financas/{{ key }}" {% if key == current %}aria-current="page"{% endif %}><span class="ico">{{ icon(name) }}</span>{{ label }}</a>
   {% endfor %}
 </nav>
 {% endmacro %}
 
+{# A card is the only filled mark, in the bank's color. An account is an outlined initial. #}
 {% macro bank(account_id) %}
 {% set a = account_marks.get(account_id, {}) -%}
-<b class="bank bank-{{ a.color or 'grafite' }}" aria-hidden="true">{{ a.initials or '?' }}</b>
+{% if a.kind == 'cartao' -%}
+<b class="credit bank-{{ a.color }}" aria-hidden="true">{{ a.initials }}</b>
+{%- else -%}
+<b class="acct" aria-hidden="true">{{ a.initials or '?' }}</b>
+{%- endif %}
+{%- endmacro %}
+
+{# One of the four payment marks. Its meaning is in words for who doesn't see it. #}
+{% macro payment_mark(r, spoken=True) %}
+{% set a = account_marks.get(r.conta, {}) %}
+{% set paid = payment(a.kind, r.tipo_banco) -%}
+<span class="pay" {% if spoken %}role="img" aria-label="{{ a.name or r.conta }}, {{ paid[1] }}"{% else %}aria-hidden="true"{% endif %}>
+  {%- if paid[0] != 'cartao' %}{{ icon(paid[0], 's') }}{% endif %}{{ bank(r.conta) -}}
+</span>
 {%- endmacro %}
 
 {% macro origin(r) %}
 {% set a = account_marks.get(r.conta, {}) %}
-{% set paid = payment(a.kind, r.tipo_banco) %}
-<span class="txn-origin" title="{{ a.name or r.conta }}, {{ paid[1] }}">
-  {{ bank(r.conta) }}<span class="origin-name">{{ a.name or r.conta }}</span>{{ icon(paid[0], 's', paid[1]) }}
+<span class="txn-origin" title="{{ a.name or r.conta }}, {{ payment(a.kind, r.tipo_banco)[1] }}">
+  {{ payment_mark(r) }}<span class="origin-name" aria-hidden="true">{{ a.name or r.conta }}</span>
 </span>
 {% endmacro %}
 

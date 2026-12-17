@@ -31,7 +31,7 @@
     <div class="side-sub">
       <a href="/financas" {% if fin == 'extrato' %}aria-current="page"{% endif %}>{{ icon('list', 's') }}Extrato</a>
       <a href="/financas/revisar" {% if fin == 'revisar' %}aria-current="page"{% endif %}>{{ icon('inbox', 's') }}Revisar{% if review_count %}<span class="badge info">{{ review_count }}</span>{% endif %}</a>
-      <a href="/financas/contas" {% if fin in ('contas', 'categorias', 'conexoes') %}aria-current="page"{% endif %}>{{ icon('settings-2', 's') }}Configurar</a>
+      <a href="/financas/contas" {% if fin in ('contas', 'categorias', 'conexoes') %}aria-current="page"{% endif %}>{{ icon('settings', 's') }}Configurar</a>
     </div>
     {% endif %}
     {% else %}
@@ -49,7 +49,7 @@
       <a href="/atencao" {% if section == 'atencao' %}aria-current="page"{% endif %}>
         <span class="ico">{{ icon('triangle-alert') }}</span>Atenção{% if problem_count %}<span class="badge">{{ problem_count }}</span>{% endif %}
       </a>
-      <a href="/configuracoes" {% if section == 'configuracoes' %}aria-current="page"{% endif %}><span class="ico">{{ icon('settings-2') }}</span>Ajustes</a>
+      <a href="/configuracoes" {% if section == 'configuracoes' %}aria-current="page"{% endif %}><span class="ico">{{ icon('settings') }}</span>Ajustes</a>
       <form class="other-day" action="/checkin" method="get">
         <label for="other-day"><span class="ico">{{ icon('calendar-days') }}</span>Check-in de outro dia</label>
         <span class="other-day-row">

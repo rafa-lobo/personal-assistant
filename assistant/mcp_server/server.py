@@ -301,8 +301,9 @@ class AssistantMCP:
             """Create an account (no account_id: name and kind required) or change one.
             Only when the owner asks. kind: corrente, cartao, poupanca, investimento,
             dinheiro. closing_day and due_day are for cards. space defaults to pessoal.
-            institution, initials (1-2 characters) and color (azul, petroleo, verde, oliva,
-            terracota, vinho, roxo, grafite) are the bank's mark in the app; "" clears."""
+            institution and initials (1-2 characters) are the bank's mark in the app, and
+            color (azul, petroleo, verde, oliva, terracota, vinho, roxo, grafite) fills
+            that mark on a card only; "" clears."""
             return await writing(
                 t.save_account,
                 account_id=account_id,

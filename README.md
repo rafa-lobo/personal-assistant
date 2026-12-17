@@ -103,6 +103,10 @@ Files live in `pastas.financas` (default `2. Areas/Finanças Pessoais`):
 - An account note may set `instituicao`, `sigla` (1-2 characters) and `cor` for the bank's
   mark. Without them the mark comes from the account's name. A category's icon comes from
   `icone`, else from its name. Valid colors and icons are in `assistant/finance/looks.py`.
+- There are four payment marks. A credit card is a small card filled with `cor`, the only
+  filled one. The others show the account's outlined initial with a barcode (boleto,
+  convênio), a % (fees, interest, charges) or arrows (everything else, Pix included). A
+  transaction's page says the type in words.
 - Only the owner confirms a category. AIs and rules leave `sugerida` or `duvida`.
 - `Dados/` is written only by the finance service. A row nobody changed keeps its bytes,
   and malformed rows are kept and reported in Atenção.

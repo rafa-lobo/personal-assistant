@@ -20,6 +20,7 @@
   --nodata: #b9bcbf;
   --grid: #ececea;
   --mark-text: #ffffff;
+  --card-edge: transparent;
   --radius: 6px;
 }
 @media (prefers-color-scheme: dark) {
@@ -43,6 +44,7 @@
     --miss: #333333;
     --nodata: #4a4a4a;
     --grid: #262626;
+    --card-edge: rgb(255 255 255 / 0.3);
   }
 }
 
@@ -515,10 +517,22 @@ pre.code { background: var(--bg); border: 1px solid var(--border); border-radius
 .txn-notes > span { display: inline-flex; align-items: center; gap: 4px; }
 .txn-notes .attention { color: var(--attention); }
 
-.bank {
-  flex: none; display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 3px;
-  border-radius: 4px; color: var(--mark-text); background: #4a4d52;
+/* The four payment marks: a filled card, or an icon and the account's outlined initial */
+.pay { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
+.acct {
+  flex: none; display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 2px;
+  border: 1px solid var(--text-2); border-radius: 10px; color: var(--text-2);
   font: 600 0.6875rem/1 system-ui, sans-serif; vertical-align: -0.25em;
+}
+.credit {
+  position: relative; flex: none; display: inline-block; width: 34px; height: 22px; padding: 8px 0 0 5px;
+  border-radius: 4px; outline: 1px solid var(--card-edge); outline-offset: -1px;
+  color: var(--mark-text); background: #4a4d52;
+  font: 600 11px/13px system-ui, sans-serif; vertical-align: -0.3em;
+}
+.credit::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 4px; height: 3px;
+  background: rgb(255 255 255 / 0.75);
 }
 .bank-azul { background: #35577d; }
 .bank-petroleo { background: #2f5f62; }
@@ -644,6 +658,7 @@ summary.fact::-webkit-details-marker { display: none; }
   .txn { grid-template-areas: "title cat origin amount"; align-items: center; }
   .txn-cat { font-size: 0.875rem; }
   .txn-origin { justify-self: start; max-width: 100%; }
+  .txn-origin .pay { min-width: 42px; }
   .review-txn { grid-template-areas: "title cat origin amount"; }
   .approve-bar { bottom: 0; }
   .origin-name { display: inline; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

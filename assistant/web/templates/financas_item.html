@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_financas.html" import bank, category, category_options, category_select, flashes, picker with context %}
+{% from "_financas.html" import category, category_options, category_select, flashes, payment_mark, picker with context %}
 {% block title %}Lançamento · Assistente{% endblock %}
 {% macro hidden(action) %}
 <input type="hidden" name="versao" value="{{ row.versao }}"><input type="hidden" name="volta" value="{{ volta }}"><input type="hidden" name="acao" value="{{ action }}">
@@ -55,7 +55,7 @@
       <button class="btn {% if not row.categoria %}primary{% endif %}">Salvar e confirmar</button>
     </form>
   </details>
-  <div class="fact"><small>Pago com</small><span class="fact-value paid">{{ bank(row.conta) }}{{ icon(paid[0], 's') }}<span>{{ account.name or row.conta }}, {{ paid[1] }}</span></span></div>
+  <div class="fact"><small>Pago com</small><span class="fact-value paid">{{ payment_mark(row, spoken=False) }}<span>{{ account.name or row.conta }}, {{ paid[1] }}</span></span></div>
   {% if row.parcelas %}
   <div class="fact"><small>Parcela</small><span class="fact-value">{{ row.parcela }} de {{ row.parcelas }}</span></div>
   {% endif %}

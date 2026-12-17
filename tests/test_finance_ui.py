@@ -26,7 +26,7 @@ def test_row_has_category_left_and_origin_right(logged_client):
     row = item(logged_client.get(MONTH).text, "exemplo00003")
     order = [row.index(f'class="txn-{part}') for part in ("title", "amount", "cat", "origin")]
     assert order == sorted(order)
-    assert "ui.svg#shopping-cart" in row and "ui.svg#credit-card" in row
+    assert "ui.svg#shopping-cart" in row
     assert "230,45" in row and 'aria-label="sugerida"' in row
 
 
@@ -35,10 +35,22 @@ def test_row_without_category_asks_for_one(logged_client):
     assert "Definir categoria" in row and "needs" in row
 
 
-def test_pix_row_shows_who_and_the_pix_icon(logged_client, svc):
+def test_pix_row_shows_who_the_arrows_and_says_pix(logged_client, svc):
     from_bank(svc, "exemplo00002", tipo_banco="PIX", contraparte="Pessoa Inventada")
     row = item(logged_client.get(MONTH).text, "exemplo00002")
-    assert "Pessoa Inventada" in row and "ui.svg#pix" in row
+    assert "Pessoa Inventada" in row and "ui.svg#arrow-left-right" in row
+    assert 'aria-label="Banco Exemplo, Pix"' in row
+    detail = logged_client.get("/financas/l/exemplo00002").text
+    assert "Banco Exemplo, Pix" in detail
+
+
+def test_only_credit_is_a_filled_card(logged_client):
+    html = logged_client.get(MONTH).text
+    card, account = item(html, "exemplo00003"), item(html, "exemplo00002")
+    assert re.search(r'<b class="credit bank-\w+"', card) and 'class="acct"' not in card
+    assert "ui.svg#credit-card" not in card and "ui.svg#arrow-left-right" not in card
+    assert 'aria-label="Cartão Exemplo, cartão de crédito"' in card
+    assert 'class="acct"' in account and "credit bank-" not in account and "bank-" not in account
 
 
 def test_finance_tabs_have_icons_and_the_count(logged_client):
@@ -114,9 +126,9 @@ def test_settings_change_icon_and_bank_mark(logged_client, svc):
     category = {"id": "casa.aluguel", "grupo": "Casa", "nome": "Aluguel", "icone": "landmark"}
     logged_client.post("/financas/categorias", data={**category, "natureza": "despesa"})
     assert "ui.svg#landmark" in item(logged_client.get(MONTH).text, "exemplo00002")
-    account = {"conta": "banco-exemplo", "nome": "Banco Exemplo", "ativa": "sim"}
+    account = {"conta": "cartao-exemplo", "nome": "Cartão Exemplo", "ativa": "sim"}
     logged_client.post("/financas/contas", data={**account, "sigla": "bx", "cor": "vinho"})
-    row = item(logged_client.get(MONTH).text, "exemplo00002")
+    row = item(logged_client.get(MONTH).text, "exemplo00003")
     assert "bank-vinho" in row and ">BX<" in row
 
 
@@ -130,3 +142,16 @@ def test_month_of_fifteen_hundred_rows_is_paged(logged_client, svc):
     svc.finance.edit_csv(path, change, who="usuario", action="test")
     first = logged_client.get(MONTH).text
     assert first.count('<li id="l-') == 500 and "inicio=500" in first
+
+
+@pytest.mark.parametrize("url", ["/configuracoes", MONTH, "/financas/contas"])
+def test_settings_are_a_gear(logged_client, url):
+    html = logged_client.get(url).text
+    assert 'ui.svg#settings"' in html and "settings-2" not in html
+
+
+def test_accounts_tab_is_a_bank(logged_client):
+    html = logged_client.get("/financas/contas").text
+    assert re.search(
+        r'href="/financas/contas"[^>]*><span class="ico"><svg[^>]*><use[^>]*#landmark"', html
+    )

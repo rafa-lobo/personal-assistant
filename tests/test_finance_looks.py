@@ -18,7 +18,7 @@ SPRITE = set(re.findall(r'<symbol id="([^"]+)"', (STATIC / "icons/ui.svg").read_
 
 
 def test_every_icon_is_in_the_sprite():
-    payments = {name for name, _ in looks.PAYMENTS.values()}
+    payments = {name for name, _ in looks.PAYMENTS.values() if name != looks.CARD}
     assert set(looks.CATEGORY_ICONS) | payments <= SPRITE
     assert {name for _, name in looks.KEYWORDS} <= set(looks.CATEGORY_ICONS)
 
@@ -30,6 +30,20 @@ def test_icons_used_by_templates_exist():
     assert used and used <= SPRITE
 
 
+def test_the_sprite_has_no_icon_nobody_uses():
+    named = {name for name, _ in looks.PAYMENTS.values()} | set(looks.CATEGORY_ICONS)
+    for template in (STATIC.parent / "templates").glob("*.html"):
+        text = template.read_text()
+        # Every quoted word: icons also come from lists in the templates.
+        named |= set(re.findall(r"'([a-z0-9-]+)'", text))
+    assert not SPRITE - named
+
+
+def test_settings_use_a_gear():
+    assert "settings" in SPRITE
+    assert not {"settings-2", "pix", "wallet-cards"} & SPRITE
+
+
 def test_the_sprite_has_only_shapes():
     sprite = (STATIC / "icons/ui.svg").read_text()
     tags = set(re.findall(r"<([a-zA-Z]+)", sprite))
@@ -39,23 +53,35 @@ def test_the_sprite_has_only_shapes():
 
 
 @pytest.mark.parametrize(
-    ("kind", "bank_type", "icon"),
+    ("kind", "bank_type", "icon", "words"),
     [
-        ("cartao", "PIX", "credit-card"),
-        ("corrente", "PIX", "pix"),
-        ("corrente", "BOLETO", "barcode"),
-        ("corrente", "CARTAO", "wallet-cards"),
-        ("corrente", "TED", "arrow-left-right"),
-        ("corrente", "TARIFA_SERVICOS_AVULSOS", "percent"),
-        ("corrente", "RESGATE_APLIC_FINANCEIRA", "piggy-bank"),
-        ("dinheiro", "", "banknote"),
-        ("corrente", "OUTROS", "wallet"),
-        ("corrente", "ALGO_NOVO", "wallet"),
-        ("corrente", None, "wallet"),
+        ("cartao", "PIX", "cartao", "cartão de crédito"),
+        ("cartao", "ENCARGOS_JUROS", "cartao", "cartão de crédito"),
+        ("corrente", "BOLETO", "barcode", "boleto"),
+        ("corrente", "CONVENIO_ARRECADACAO", "barcode", "convênio"),
+        ("corrente", "TARIFA_SERVICOS_AVULSOS", "percent", "tarifa"),
+        ("corrente", "ENCARGOS_JUROS", "percent", "juros"),
+        ("corrente", "PIX", "arrow-left-right", "Pix"),
+        ("corrente", "CARTAO", "arrow-left-right", "débito"),
+        ("corrente", "TED", "arrow-left-right", "transferência"),
+        ("corrente", "OPERACAO_CREDITO", "arrow-left-right", "crédito liberado"),
+        ("corrente", "RESGATE_APLIC_FINANCEIRA", "arrow-left-right", "aplicação"),
+        ("corrente", "SAQUE", "arrow-left-right", "dinheiro"),
+        ("dinheiro", "", "arrow-left-right", "dinheiro"),
+        ("corrente", "OUTROS", "arrow-left-right", "conta"),
+        ("corrente", "ALGO_NOVO", "arrow-left-right", "conta"),
+        ("corrente", None, "arrow-left-right", "conta"),
+        (None, None, "arrow-left-right", "conta"),
     ],
 )
-def test_payment(kind, bank_type, icon):
-    assert looks.payment(kind, bank_type)[0] == icon
+def test_payment(kind, bank_type, icon, words):
+    mark, label = looks.payment(kind, bank_type)
+    assert mark == icon and words in label
+
+
+def test_there_are_four_payment_marks():
+    marks = {mark for mark, _ in looks.PAYMENTS.values()}
+    assert marks == {looks.CARD, "barcode", "percent", "arrow-left-right"}
 
 
 @pytest.mark.parametrize(
