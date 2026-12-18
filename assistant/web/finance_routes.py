@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.datastructures import FormData
 
-from ..finance import cards, links, looks, money, suggest
+from ..finance import cards, links, looks, money, recurrences, suggest
 from ..finance.model import (
     ACCOUNT_KINDS,
     ACCOUNT_SIDES,
@@ -85,6 +85,8 @@ CLOSED_SHOWN = 3
 PAGES = {  # the finance section a template belongs to
     "financas_cartoes.html": "cartoes",
     "financas_fatura.html": "cartoes",
+    "financas_recorrencias.html": "recorrencias",
+    "financas_recorrencia.html": "recorrencias",
     "financas_revisar.html": "revisar",
     "financas_contas.html": "contas",
     "financas_categorias.html": "categorias",
@@ -367,9 +369,141 @@ def preview(request: Request):
         "flags": found["flags"],
         "shown": [purchase_shown(p) for p in found["purchases"]],
         "bill": cards.next_bill(svc),
+        "due_soon": recurrences.due_soon(svc),
         **choices(svc),
     }
     return templates.TemplateResponse(request, "_financas_resumo.html", ctx, headers=NO_STORE)
+
+
+async def _resuggest(request: Request) -> None:
+    """A recurrence changes what is suggested for the rows still open."""
+    review = request.app.state.services.finance_review
+    await anyio.to_thread.run_sync(review.refresh_suggestions)
+
+
+def _recurrences_page(request: Request, error: str | None = None, status_code: int = 200):
+    svc = _svc(request)
+    try:
+        confirmed = recurrences.status(svc)
+        found = recurrences.suggested(svc)
+    except FinanceError as exc:
+        return failed(request, exc)
+    task = svc.db.query_one(
+        "SELECT path FROM tasks WHERE title = ? AND status IN ('aberta', 'aguardando')",
+        (recurrences.TASK_TITLE,),
+    )
+    return page(
+        request,
+        "financas_recorrencias.html",
+        status_code,
+        confirmed=confirmed,
+        suggestions=found,
+        periods=recurrences.PERIODS,
+        task_title=recurrences.TASK_TITLE,
+        has_task=bool(task),
+        today=svc.today(),
+        error=error,
+        msg=request.query_params.get("msg"),
+        **choices(svc),
+    )
+
+
+@router.get("/recorrencias", response_class=HTMLResponse)
+def recurrences_page(request: Request):
+    page_user(request)
+    return _recurrences_page(request)
+
+
+@router.post("/recorrencias", response_class=HTMLResponse)
+async def recurrences_submit(request: Request):
+    page_user(request)
+    form = {k: str(v) for k, v in (await request.form()).items()}
+    svc = _svc(request)
+    action, target = form.get("acao"), form.get("id", "")
+    try:
+        if action == "tarefa":
+            tasks = request.app.state.services.tasks
+            await anyio.to_thread.run_sync(recurrences.monthly_task, tasks, svc.today())
+            return back("/financas/recorrencias", "Lembrete mensal criado")
+        if action == "criar":
+            made = await write(functools.partial(recurrences.save, svc), transaction_id=target)
+            await _resuggest(request)
+            return back(f"/financas/recorrencias/{made.id}", "Recorrência criada: confira")
+        if action not in ("confirmar", "ignorar"):
+            raise FinanceError("ação desconhecida")
+        situation = recurrences.IGNORED if action == "ignorar" else None
+        await write(
+            functools.partial(recurrences.save, svc),
+            suggestion_id=target,
+            situation=situation,
+        )
+        await _resuggest(request)
+    except (FinanceError, TaskError, StorageError) as exc:
+        return _recurrences_page(request, str(exc), 422)
+    message = "Sugestão ignorada" if situation else "Recorrência confirmada"
+    return back("/financas/recorrencias", message)
+
+
+def _recurrence_page(
+    request: Request, recurrence_id: str, error: str | None = None, status_code: int = 200
+):
+    svc = _svc(request)
+    try:
+        item = recurrences.get(svc, recurrence_id)
+    except FinanceError as exc:
+        return failed(request, exc, 404)
+    today = svc.today()
+    found = recurrences.occurrences(item, recurrences.rows(svc), today, svc.runtime.holidays)
+    return page(
+        request,
+        "financas_recorrencia.html",
+        status_code,
+        item=item,
+        occurrences=found,
+        periods=recurrences.PERIODS,
+        low=amount(item.low).lstrip("+"),
+        high=amount(item.high).lstrip("+"),
+        months=MONTHS_LONG,
+        today=today,
+        error=error,
+        msg=request.query_params.get("msg"),
+        **choices(svc),
+    )
+
+
+@router.get("/recorrencias/{recurrence_id}", response_class=HTMLResponse)
+def recurrence_page(request: Request, recurrence_id: str):
+    page_user(request)
+    return _recurrence_page(request, recurrence_id)
+
+
+@router.post("/recorrencias/{recurrence_id}", response_class=HTMLResponse)
+async def recurrence_submit(request: Request, recurrence_id: str):
+    page_user(request)
+    form = {k: str(v) for k, v in (await request.form()).items()}
+    svc = _svc(request)
+
+    def number(key: str) -> int | None:
+        value = form.get(key, "").strip()
+        return int(value) if value.isdecimal() else None
+
+    try:
+        await write(
+            functools.partial(recurrences.save, svc),
+            recurrence_id=recurrence_id,
+            name=form.get("nome"),
+            period=form.get("periodicidade"),
+            day=number("dia"),
+            month=number("mes"),
+            low=money.parse_input(form.get("minimo", "")),
+            high=money.parse_input(form.get("maximo", "")),
+            category=form.get("categoria", ""),
+            situation=form.get("situacao"),
+        )
+    except (FinanceError, money.MoneyError, StorageError) as exc:
+        return _recurrence_page(request, recurrence_id, str(exc), 422)
+    await _resuggest(request)
+    return back("/financas/recorrencias", "Recorrência salva")
 
 
 def _new_page(request: Request, form: dict, error: str | None = None, status_code: int = 200):

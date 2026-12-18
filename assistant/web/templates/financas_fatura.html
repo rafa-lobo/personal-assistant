@@ -53,12 +53,12 @@
 <h2 class="group-head">Lançamentos</h2>
 {% if items or bill.planned %}
 <ul class="rows preview">
-  {% for r in items %}{{ transaction_item(r, here) }}{% endfor %}
+  {% for r in items %}{{ transaction_item(r, here, dated=true) }}{% endfor %}
   {% for p in planned %}
   <li>
     <a class="line-row" href="/financas/l/{{ p.row.id }}?volta={{ here | urlencode }}">
       <span class="line-main">{{ p.row.titulo }} <small>{{ p.number }}/{{ p.count }}</small>
-        <small class="under">prevista: o banco ainda não lançou</small>
+        <small class="under">compra em {{ p.row.data[8:10] }}/{{ p.row.data[5:7] }}/{{ p.row.data[:4] }} · prevista: o banco ainda não lançou</small>
       </span>
       <span class="line-amount amount">{{ p.cents | valor }}</span>
     </a>

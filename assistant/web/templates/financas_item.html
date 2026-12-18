@@ -133,6 +133,12 @@
   {% endfor %}
 </ul>
 {% endif %}
+{% if live and row.centavos and not (row.parcelas and row.parcelas != '1') %}
+<form method="post" action="/financas/recorrencias">
+  <input type="hidden" name="acao" value="criar"><input type="hidden" name="id" value="{{ row.id }}">
+  <button class="btn link-open">{{ icon('repeat', 's') }}&nbsp;É recorrente</button>
+</form>
+{% endif %}
 {% if can_link and not linking %}
 <a class="btn link-open" href="{{ self_url }}&ligar=1#ligar">{{ icon('link', 's') }}&nbsp;Ligar a outro lançamento</a>
 {% elif can_link %}

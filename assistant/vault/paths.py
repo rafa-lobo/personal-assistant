@@ -29,7 +29,7 @@ from .frontmatter import (
 
 # A note's `tipo` whose properties only the finance service changes. A new kind of note that
 # decides numbers (debts, for instance) goes here.
-FINANCE_NOTE_TYPES = ("conta", "categorias")
+FINANCE_NOTE_TYPES = ("conta", "categorias", "recorrencia")
 INVALID_CHARS = set(':*?"<>|')  # not allowed in OneDrive names
 
 

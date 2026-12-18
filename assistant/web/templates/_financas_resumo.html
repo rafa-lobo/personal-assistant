@@ -23,6 +23,16 @@
     </a>
   </li>
   {% endif %}
+  {% for d in due_soon %}
+  <li>
+    <a class="line-row" href="/financas/recorrencias">
+      <span class="line-main">{{ d.recurrence.name }}
+        <small class="under">{% if d.state == 'atrasada' %}<span class="attention">era {{ day_label(d.expected.isoformat(), today) | lower }}, não apareceu</span>{% else %}vence {{ day_label(d.expected.isoformat(), today) | lower }}{% endif %}</small>
+      </span>
+      <span class="line-amount amount">{{ d.cents | valor }}</span>
+    </a>
+  </li>
+  {% endfor %}
   {% set volta = '/financas/revisar' if waiting else '/financas' %}
   {% for p in shown %}{{ transaction_item(p.row, volta, p=p) }}{% endfor %}
   <li>

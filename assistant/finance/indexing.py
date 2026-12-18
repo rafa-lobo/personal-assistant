@@ -29,6 +29,7 @@ TABLES = (
     "finance_balances",
     "finance_bills",
     "finance_sources",
+    "finance_recurrences",
 )
 
 
@@ -132,7 +133,64 @@ def make_note_handlers(runtime: Runtime):
                 )
         return errors
 
-    return {"conta": account, "categorias": categories}
+    def recurrence(conn: sqlite3.Connection, path: str, fm: dict) -> list[str]:
+        if not within(path, runtime.config.folder("financas")):
+            return []
+        try:
+            data = _recurrence(fm)
+        except (FinanceError, money.MoneyError, ValueError) as exc:
+            return [f"recorrência: {exc}"]
+        if conn.execute(
+            "SELECT 1 FROM finance_recurrences WHERE id = ? AND path != ?", (data["id"], path)
+        ).fetchone():
+            return [f"recorrência: id repetido ({data['id']})"]
+        conn.execute(
+            "INSERT OR REPLACE INTO finance_recurrences (path, id, data) VALUES (?, ?, ?)",
+            (path, data["id"], json.dumps(data, ensure_ascii=False)),
+        )
+        return []
+
+    return {"conta": account, "categorias": categories, "recorrencia": recurrence}
+
+
+def _recurrence(fm: dict) -> dict:
+    """A recurrence note's keys, checked."""
+    said = {k: str(v) if v is not None else "" for k, v in fm.items()}
+    if not SLUG.fullmatch(said.get("id", "")):
+        raise FinanceError("'id' deve usar letras minúsculas, números e hífen")
+    period, situation = said.get("periodicidade"), said.get("situacao")
+    if period not in ("mensal", "anual") or situation not in ("ativa", "pausada", "ignorada"):
+        raise FinanceError("'periodicidade' ou 'situacao' desconhecida")
+    day, month = fm.get("dia"), fm.get("mes") or 0
+    if day is None or not _day_of_month(day):
+        raise FinanceError("'dia' deve ser um dia de 1 a 31")
+    if type(month) is not int or not 0 <= month <= 12 or (period == "anual" and not month):
+        raise FinanceError("'mes' deve ser um mês de 1 a 12")
+    low, high = (  # typed by hand without quotes, an amount is a number
+        money.parse_stored(f"{v:.2f}" if type(v) in (int, float) else str(v or ""))
+        for v in (fm.get("valor_min"), fm.get("valor_max"))
+    )
+    if not 0 < low <= high:
+        raise FinanceError("'valor_min' e 'valor_max' formam uma faixa maior que zero")
+    since = said.get("desde", "")
+    parse_date(f"{since}-01", "desde")
+    return {
+        "id": said["id"],
+        "name": said.get("nome") or said["id"],
+        "account": said.get("conta", ""),
+        "inflow": said.get("sentido") == "entrada",
+        "period": period,
+        "day": day,
+        "month": month,
+        "low": low,
+        "high": high,
+        "category": said.get("categoria", ""),
+        "description": said.get("descricao", ""),
+        "party": said.get("contraparte", ""),
+        "since": since,
+        "situation": situation,
+        "by": [said.get("decidido_por", ""), said.get("aprovacao", "")],
+    }
 
 
 def data_kind(path: str, runtime: Runtime) -> str | None:

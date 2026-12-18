@@ -285,6 +285,13 @@ Set `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET` and `PLUGGY_ITEM_IDS`, then open
   that category exists: a group named like the space with a *Minha contribuição* category.
   A transfer naming someone else, or one of several that could be the same money, gets
   no such suggestion.
+- Recurrences: what comes back every month (3 regular months) or year (2 times) is
+  suggested; card installments and bill payments don't count. The owner confirms, changes
+  or ignores each one, or creates one from a transaction. Payments are matched by who is
+  paid (else by the description without month names) and amount. Confirmed ones are notes in
+  `Recorrências/` (`tipo: recorrencia`). The app shows each period as paid, coming or not
+  seen in the bank, lists the next 7 days on Hoje, and a confirmed one settles the category
+  suggestion. A button creates one monthly task to pay or schedule the month's bills.
 - A local vault inside this repository (such as the example one) never syncs, so real
   bank data can't be committed. To try it locally, use a copy outside the repository.
 
@@ -350,7 +357,7 @@ protected paths (see *How it works*) are never writable. Tools: `list_files`, `r
 `record_checkin`, `get_checkins`, `habits_summary`, `status`; finance:
 `finance_guide`, `list_accounts`, `save_account`, `record_balance`, `list_categories`,
 `save_category`, `list_transactions`, `create_transaction`, `update_transaction`,
-`split_transaction`, `undo_split`, `set_transaction_space`, `list_statements`, `accept_difference`, `finance_sync_status`, `sync_finance_now`, `map_account`, `review_queue`,
+`split_transaction`, `undo_split`, `set_transaction_space`, `list_statements`, `accept_difference`, `list_recurrences`, `save_recurrence`, `finance_sync_status`, `sync_finance_now`, `map_account`, `review_queue`,
 `suggest_categories`, `flag_doubt`, `confirm_transactions`, `categorize_transactions`, `undo_confirmation`,
 `link_transactions`, `unlink_transactions`.
 

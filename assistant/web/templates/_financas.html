@@ -32,7 +32,7 @@
 {% macro settings_head(current) %}
 <header class="back-row"><a class="icon-btn" href="/financas" aria-label="Voltar para Finanças">{{ icon('chevron-left') }}</a><h1>Configurar finanças</h1></header>
 <nav class="sections settings" aria-label="Configuração de finanças">
-  {% for key, name, label in (('contas', 'landmark', 'Contas'), ('categorias', 'tags', 'Categorias'), ('conexoes', 'link', 'Conexões')) %}
+  {% for key, name, label in (('contas', 'landmark', 'Contas'), ('categorias', 'tags', 'Categorias'), ('conexoes', 'link', 'Conexões'), ('recorrencias', 'repeat', 'Recorrências')) %}
   <a href="/financas/{{ key }}" {% if key == current %}aria-current="page"{% endif %}><span class="ico">{{ icon(name) }}</span>{{ label }}</a>
   {% endfor %}
 </nav>
@@ -98,10 +98,10 @@
 {%- elif r.parcelas %} <small>{{ r.parcela }}/{{ r.parcelas }}</small>{% endif %}
 {%- endmacro %}
 
-{% macro transaction_item(r, volta, earlier=false, p=None) %}
+{% macro transaction_item(r, volta, earlier=false, p=None, dated=false) %}
 <li id="l-{{ r.id }}">
   <a class="txn {% if not r.categoria or r.estado == 'duvida' or r.alerta %}needs{% endif %}" href="/financas/l/{{ r.id }}?volta={{ volta | urlencode }}">
-    <span class="txn-title">{{ r.titulo or 'Sem descrição' }}{{ installments(r, p) }}{% if earlier %} <small>de {{ r.data[8:10] }}/{{ r.data[5:7] }}</small>{% endif %}</span>
+    <span class="txn-title">{{ r.titulo or 'Sem descrição' }}{{ installments(r, p) }}{% if earlier %} <small>de {{ r.data[8:10] }}/{{ r.data[5:7] }}</small>{% endif %}{% if dated %}<small class="under">{{ r.data[8:10] }}/{{ r.data[5:7] }}/{{ r.data[:4] }}</small>{% endif %}</span>
     <span class="txn-amount amount {% if r.centavos > 0 %}ok-text{% endif %}">{{ (p.cents if p else r.centavos) | valor }}</span>
     {{ category(r) }}
     {{ origin(r, p) }}

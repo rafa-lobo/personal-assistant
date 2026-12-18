@@ -236,7 +236,10 @@ def _status(derived, bill: Bill, after: list, paid_rows, facts, today: dt.date) 
     """Paid by what the card received until the next one closed, or by the linked rows."""
     found = derived.links.payments(bill.ref)
     bill.linked = [f.row["id"] for f in found]
-    if bill.stage != CLOSED or bill.total <= 0 or not bill.closing:
+    if bill.stage != CLOSED or not bill.closing:
+        return
+    if bill.total <= 0:
+        bill.status = PAID  # nothing to pay
         return
     following = next((b.closing for b in after if b.closing), None)
     past = following and following <= today

@@ -36,7 +36,7 @@
       <a href="/financas" {% if fin == 'extrato' %}aria-current="page"{% endif %}>{{ icon('list', 's') }}Extrato</a>
       <a href="/financas/revisar" {% if fin == 'revisar' %}aria-current="page"{% endif %}>{{ icon('inbox', 's') }}Revisar{% if review_count %}<span class="badge info">{{ review_count }}</span>{% endif %}</a>
       <a href="/financas/cartoes" {% if fin == 'cartoes' %}aria-current="page"{% endif %}>{{ icon('credit-card', 's') }}Cartões</a>
-      <a href="/financas/contas" {% if fin in ('contas', 'categorias', 'conexoes') %}aria-current="page"{% endif %}>{{ icon('settings', 's') }}Configurar</a>
+      <a href="/financas/contas" {% if fin in ('contas', 'categorias', 'conexoes', 'recorrencias') %}aria-current="page"{% endif %}>{{ icon('settings', 's') }}Configurar</a>
     </div>
     {% endif %}
     {% else %}

@@ -34,6 +34,7 @@ INDEX_TABLES = (
     "problems",
     "tasks",
     "finance_accounts",
+    "finance_recurrences",
     "finance_categories",
     "finance_transactions",
     "finance_balances",

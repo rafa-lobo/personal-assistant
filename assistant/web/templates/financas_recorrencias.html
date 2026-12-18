@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% from "_financas.html" import flashes, settings_head with context %}
+{% block title %}Recorrências · Assistente{% endblock %}
+{% block content %}
+<div class="narrow finance">
+{{ settings_head('recorrencias') }}
+{{ flashes(msg, error) }}
+
+{% if not has_task %}
+<form method="post" action="/financas/recorrencias" class="panel stack">
+  <input type="hidden" name="acao" value="tarefa">
+  <p class="wrap">Uma tarefa todo dia 1º: “{{ task_title }}”.</p>
+  <button class="btn">Criar lembrete mensal</button>
+</form>
+{% endif %}
+
+{% if confirmed %}
+<h2 class="group-head">Acompanhadas</h2>
+<ul class="rows preview">
+  {% for r, d in confirmed %}
+  <li>
+    <a class="line-row" href="/financas/recorrencias/{{ r.id }}">
+      <span class="line-main">{{ r.name }}
+        <small class="under">
+          {%- if r.situation == 'pausada' %}pausada
+          {%- elif not d %}{{ periods[r.period] | lower }}
+          {%- elif d.state == 'paga' %}paga {{ day_label(d.row.data, today) | lower }}
+          {%- elif d.state == 'atrasada' %}<span class="attention">era {{ day_label(d.expected.isoformat(), today) | lower }}, não apareceu</span>
+          {%- else %}vence {{ day_label(d.expected.isoformat(), today) | lower }}{% endif %}</small>
+      </span>
+      <span class="line-amount amount">{% if d %}{{ d.cents | valor }}{% endif %}</span>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+{% if suggestions %}
+<h2 class="group-head">Sugestões</h2>
+<ul class="rows preview">
+  {% for s in suggestions %}
+  {% set c = category_marks.get(s.category) %}
+  <li class="suggestion">
+    <div class="line-row">
+      <span class="line-main">{{ s.name }}
+        <small class="under">{{ periods[s.period] | lower }}, por volta do dia {{ s.day }} · {{ account_names.get(s.account, s.account) }} · {{ c.label if c else 'sem categoria' }} · {{ s.count }} vezes</small>
+      </span>
+      <span class="line-amount amount">{{ ((s.low + s.high) // 2 * (1 if s.key[2] else -1)) | valor }}</span>
+    </div>
+    <div class="options">
+      <form method="post" action="/financas/recorrencias"><input type="hidden" name="acao" value="confirmar"><input type="hidden" name="id" value="{{ s.id }}"><button class="btn primary">Confirmar</button></form>
+      <form method="post" action="/financas/recorrencias"><input type="hidden" name="acao" value="ignorar"><input type="hidden" name="id" value="{{ s.id }}"><button class="btn">Ignorar</button></form>
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+{% if not confirmed and not suggestions %}
+<p class="muted">Nada recorrente encontrado ainda. Abra um lançamento e use “É recorrente”.</p>
+{% endif %}
+</div>
+{% endblock %}

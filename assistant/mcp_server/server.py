@@ -595,6 +595,51 @@ class AssistantMCP:
             note: the reason, in Portuguese. undo=true shows the difference again."""
             return await writing(t.accept_difference, bill, difference, approval, note, undo)
 
+        @tool(annotations=READ)
+        async def list_recurrences() -> dict[str, Any]:
+            """What comes back every month or year: the confirmed recurrences with what is
+            next (paga, prevista, atrasada = expected and not seen in the bank), and the
+            suggestions the app found, not yet decided."""
+            return await run(t.list_recurrences)
+
+        @tool(annotations=WRITE)
+        async def save_recurrence(
+            approval: str,
+            recurrence: str | None = None,
+            suggestion: str | None = None,
+            transaction: str | None = None,
+            name: str | None = None,
+            period: str | None = None,
+            day: int | None = None,
+            month: int | None = None,
+            min_amount: str | None = None,
+            max_amount: str | None = None,
+            category: str | None = None,
+            situation: str | None = None,
+        ) -> dict[str, Any]:
+            """Confirm, ignore or change a recurrence. NEVER call this unless the owner
+            asked for it in the current conversation. Give one of: recurrence (an existing
+            id), suggestion (from list_recurrences) or transaction (one of its payments).
+            period: mensal or anual. day: expected day of the month. month: of a yearly one.
+            min_amount, max_amount: without sign. situation: ativa, pausada or ignorada
+            (not a recurrence; with a suggestion, it won't be offered again). approval: the
+            owner's own words."""
+            return await writing(
+                t.save_recurrence,
+                approval,
+                recurrence,
+                suggestion,
+                transaction,
+                min_amount,
+                max_amount,
+                name=name,
+                period=period,
+                day=day,
+                month=month,
+                category=category,
+                situation=situation,
+            )
+
         @tool(annotations=WRITE)
         async def categorize_transactions(
             items: list[dict[str, str]], approval: str

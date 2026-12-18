@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_financas.html" import category_select, flashes with context %}
+{% block title %}Recorrência · Assistente{% endblock %}
+{% block content %}
+<div class="narrow finance">
+<header class="back-row">
+  <a class="icon-btn" href="/financas/recorrencias" aria-label="Voltar para Recorrências">{{ icon('chevron-left') }}</a>
+  <h1>{{ item.name }}</h1>
+</header>
+{{ flashes(msg, error) }}
+
+<form method="post" action="/financas/recorrencias/{{ item.id }}" class="panel stack">
+  <label class="field"><span>Nome</span><input type="text" name="nome" value="{{ item.name }}" maxlength="80" required></label>
+  <label class="field"><span>Frequência</span><select name="periodicidade">
+    {% for key, label in periods.items() %}<option value="{{ key }}" {% if key == item.period %}selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select></label>
+  <label class="field"><span>Dia esperado</span><input type="number" name="dia" value="{{ item.day }}" min="1" max="31" required></label>
+  <label class="field"><span>Mês (só se for anual)</span><select name="mes">
+    {% set chosen = item.month or today.month %}
+    {% for name in months %}<option value="{{ loop.index }}" {% if loop.index == chosen %}selected{% endif %}>{{ name | capitalize }}</option>{% endfor %}
+  </select></label>
+  <label class="field"><span>Valor mínimo</span><input type="text" name="minimo" value="{{ low }}" inputmode="decimal" required></label>
+  <label class="field"><span>Valor máximo</span><input type="text" name="maximo" value="{{ high }}" inputmode="decimal" required></label>
+  <label class="field"><span>Categoria</span>{{ category_select(category_groups, item.category, empty='Sem categoria') }}</label>
+  <label class="field"><span>Situação</span><select name="situacao">
+    <option value="ativa" {% if item.situation == 'ativa' %}selected{% endif %}>Ativa</option>
+    <option value="pausada" {% if item.situation == 'pausada' %}selected{% endif %}>Pausada</option>
+    <option value="ignorada" {% if item.situation == 'ignorada' %}selected{% endif %}>Não é recorrente</option>
+  </select></label>
+  <button class="btn primary">Salvar</button>
+</form>
+
+{% if occurrences %}
+<h2 class="group-head">Ocorrências</h2>
+<ul class="rows preview">
+  {% for d in occurrences | reverse %}
+  <li>
+    <a class="line-row" {% if d.row %}href="/financas/l/{{ d.row.id }}?volta=/financas"{% endif %}>
+      <span class="line-main">{{ full_day(d.expected.isoformat()) }}
+        <small class="under">{% if d.state == 'paga' %}paga {{ day_label(d.row.data, today) | lower }}{% elif d.state == 'atrasada' %}<span class="attention">não apareceu</span>{% else %}prevista{% endif %}</small>
+      </span>
+      <span class="line-amount amount">{{ d.cents | valor }}</span>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+</div>
+{% endblock %}

@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from ..storage.base import StorageError
-from . import links, money, pairing, purchases, suggest
+from . import links, money, pairing, purchases, recurrences, suggest
 from .derived import IS_SPLIT, LIVE, Derived
 from .ledger import Ledger, row_version
 from .linking import FinanceLinks, restored
@@ -418,7 +418,9 @@ class FinanceReview:
             open_rows = [r for r in rows if rules_may_judge(r) and not r.get("vinculo")]
             categories = self.db.query("SELECT id, own_bank FROM finance_categories")
             wanted = suggest.suggestions(confirmed, open_rows, [dict(c) for c in categories])
-            wanted |= self._contributions(rows, open_rows, derived, {c["id"] for c in categories})
+            known = {c["id"] for c in categories}
+            wanted |= self._contributions(rows, open_rows, derived, known)
+            wanted |= self._recurring(open_rows, known)
             items = []
             for row in open_rows:
                 now = wanted[row["id"]]
@@ -470,6 +472,20 @@ class FinanceReview:
             for row, space in found.items()
             if row in ids and (category := f"{space}.minha-contribuicao") in known
         }
+
+    def _recurring(self, open_rows, known) -> dict[str, suggest.Judgment]:
+        """A confirmed recurrence says the category, also where history is in doubt."""
+        confirmed = [
+            r
+            for r in recurrences.stored(self.finance)
+            if r.situation == recurrences.ACTIVE and r.category in known
+        ]
+        out = {}
+        for row in open_rows:
+            for recurrence in confirmed:
+                if recurrences.matches(recurrence, row, in_range=True):
+                    out[row["id"]] = suggest.Judgment(SUGGESTED, recurrence.category, "", ())
+        return out
 
     # ---- helpers -------------------------------------------------------------
 
