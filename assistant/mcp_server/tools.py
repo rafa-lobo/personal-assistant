@@ -20,7 +20,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from ..checkin import stats as habit_stats
 from ..checkin.form import AnswerError
 from ..checkin.service import CheckinError
-from ..finance import money
+from ..finance import looks, money
 from ..finance.links import KINDS
 from ..finance.links import parse as parse_link
 from ..finance.model import CONFIRMED, NATURES, STATES, FinanceError, plain_text
@@ -636,7 +636,7 @@ class VaultTools:
             cents = account.pop("balance")
             balance = None if cents is None else money.to_stored(cents)
             out.append({**account_for_ai(account), "balance": balance})
-        return {"accounts": out}
+        return {"accounts": out, "logos": list(looks.LOGO_IDS)}
 
     @_finance
     def save_account(
@@ -655,8 +655,11 @@ class VaultTools:
         return {"categories": self.finance.categories()}
 
     @_finance
-    def save_category(self, *, actor: str, **fields: Any) -> dict[str, Any]:
-        return self.finance.save_category(who=ai_decider(actor), **fields)
+    def save_category(
+        self, *, actor: str, approval: str | None = None, **fields: Any
+    ) -> dict[str, Any]:
+        who = owner_via(actor) if approval else ai_decider(actor)
+        return self.finance.save_category(who=who, approval=approval, **fields)
 
     @_finance
     def list_transactions(self, **filters: Any) -> dict[str, Any]:

@@ -30,7 +30,9 @@ from .paths import (
     check_writable,
     in_finance_notes,
     in_trash,
+    is_holidays,
     locked_part,
+    public_holidays,
 )
 
 log = logging.getLogger(__name__)
@@ -69,14 +71,18 @@ class Vault:
     ) -> FileMeta:
         rel = check_writable(path, self.runtime.config, finance=finance)
         data = normalize_newlines(text).encode("utf-8")
-        if not finance and in_finance_notes(rel, self.runtime.config):
+        note = not finance and in_finance_notes(rel, self.runtime.config)
+        calendar = is_holidays(rel, self.runtime.config)
+        if note or calendar:
             current = None
             if expected_version is not None:
                 current, found = self.storage.read(path)
                 if found.version != expected_version:
                     raise VersionConflict(f"o arquivo mudou: {rel}")
-            if locked_part(current) != locked_part(data):
+            if note and locked_part(current) != locked_part(data):
                 raise _finance_note(rel)
+            if calendar and public_holidays(current) != public_holidays(data):
+                raise _holidays(rel)
         meta = self.storage.write(path, data, expected_version)
         self.indexer.index(meta, data)
         self.audit(actor, action, meta.path, summary)
@@ -155,6 +161,10 @@ class Vault:
     def _check_movable(self, source: str, *places: str) -> None:
         """A finance note is neither moved, trashed nor made by moving a file into the folder."""
         config = self.runtime.config
+        if any(is_holidays(place, config) for place in places):
+            data, _ = self.storage.read(source)
+            if public_holidays(data) != {}:
+                raise _holidays(source)
         if any(in_finance_notes(place, config) for place in places):
             data, _ = self.storage.read(source)
             if locked_part(data) is not None:
@@ -173,6 +183,13 @@ def _finance_note(path: str) -> ProtectedPath:
         " ferramentas de finanças (save_account, save_category) ou pelo dono, no app ou no"
         " Obsidian. Essas notas também não são movidas nem apagadas. O texto abaixo das"
         " propriedades pode ser editado"
+    )
+
+
+def _holidays(path: str) -> ProtectedPath:
+    return ProtectedPath(
+        f"protegido: os feriados ({path}) movem vencimentos de fatura e só o dono muda as"
+        " listas feriados_AAAA, no Obsidian. Folgas pessoais (pessoais_AAAA) podem ser editadas"
     )
 
 

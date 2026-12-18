@@ -7,12 +7,14 @@ import functools
 import logging
 import re
 import uuid
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote, urlencode
 
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from starlette.datastructures import FormData
 
 from ..finance import links, looks, money, suggest
 from ..finance.model import (
@@ -31,7 +33,7 @@ from ..finance.model import (
     parse_month,
 )
 from ..finance.purchases import purchases
-from ..finance.review import BATCH_MAX
+from ..finance.review import BATCH_MAX, facts, rules_may_judge
 from ..finance.service import USER
 from ..storage.base import StorageError
 from ..tasks.service import TaskError
@@ -42,11 +44,13 @@ from .finance_view import (
     day_label,
     full_day,
     local_list,
+    open_bill,
     purchase_shown,
     statement,
 )
 from .formatting import MONTHS, MONTHS_LONG
 from .routes import NO_STORE, api_user, page_user, render, templates
+from .task_routes import static_version
 
 PAGE_SIZE = 500  # a whole month, so each day's total is whole
 QUEUE_SIZE = 100
@@ -68,6 +72,8 @@ CANDIDATE_TITLES = {
     links.PAYMENT: "Pagamento de fatura",
     links.REFUND: "Estorno ou reembolso",
 }
+FIELDS_MAX = 4000  # a full page of Revisar: up to 200 purchases
+PLACE = re.compile(r"[0-9a-f]{16}")
 ALERTS = {
     "possivel_duplicata": "possível duplicata",
     "valor_alterado": "o banco mudou o valor",
@@ -104,6 +110,8 @@ templates.env.globals.update(
     month_label=month_label,
     finance_states=STATES,
     payment=looks.payment,
+    open_bill=open_bill,
+    asset_version=static_version,
     day_label=day_label,
     full_day=full_day,
     alerts=ALERTS,
@@ -258,6 +266,7 @@ def preview(request: Request):
         "month": month,
         "month_name": MONTHS_LONG[int(month[5:7]) - 1],
         "totals": found["totals"],
+        "today": svc.today(),
         "waiting": found["waiting"],
         "flags": found["flags"],
         "shown": [purchase_shown(p) for p in found["purchases"]],
@@ -472,7 +481,8 @@ def _accounts_page(request: Request, error: str | None = None, status_code: int 
         "financas_contas.html",
         status_code,
         kinds=ACCOUNT_KINDS,
-        colors=looks.COLORS,
+        logos=looks.LOGO_PICTURES,
+        picture=looks.picture,
         today=svc.today().isoformat(),
         error=error,
         msg=request.query_params.get("msg"),
@@ -518,7 +528,7 @@ async def accounts_submit(request: Request):
             active=(form.get("ativa") == "sim") if editing else None,
             institution=form.get("instituicao"),
             initials=form.get("sigla"),
-            color=form.get("cor"),
+            logo=form.get("logo"),
             version=form.get("versao") or None,
         )
     except (FinanceError, StorageError) as exc:
@@ -705,43 +715,65 @@ def _create_renewal_tasks(state) -> None:
 # ---- review queue ----------------------------------------------------------------
 
 
+def _kind(row: dict[str, Any], known: dict[str, Any]) -> str:
+    if row["estado"] == DOUBT or row.get("alerta"):
+        return "alone"
+    if row["estado"] == SUGGESTED and row.get("categoria") in known:
+        return "suggested"
+    return "pending"
+
+
+def _on_screen(found: list[dict[str, Any]], kind: str, key: str = "") -> dict[str, Any]:
+    """A purchase on Revisar, with what the page's script needs to decide and restore it."""
+    first = found[0]
+    category = (first.get("categoria") or "") if kind == "suggested" else ""
+    return {
+        **purchase_shown(found),
+        "key": key or first["id"],
+        "kind": kind,
+        "category": category,
+        # id|version|facts|only a rule judged it
+        "rows": " ".join(
+            f"{r['id']}|{r['versao']}|{facts(r)}|{int(rules_may_judge(r))}" for r in found
+        ),
+        "value": " ".join(f"{r['id']}|{r['versao']}|{category}" for r in found),
+        "saved": " ".join(f"{r['id']}|{r['versao']}|{r.get('categoria') or ''}" for r in found),
+    }
+
+
 def _queue_groups(rows: list[dict[str, Any]], known: dict[str, Any]) -> list[dict[str, Any]]:
     """The queue's groups: a category's suggestions, what is decided alone, then merchants."""
     groups: dict[tuple, dict[str, Any]] = {}
     for found in purchases(rows):
         row = found[0]
-        if row["estado"] == DOUBT or row.get("alerta"):
-            key = ("alone", row["id"])
-        elif row["estado"] == SUGGESTED and row.get("categoria") in known:
-            key = ("suggested", row["categoria"])
+        kind = _kind(row, known)
+        if kind == "alone":
+            key = (kind, row["id"])
+        elif kind == "suggested":
+            key = (kind, row["categoria"])
         else:
             # A row that doesn't say who was paid is never grouped with another.
-            key = ("pending", suggest.merchant(row) or row["id"])
-        shown = purchase_shown(found)
+            key = (kind, suggest.merchant(row) or row["id"])
         group = groups.setdefault(
             key,
             {
-                "kind": key[0],
+                "kind": kind,
                 "title": row["titulo"] or "Sem descrição",
                 "category": row.get("categoria") or "",
                 "purchases": [],
                 "cents": 0,
             },
         )
+        shown = _on_screen(found, kind)
         group["cents"] += shown["cents"]
-        category = row.get("categoria") or "" if key[0] != "pending" else ""
-        group["purchases"].append(
-            {
-                **shown,
-                "value": " ".join(f"{r['id']}|{r['versao']}|{category}" for r in found),
-            }
-        )
+        group["purchases"].append(shown)
     order = {"suggested": 0, "alone": 1, "pending": 2}
     return sorted(groups.values(), key=lambda g: order[g["kind"]])
 
 
-def _queue_pages(groups: list[dict[str, Any]]) -> list[tuple[int, list[dict[str, Any]]]]:
-    """(offset in rows, groups) per page. A group is only cut past what one action accepts."""
+def _first_page(groups: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
+    """(what fits on one page, whether more follows). A group is only cut past what one
+    action accepts."""
     parts: list[tuple[int, dict[str, Any]]] = []
     for group in groups:
         chunk, size = [], 0
@@ -752,122 +784,302 @@ def _queue_pages(groups: list[dict[str, Any]]) -> list[tuple[int, list[dict[str,
             chunk.append(item)
             size += item["count"]
         parts.append((size, _part(group, chunk)))
-    pages: list[tuple[int, list[dict[str, Any]]]] = []
-    offset, used = 0, 0
+    fitting, used = [], 0
     for size, group in parts:
-        if not pages or used + size > QUEUE_SIZE:
-            pages.append((offset, []))
-            used = 0
-        pages[-1][1].append(group)
+        if fitting and used + size > QUEUE_SIZE:
+            break
+        fitting.append(group)
         used += size
-        offset += size
-    return pages
+    return fitting, len(fitting) < len(parts)
 
 
 def _part(group: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any]:
     return {**group, "purchases": items, "cents": sum(i["cents"] for i in items)}
 
 
+def _here(view: str, after: str = "") -> str:
+    query = [("vista", view)] if view else []
+    query += [("depois", after)] if after else []
+    return f"/financas/revisar?{urlencode(query)}" if query else "/financas/revisar"
+
+
 def _review_page(
     request: Request,
     vista: str = "",
-    inicio: int = 0,
+    depois: str = "",
     error: str | None = None,
     status_code: int = 200,
+    posted: FormData | None = None,
 ):
     svc = _svc(request)
     review = request.app.state.services.finance_review
     view = "historico" if vista == "historico" else ""
+    msg = request.query_params.get("msg")
     try:
         found = review.screen(history=bool(view))
         rows, waiting = found["rows"], found["waiting"]
-        flags, recent = found["flags"], found["recent"]
+        flagged, recent = found["flags"], found["recent"]
     except FinanceError as exc:
         return failed(request, exc)
+    before, seen, after = None, set(), ""
+    if depois:
+        if place := review.place(depois):
+            (before, seen), after = place, depois
+        else:
+            msg = "A fila recomeçou do início."
     shown = choices(svc)
-    pages = _queue_pages(_queue_groups(rows, shown["category_marks"])) or [(0, [])]
-    index = max([i for i, (start, _) in enumerate(pages) if start <= inicio], default=0)
-    start, groups = pages[index]
+    left = [r for r in rows if r["id"] not in seen]
+    groups, more = _first_page(_queue_groups(left, shown["category_marks"]))
+    following = None
+    if more:
+        ids = {
+            r.partition("|")[0] for g in groups for p in g["purchases"] for r in p["rows"].split()
+        }
+        following = _here(view, review.keep_place(after, seen | ids))
     by_kind: dict[str, list] = {"suggested": [], "alone": [], "pending": []}
     for group in groups:
         by_kind[group["kind"]].append(group)
-    query = [("vista", view)] if view else []
-    query += [("inicio", str(start))] if start else []
+    chosen, checked = {}, None
+    if posted is not None:
+        # After an error the form comes back as it was sent.
+        fields = [(name, str(value)) for name, value in posted.multi_items()]
+        chosen = {k.removeprefix("categoria."): v for k, v in fields if k.startswith("categoria.")}
+        checked = {v for k, v in fields if k.startswith("item.")}
     return page(
         request,
         "financas_revisar.html",
         status_code,
         view=view,
-        start=start,
-        previous=pages[index - 1][0] if index else None,
-        following=pages[index + 1][0] if index + 1 < len(pages) else None,
-        here=f"/financas/revisar?{urlencode(query)}" if query else "/financas/revisar",
+        after=after,
+        previous=_here(view, before) if before is not None else None,
+        following=following,
+        here=_here(view, after),
         waiting=waiting,
         review_count=waiting["recentes"],
-        flags=flags,
-        link_cards=found["links"][:QUEUE_SIZE],
-        more_links=max(0, len(found["links"]) - QUEUE_SIZE),
-        broken_links=found["broken"],
+        flags=[_on_screen([r], "flag", f"c:{r['id']}") for r in flagged],
+        **_link_context(found["links"], found["broken"]),
         recent=recent,
         suggested=by_kind["suggested"],
-        checked=sum(len(g["purchases"]) for g in by_kind["suggested"]),
         alone=[p for g in by_kind["alone"] for p in g["purchases"]],
         pending=by_kind["pending"],
+        chosen=chosen,
+        checked=checked,
         today=svc.today(),
         error=error,
-        msg=request.query_params.get("msg"),
+        msg=msg,
         **shown,
     )
 
 
+def _link_context(cards: list[dict[str, Any]], broken: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "link_cards": cards[:QUEUE_SIZE],
+        "more_links": max(0, len(cards) - QUEUE_SIZE),
+        "broken_links": broken,
+    }
+
+
+def _links_html(request: Request, vista: str, depois: str) -> str:
+    """The links of the page, as they are now. They are only on the first page."""
+    if depois:
+        return ""
+    svc, review = _svc(request), request.app.state.services.finance_review
+    return templates.env.get_template("_financas_vinculos.html").render(
+        view=vista,
+        here=_here(vista),
+        today=svc.today(),
+        **_link_context(review.links.suggested(history=bool(vista)), review.links.flagged()),
+        **choices(svc),
+    )
+
+
+def _waiting(review) -> dict[str, int]:
+    return {"recentes": review.to_review(), "historico": review.to_review(history=True)}
+
+
 @router.get("/revisar", response_class=HTMLResponse)
-def review_page(request: Request, vista: str = "", inicio: int = 0):
+def review_page(request: Request, vista: str = "", depois: str = ""):
     page_user(request)
-    return _review_page(request, vista, inicio)
+    return _review_page(request, vista, depois)
+
+
+def _parsed(values: list[str]) -> list[dict[str, Any]]:
+    """`id|version|category` each, several in one value for installments."""
+    items = []
+    for value in (v for field in values for v in field.split()):
+        row_id, _, rest = value.partition("|")
+        version, _, category = rest.partition("|")
+        items.append({"id": row_id, "version": version, "category": category})
+    return items
+
+
+def _decided_items(values: list[str], pick: str) -> list[dict[str, Any]]:
+    items = []
+    for item in _parsed(values):
+        if category := pick or item["category"]:
+            items.append({**item, "category": category, "picked": bool(pick)})
+    return items
+
+
+def _action(review, form: FormData) -> tuple[str, list[dict[str, Any]], Callable[[], dict]]:
+    """(what it did, in words; the rows it names; the call), from a button of Revisar.
+
+    The form has `item.<key>` for what is checked, `categoria.<key>` for what was picked and
+    `linha.<key>` for a row with a button of its own, where a key is a purchase or a group."""
+
+    def values(name: str) -> list[str]:
+        return [str(v) for v in form.getlist(name)]
+
+    if "acao" in form:  # an action by its name
+        action, category = str(form["acao"]), str(form.get("categoria", ""))
+        items = _parsed(values("item"))
+        if action == "aprovar":
+            return "confirmados", items, lambda: review.approve(items, who=USER)
+        if action == "escolher":
+            return "confirmados", items, lambda: review.choose(items, category, who=USER)
+        if action == "desfazer":
+            return "voltaram para a fila", items, lambda: review.undo(items, who=USER)
+        if action == "conferir" and len(items) == 1:
+            return "conferidos", items, lambda: review.acknowledge(items[0], who=USER)
+        raise FinanceError("ação desconhecida")
+    if "conferir" in form:
+        items = _parsed(values("conferir"))
+        if len(items) != 1:
+            raise FinanceError("confira um alerta por vez")
+        return "conferidos", items, lambda: review.acknowledge(items[0], who=USER)
+    if "desfazer" in form:
+        items = _parsed(values("desfazer"))
+        return "voltaram para a fila", items, lambda: review.undo(items, who=USER)
+    alone, items = False, []
+    if "opcao" in form or "so" in form:
+        if "opcao" in form:
+            pick, _, key = str(form["opcao"]).partition(" ")
+        else:
+            key = str(form["so"])
+            pick = str(form.get(f"categoria.{key}", ""))
+        alone = True
+        items = _decided_items(values(f"linha.{key}") or values(f"item.{key}"), pick)
+    else:
+        for name, value in form.multi_items():
+            if name.startswith("item."):
+                pick = str(form.get(f"categoria.{name.removeprefix('item.')}", ""))
+                items += _decided_items([str(value)], pick)
+    if not items:
+        raise FinanceError("escolha a categoria ou marque uma sugestão antes de confirmar")
+    return "confirmados", items, lambda: review.confirm(items, who=USER, alone=alone)
 
 
 @router.post("/revisar", response_class=HTMLResponse)
 async def review_submit(request: Request):
-    page_user(request)
-    form = await request.form(max_fields=2000)
-    items = []
-    # One checkbox is one purchase: it may carry several installments.
-    for value in (v for field in form.getlist("item") for v in str(field).split()):
-        row_id, _, rest = value.partition("|")
-        version, _, category = rest.partition("|")
-        items.append({"id": row_id, "version": version, "category": category})
-    action, category = str(form.get("acao", "")), str(form.get("categoria", ""))
+    """A button of Revisar. The page's script asks for JSON and stays where it is."""
+    in_place = "application/json" in request.headers.get("accept", "")
+    if in_place:
+        try:
+            api_user(request)
+        except HTTPException as exc:
+            return JSONResponse({"erro": exc.detail}, exc.status_code, headers=NO_STORE)
+    else:
+        page_user(request)
+    form = await request.form(max_fields=FIELDS_MAX)
     vista = "historico" if form.get("vista") == "historico" else ""
-    typed_start = str(form.get("inicio", ""))
-    inicio = int(typed_start) if re.fullmatch(r"[0-9]{1,6}", typed_start) else 0
+    depois = str(form.get("depois", ""))
+    depois = depois if PLACE.fullmatch(depois) else ""
     review = request.app.state.services.finance_review
 
-    def act() -> tuple[str, dict[str, Any]]:
-        if action == "aprovar":
-            return "confirmados", review.approve(items, who=USER)
-        if action == "escolher":
-            return "confirmados", review.choose(items, category, who=USER)
-        if action == "desfazer":
-            return "voltaram para a fila", review.undo(items, who=USER)
-        if action == "conferir" and len(items) == 1:
-            return "conferidos", review.acknowledge(items[0], who=USER)
-        raise FinanceError("ação desconhecida")
+    def act() -> tuple[str, dict[str, Any], dict[str, Any] | None]:
+        done, items, call = _action(review, form)
+        result = call()
+        if not in_place:
+            return done, result, None
+        touched = {item["id"] for item in items}
+        return done, result, _in_place(request, form, vista, depois, touched, result)
 
     try:
-        done, result = await anyio.to_thread.run_sync(act)
+        done, result, answer = await anyio.to_thread.run_sync(act)
     except (FinanceError, StorageError) as exc:
-        return _review_page(request, vista, inicio, error=str(exc), status_code=422)
+        if in_place:
+            return JSONResponse({"erro": str(exc)}, 422, headers=NO_STORE)
+        return _review_page(request, vista, depois, str(exc), 422, form)
+    if answer is not None:
+        return JSONResponse(answer, headers=NO_STORE)
     if refused := result["refused"]:
         reasons = "; ".join(dict.fromkeys(r["reason"] for r in refused))
         error = f"{len(result['done'])} {done}. {len(refused)} não mudaram: {reasons}"
-        return _review_page(request, vista, inicio, error=error, status_code=409)
-    query = "vista=historico&" if vista else ""
-    if inicio:
-        query += f"inicio={inicio}&"
-    message = quote(f"{len(result['done'])} {done}")
-    return RedirectResponse(
-        f"/financas/revisar?{query}msg={message}", status_code=303, headers=NO_STORE
+        return _review_page(request, vista, depois, error, 409, form)
+    here = _here(vista, depois)
+    return back(here, f"{len(result['done'])} {done}")
+
+
+def _in_place(
+    request: Request,
+    form: FormData,
+    vista: str,
+    depois: str,
+    touched: set[str],
+    result: dict[str, Any],
+) -> dict[str, Any]:
+    """What changed on the screen: the rows of this action, as they are now, and those
+    where only a rule's suggestion changed, so their next confirmation isn't refused.
+    What someone else changed is left as shown, and refused when it is decided."""
+    svc, review = _svc(request), request.app.state.services.finance_review
+    screen = []
+    for field in form.getlist("tela"):  # key, then id|version|facts of each row shown
+        key, *entries = str(field).split() or [""]
+        seen = [parts for entry in entries if len(parts := entry.split("|")) >= 3]
+        if key and seen:
+            screen.append((key, seen))
+    now = review.current(parts[0] for _, seen in screen for parts in seen)
+    marks = categories_shown(svc.categories())
+    changed = []
+    for key, seen in screen:
+        ids = [parts[0] for parts in seen]
+        if touched.isdisjoint(ids):
+            found = [now.get(i, (None, False)) for i in ids]
+            if not all(
+                live and facts(row) == parts[2] and rules_may_judge(row)
+                for (row, live), parts in zip(found, seen, strict=True)
+            ):
+                continue
+            if all(r["versao"] == parts[1] for (r, _), parts in zip(found, seen, strict=True)):
+                continue
+        changed.append(_as_it_is(key, ids, now, marks))
+    html = templates.env.get_template("_revisar_resposta.html").render(
+        changed=changed,
+        recent=review.recent(),
+        view=vista,
+        here=_here(vista, depois),
+        today=svc.today(),
+        chosen={},
+        checked=set(),  # whatever just appeared waits unchecked
+        **choices(svc),
     )
+    return {
+        "feitos": [row["id"] for row in result["done"]],
+        "recusados": {r["id"]: r["reason"] for r in result["refused"]},
+        "contagens": _waiting(review),
+        "html": html,
+        "vinculos": _links_html(request, vista, depois),
+    }
+
+
+def _as_it_is(key: str, ids: list[str], now: dict, known: dict[str, Any]) -> dict[str, Any]:
+    """A purchase that was on the screen, as it is now."""
+    gone = {"key": key, "kind": "gone", "rows": " ".join(f"{i}|||0" for i in ids), "cents": 0}
+    if key.startswith("c:"):
+        row, _ = now.get(ids[0], (None, False))
+        if row is None or row.get("status_banco") == REMOVED:
+            return gone
+        return _on_screen([row], "flag" if row.get("alerta") else "checked", key)
+    found = [now[i][0] for i in ids if i in now and now[i][1]]
+    if not found:
+        return gone
+    waiting = [r for r in found if r["estado"] != CONFIRMED]
+    if not waiting:
+        return _on_screen(found, "done", key)
+    kind = _kind(waiting[0], known)
+    if len({(r["estado"], r.get("categoria") or "") for r in waiting}) > 1:
+        kind = "pending"  # installments that now differ: nothing is suggested for the purchase
+    return {**_on_screen(waiting, kind, key), "confirmed": len(found) - len(waiting)}
 
 
 # ---- links -----------------------------------------------------------------------
@@ -900,15 +1112,56 @@ def _link_action(linker, action: str, form) -> str:
     return "Ligado e confirmado"
 
 
+def _sides(form: FormData) -> set[str]:
+    """Every row a link form names, on either side."""
+    found = set()
+    for value in form.getlist("vinculo"):
+        parts = str(value).split("|", 5)
+        if len(parts) == 6:
+            found |= {parts[1], parts[5]}
+    return found
+
+
 @router.post("/vinculos", response_class=HTMLResponse)
 async def links_submit(request: Request):
-    page_user(request)
-    form = await request.form()
+    """A button of a link. Revisar's script asks for JSON and stays where it is."""
+    in_place = "application/json" in request.headers.get("accept", "")
+    if in_place:
+        try:
+            api_user(request)
+        except HTTPException as exc:
+            return JSONResponse({"erro": exc.detail}, exc.status_code, headers=NO_STORE)
+    else:
+        page_user(request)
+    form = await request.form(max_fields=FIELDS_MAX)
     vista = "historico" if form.get("vista") == "historico" else ""
+    depois = str(form.get("depois", ""))
+    depois = depois if PLACE.fullmatch(depois) else ""
     linker = request.app.state.services.finance_review.links
     action = str(form.get("acao", ""))
+
+    def act() -> tuple[str, dict[str, Any] | None]:
+        refused = []
+        try:
+            message = _link_action(linker, action, form)
+        except (FinanceError, StorageError) as exc:
+            if not in_place:
+                raise
+            # Answered like a decision: the screen gets the link as it is now.
+            message, refused = "", [{"id": i, "reason": str(exc)} for i in _sides(form)]
+        if not in_place:
+            return message, None
+        touched = _sides(form)
+        result = {"done": [] if refused else [{"id": i} for i in touched], "refused": refused}
+        answer = _in_place(request, form, vista, depois, touched, result)
+        return message, answer | {"mensagem": message}
+
     try:
-        message = await anyio.to_thread.run_sync(_link_action, linker, action, form)
+        message, answer = await anyio.to_thread.run_sync(act)
     except (FinanceError, StorageError) as exc:
+        if in_place:
+            return JSONResponse({"erro": str(exc)}, 422, headers=NO_STORE)
         return _review_page(request, vista, error=str(exc), status_code=422)
+    if answer is not None:
+        return JSONResponse(answer, headers=NO_STORE)
     return back(f"/financas/revisar{'?vista=historico' if vista else ''}", message)

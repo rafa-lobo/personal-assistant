@@ -291,7 +291,8 @@ class AssistantMCP:
 
         @tool(annotations=READ)
         async def list_accounts(include_inactive: bool = False) -> dict[str, Any]:
-            """Bank, card, investment and cash accounts, with the latest recorded balance.
+            """Bank, card, investment and cash accounts, with the latest recorded balance,
+            the logo the owner chose, the bank's connector, and the `logos` ids that exist.
             space, closing_day and due_day apply before the first of space_changes and
             cycles. Pass version to save_account when changing any of these."""
             return await run(t.list_accounts, include_inactive)
@@ -307,7 +308,7 @@ class AssistantMCP:
             active: bool | None = None,
             institution: str | None = None,
             initials: str | None = None,
-            color: str | None = None,
+            logo: str | None = None,
             cycle_from: str | None = None,
             remove_cycle: str | None = None,
             space_from: str | None = None,
@@ -318,9 +319,10 @@ class AssistantMCP:
             """Create an account (no account_id: name and kind required) or change one.
             Only when the owner asks. kind: corrente, cartao, poupanca, investimento,
             dinheiro. closing_day and due_day are for cards. space defaults to pessoal.
-            institution and initials (1-2 characters) are the bank's mark in the app, and
-            color (azul, petroleo, verde, oliva, terracota, vinho, roxo, grafite) fills
-            that mark on a card only; "" clears.
+            logo is the bank's mark in the app: an id from list_accounts' `logos` (Pluggy's
+            connector ids), or "nenhum" for none. Without one the bank connector's is used.
+            institution and initials (1-2 characters) are the mark when there is no logo.
+            "" clears.
             cycle_from "AAAA-MM": closing_day and due_day are a cycle starting with the
             bill that closes in that month. space_from "AAAA-MM-DD": space starts that
             day. remove_cycle and remove_space take one of these changes out.
@@ -340,7 +342,7 @@ class AssistantMCP:
                 active=active,
                 institution=institution,
                 initials=initials,
-                color=color,
+                logo=logo,
                 cycle_from=cycle_from,
                 remove_cycle=remove_cycle,
                 space_from=space_from,
@@ -367,14 +369,17 @@ class AssistantMCP:
         async def save_category(
             label: str,
             group: str,
-            nature: str = "despesa",
-            essential: bool = False,
+            nature: str | None = None,
+            essential: bool | None = None,
             category_id: str | None = None,
             icon: str | None = None,
+            approval: str | None = None,
         ) -> dict[str, Any]:
-            """Create a category, or change one by category_id (send every field: the id
-            never changes). Only when the owner asks. icon is optional: omitted keeps it,
-            "" makes it automatic, and an invalid one returns the list of names."""
+            """Create a category, or change one by category_id (the id never changes).
+            Only when the owner asks. Omitted nature, essential and icon are kept; a new
+            category is a despesa. icon "" makes it automatic, and an invalid one returns
+            the list of names. Changing the nature of an existing category moves totals:
+            show the change and send approval, the owner's own words."""
             return await writing(
                 t.save_category,
                 label=label,
@@ -383,6 +388,7 @@ class AssistantMCP:
                 essential=essential,
                 category_id=category_id,
                 icon=icon,
+                approval=approval,
             )
 
         @tool(annotations=READ)
@@ -531,7 +537,9 @@ class AssistantMCP:
         ) -> dict[str, Any]:
             """Transactions waiting for the owner: suggestions, doubts and pending ones, a
             merchant's rows together, plus warnings on rows already confirmed. history=true
-            is the backlog from before each bank was connected."""
+            is the backlog from before each bank was connected. Confirming takes rows out
+            and changes other rows' suggestions and versions, so after a confirmation read
+            again from offset 0 instead of going on from an old offset or version."""
             return await run(t.review_queue, history, limit, offset)
 
         @tool(annotations=WRITE)

@@ -6,6 +6,7 @@
   const choices = [...dialog.querySelectorAll("[data-value]")];
   const fold = (text) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
   let current = null; // {select, button}
+  const fields = new WeakMap(); // select: its {select, button}
 
   const draw = ({ select, button }) => {
     const choice = select.value && choices.find((c) => c.dataset.value === select.value);
@@ -33,7 +34,8 @@
     dialog.showModal();
   };
 
-  for (const select of document.querySelectorAll("select[data-picker]")) {
+  const add = (select) => {
+    if (fields.has(select)) return;
     const button = document.createElement("button");
     button.type = "button";
     button.className = "pick-category";
@@ -48,8 +50,16 @@
     select.classList.add("sr-only");
     select.tabIndex = -1;
     select.after(button);
+    fields.set(select, field);
     draw(field);
-  }
+  };
+  const enhance = (root) => root.querySelectorAll("select[data-picker]").forEach(add);
+  enhance(document);
+  window.financePicker = {
+    enhance,
+    draw: (select) => fields.has(select) && draw(fields.get(select)),
+    open: (select) => fields.has(select) && open(fields.get(select)),
+  };
   search.addEventListener("input", filter);
   search.addEventListener("keydown", (event) => {
     if (event.key !== "Enter") return;
@@ -61,35 +71,16 @@
     if (event.target === dialog || event.target.closest("[data-close]")) return dialog.close();
     const choice = event.target.closest("[data-value]");
     if (!choice || !current) return;
+    if (!current.select.isConnected) {
+      // The row came back from the server while the picker was open.
+      const name = CSS.escape(current.select.name);
+      current = fields.get(document.querySelector(`select[data-picker][name="${name}"]`));
+      if (!current || current.select.closest("[inert]")) return dialog.close();
+    }
     current.select.value = choice.dataset.value;
     current.select.dispatchEvent(new Event("change", { bubbles: true }));
     draw(current);
     dialog.close();
     current.button.focus();
   });
-})();
-
-// Revisar: the approve button says how many are checked, and a decision keeps the scroll.
-(() => {
-  const button = document.querySelector("[data-approve]");
-  if (button) {
-    const count = () => {
-      const n = document.querySelectorAll('input[name="item"][form="aprovar"]:checked').length;
-      button.disabled = !n;
-      button.textContent = n === 1 ? "Aprovar a marcada" : `Aprovar as ${n} marcadas`;
-    };
-    document.addEventListener("change", (e) => e.target.form?.id === "aprovar" && count());
-    window.addEventListener("pageshow", count);
-  }
-  const KEY = "revisar-scroll";
-  try {
-    const saved = sessionStorage.getItem(KEY);
-    sessionStorage.removeItem(KEY);
-    if (saved && !document.querySelector('.flash[role="alert"]')) scrollTo(0, Number(saved));
-    for (const form of document.querySelectorAll("form[data-keep-place]")) {
-      form.addEventListener("submit", () => sessionStorage.setItem(KEY, String(scrollY)));
-    }
-  } catch (_) {
-    // No storage: the page just opens at the top.
-  }
 })();

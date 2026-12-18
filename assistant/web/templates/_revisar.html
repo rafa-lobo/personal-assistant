@@ -1,0 +1,115 @@
+{# The rows of Revisar, for the page and for what comes back in place. #}
+{% from "_financas.html" import category_select, installments, notes, origin with context %}
+
+{% macro facts(r, p=None) %}
+<a class="txn review-txn" href="/financas/l/{{ r.id }}?volta={{ here | urlencode }}">
+  <span class="txn-title">{{ r.titulo or 'Sem descrição' }}{{ installments(r, p) }}</span>
+  <span class="txn-amount amount {% if r.centavos > 0 %}ok-text{% endif %}">{{ (p.cents if p else r.centavos) | valor }}</span>
+  <span class="txn-when">{{ day_label(r.data, today) }}</span>
+  {{ origin(r, p) }}
+  {% if r.titulo != r.descricao %}<span class="txn-bank">{{ r.descricao }}</span>{% endif %}
+  {{ notes(r) }}
+</a>
+{% endmacro %}
+
+{# What the script reads: the kind, the suggestion and the version of each row shown. #}
+{% macro attrs(p, group='') -%}
+id="l-{{ p.key.removeprefix('c:') }}" data-key="{{ p.key }}" data-rows="{{ p.rows }}" data-kind="{{ 'member' if group else p.kind }}" data-cents="{{ p.cents }}"
+{%- if p.category %} data-category="{{ p.category }}"{% endif %}
+{%- if group %} data-in="{{ group }}"{% endif %}
+{%- endmacro %}
+
+{# A box of a row without a category shows only once one is picked (see app.css). #}
+{% macro box(p, name, label, on=True) -%}
+<label class="pick"><input type="checkbox" name="item.{{ name }}" value="{{ p.value }}" {% if checked is none and on or checked is not none and p.value in checked %}checked{% endif %}{% if p.kind != 'suggested' %} data-needs-pick{% endif %} aria-label="{{ label }} {{ p.row.titulo }}"></label>
+{%- endmacro %}
+
+{% macro own_choice(p, empty) %}
+<input type="hidden" name="linha.{{ p.key }}" value="{% for r in p.value.split() %}{{ r.rpartition('|')[0] }}| {% endfor %}">
+<div class="choose">
+  {{ category_select(category_groups, chosen.get(p.key, ''), empty=empty, name='categoria.' ~ p.key, label='Categoria de ' ~ p.row.titulo) }}
+  <button class="btn" name="so" value="{{ p.key }}">Confirmar</button>
+</div>
+{% endmacro %}
+
+{% macro other(p, label) %}
+<details class="other" {% if chosen.get(p.key) %}open{% endif %}>
+  <summary>{{ label }}</summary>
+  {{ own_choice(p, 'Categoria…') }}
+</details>
+{% endmacro %}
+
+{# `told`: the row arrived in place, so it says its category itself, with no heading to. #}
+{% macro purchase(p, group='', told=False) %}
+{% set r = p.row %}
+<li {{ attrs(p, group) }} tabindex="-1" class="review-row{% if p.kind in ('alone', 'pending', 'flag') %} needs-row{% endif %}{% if p.kind in ('done', 'checked', 'gone') %} decided-row{% endif %}">
+{% if p.kind == 'gone' %}
+  <p class="row-state">Não está mais na fila</p>
+{% else %}
+  <div class="pick-row">
+  {% if p.kind in ('done', 'checked') %}<span class="pick done-mark">{{ icon('check', 's') }}</span>
+  {% elif p.kind == 'suggested' %}{{ box(p, p.key, 'Confirmar') }}
+  {% elif p.kind == 'pending' or p.kind == 'alone' and not r.alerta %}{{ box(p, group or p.key, 'Selecionar') }}
+  {% else %}<span class="pick"></span>{% endif %}
+    {{ facts(r, p) }}
+  </div>
+  {% if p.confirmed %}<p class="row-state">{{ p.confirmed }} {{ 'parcela já confirmada' if p.confirmed == 1 else 'parcelas já confirmadas' }}</p>{% endif %}
+  {% if p.kind in ('done', 'checked') %}
+  <p class="row-state confirmed">
+    <span>{{ 'Confirmado' if p.kind == 'done' else 'Conferido' }}</span>
+    {% set c = category_marks.get(r.categoria) %}
+    {% if r.categoria %}<span class="state-cat">{{ icon(c.icon if c else 'tag', 's') }}{{ c.label if c else r.categoria }}</span>{% endif %}
+    {% if p.kind == 'done' %}<button class="link-btn" name="desfazer" value="{{ p.saved }}">Desfazer</button>{% endif %}
+  </p>
+  {% elif p.kind == 'flag' %}
+  <div class="options"><button class="btn" name="conferir" value="{{ p.saved }}">Conferi</button></div>
+  {% elif p.kind == 'suggested' %}
+  {% if told %}{% set c = category_marks[p.category] %}
+  <p class="row-state suggested"><span>Sugerida</span><span class="state-cat">{{ icon(c.icon, 's') }}{{ c.label }}</span></p>
+  {% endif %}
+  {{ other(p, 'Outra categoria') }}
+  {% elif p.kind == 'alone' %}
+  {% if r.pergunta %}<p class="ask wrap">{{ r.pergunta }}</p>{% endif %}
+  {% set options = (r.opcoes or '').split() if r.estado == 'duvida' else ([r.categoria] if r.categoria else []) %}
+  {% set known = options | select('in', category_marks) | list %}
+  {% if known %}
+  <div class="options">
+    {% for c in known %}
+    <button class="btn" name="opcao" value="{{ c }} {{ p.key }}">{{ icon(category_marks[c].icon, 's') }}{{ category_marks[c].label }}</button>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {{ other(p, 'Outra…' if known else 'Definir categoria') }}
+  {% elif not group %}
+  {{ own_choice(p, 'Definir categoria') }}
+  {% endif %}
+{% endif %}
+  <p class="row-note" role="status" hidden></p>
+</li>
+{% endmacro %}
+
+{% macro recent_list(rows) %}
+<div data-recent>
+{% if rows %}
+<details class="panel gap-top">
+  <summary>Confirmados recentemente</summary>
+  <form method="post" action="/financas/revisar" id="recentes">
+    <input type="hidden" name="vista" value="{{ view }}">
+    <ul class="group-rows">
+      {% for r in rows %}
+      <li data-recent-id="{{ r.id }}" tabindex="-1">
+        <div class="pick-row">
+          <label class="pick"><input type="checkbox" name="desfazer" value="{{ r.id }}|{{ r.versao }}|{{ r.categoria }}" aria-label="Desfazer {{ r.titulo }}"></label>
+          {{ facts(r) }}
+        </div>
+        <p class="decided">{{ category_names.get(r.categoria, r.categoria) }}{% if r.decidido_por and r.decidido_por != 'usuario' %} · {{ r.decidido_por }}{% endif %}{% if r.aprovacao %} · “{{ r.aprovacao }}”{% endif %}</p>
+        <p class="row-note" role="status" hidden></p>
+      </li>
+      {% endfor %}
+    </ul>
+    <button class="btn gap-top" name="desfazer" value="">Desfazer marcados</button>
+  </form>
+</details>
+{% endif %}
+</div>
+{% endmacro %}

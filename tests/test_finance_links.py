@@ -1214,3 +1214,55 @@ def test_the_link_route_needs_the_owner_and_caches_nothing(web, fin):
     web.cookies.clear()
     out = web.post("/financas/vinculos", data={"acao": "ligar"}, follow_redirects=False)
     assert out.headers["location"] == "/login"
+
+
+# ---- Revisar stays where it is
+
+
+def in_place(web, action, **extra):
+    url, data = form_of(web.get("/financas/revisar").text, action)
+    out = web.post(url, data=data | extra, headers={"Accept": "application/json"})
+    assert out.status_code == 200
+    return out.json()
+
+
+def test_a_link_confirmed_in_place_answers_with_the_new_screen(web, fin):
+    sent, received = pair(fin)
+    answer = in_place(web, "ligar", vista="", depois="")
+    assert answer["mensagem"] == "Ligado e confirmado" and not answer["recusados"]
+    assert set(answer["feitos"]) == {sent["id"], received["id"]}
+    assert "Vínculos" not in answer["vinculos"] and answer["contagens"]["recentes"] == 0
+    assert now(fin, received)["estado"] == "confirmada"
+
+
+def test_a_link_refused_in_place_says_why_and_shows_it_as_it_is(web, fin):
+    sent, _ = pair(fin)
+    url, data = form_of(web.get("/financas/revisar").text, "ligar")
+    cells(fin, sent, nota="mudou em outra aba")
+    out = web.post(url, data=data, headers={"Accept": "application/json"})
+    answer = out.json()
+    assert out.status_code == 200 and "mudou" in answer["recusados"][sent["id"]]
+    assert "Vínculos" in answer["vinculos"] and not answer["feitos"]
+
+
+def test_the_link_forms_are_not_inside_revisars_form(web, fin):
+    pair(fin)
+    add(fin, amount="-12", description="Outra Loja Inventada")
+    page = web.get("/financas/revisar").text
+    assert page.index('action="/financas/vinculos"') < page.index('id="revisar"')
+
+
+def test_upgrade_in_productions_order_adds_what_is_missing(settings, tmp_path, monkeypatch):
+    """main shipped 011 before 009 and 010: they still apply, on top of it."""
+    old = tmp_path / "migrations"
+    old.mkdir()
+    for script in db_module.MIGRATIONS_DIR.glob("*.sql"):
+        if not script.name.startswith(("009_", "010_")):
+            shutil.copy(script, old)
+    with monkeypatch.context() as patch:
+        patch.setattr(db_module, "MIGRATIONS_DIR", old)
+        db_module.Database(settings.db_path).migrate()
+    upgraded = Services(settings)
+    upgraded.sync_once()
+    assert upgraded.db.query("SELECT link FROM finance_transactions LIMIT 1")
+    assert upgraded.db.query("SELECT cycles, logo FROM finance_accounts LIMIT 1") is not None

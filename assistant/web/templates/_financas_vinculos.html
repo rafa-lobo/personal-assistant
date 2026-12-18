@@ -16,17 +16,18 @@
   <ul class="rows">
     {% for e in broken_links %}
     <li class="needs-row">
+      <p class="row-note" role="status" hidden></p>
       {{ transaction_side(e.row, here) }}
       {{ far_side(e) }}
       <p class="link-note attention">{{ e.problem }}</p>
       <div class="options">
         {% if e.keep %}
-        <form method="post" action="/financas/vinculos" data-keep-place>
+        <form method="post" action="/financas/vinculos">
           {{ link_hidden('ligar') }}<input type="hidden" name="vinculo" value="{{ link_value(e) }}">
           <button class="btn">Ainda vale</button>
         </form>
         {% endif %}
-        <form method="post" action="/financas/vinculos" data-keep-place>
+        <form method="post" action="/financas/vinculos">
           {{ link_hidden('desfazer') }}<input type="hidden" name="vinculo" value="{{ link_value(e) }}">
           <button class="btn">Desfazer vínculo</button>
         </form>
@@ -42,13 +43,14 @@
   <ul class="rows">
     {% for card in link_cards %}
     <li class="needs-row">
+      <p class="row-note" role="status" hidden></p>
       {{ transaction_side(card.row, here) }}
       {% if card.ask %}<p class="link-note attention">{% if card.options | length > 1 %}Qual destes? Nenhum está escolhido.{% else %}Outro lançamento também poderia ser este par. Confira.{% endif %}</p>{% endif %}
       {% for o in card.options %}
       {{ far_side(o) }}
       {% set moves = o.kind in ('transferencia', 'pagamento_fatura') %}
       {% if moves or o.category %}
-      <form method="post" action="/financas/vinculos" class="link-form" data-keep-place>
+      <form method="post" action="/financas/vinculos" class="link-form">
         {{ link_hidden('ligar') }}<input type="hidden" name="vinculo" value="{{ link_value(o) }}">
         {% if moves %}{{ movement_select(o.category) }}{% else %}<span class="link-category">fica em {{ category_names.get(o.category, o.category) }}</span>{% endif %}
         <button class="btn">Ligar e confirmar</button>
@@ -58,7 +60,7 @@
       {% endif %}
       {% if o.by and o.by != 'regra' %}<p class="link-note">sugerido por {{ o.by }}</p>{% endif %}
       {% endfor %}
-      <form method="post" action="/financas/vinculos" class="options" data-keep-place>
+      <form method="post" action="/financas/vinculos" class="options">
         {{ link_hidden('recusar') }}
         {% for o in card.options %}<input type="hidden" name="vinculo" value="{{ link_value(o) }}">{% endfor %}
         <button class="btn">{{ 'Nenhum destes' if card.options | length > 1 else 'Não é' }}</button>

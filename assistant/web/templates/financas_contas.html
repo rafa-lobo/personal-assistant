@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_financas.html" import bank, flashes, settings_head with context %}
+{% from "_financas.html" import bank, flashes, logo_image, settings_head with context %}
 {% block title %}Contas · Assistente{% endblock %}
 {% block content %}
 {{ settings_head('contas') }}
@@ -19,12 +19,29 @@
     <label class="field"><span>Fecha no dia <small class="muted">(cartão)</small></span><input type="number" name="fechamento" min="1" max="31" value="{{ a.closing_day or '' if a }}"></label>
     <label class="field"><span>Vence no dia <small class="muted">(cartão)</small></span><input type="number" name="vencimento" min="1" max="31" value="{{ a.due_day or '' if a }}"></label>
   </div>
-  <div class="field-row">
-    <label class="field"><span>Sigla <small class="muted">(1 ou 2)</small></span><input type="text" name="sigla" maxlength="2" value="{{ a.initials or '' if a }}" placeholder="{{ account_marks[a.id].initials if a }}"></label>
-    <label class="field"><span>Cor <small class="muted">(do cartão)</small></span>
-      <select name="cor"><option value="">Automática</option>{% for k in colors %}<option value="{{ k }}" {% if a and a.color == k %}selected{% endif %}>{{ k | capitalize }}</option>{% endfor %}</select>
-    </label>
-  </div>
+  {% set mark = account_marks[a.id] if a else {} %}
+  <fieldset class="logo-field">
+    <legend>Logo do banco</legend>
+    <div class="logo-choice named">
+      <label>
+        <input type="radio" name="logo" value="" {% if not mark.chosen %}checked{% endif %}>
+        <span class="bank">{% if mark.automatic %}{{ logo_image(mark.automatic, lazy=true) }}{% elif a %}<b class="acct">{{ mark.initials }}</b>{% endif %}</span>Automática
+      </label>
+      <label>
+        <input type="radio" name="logo" value="nenhum" {% if mark.chosen == 'nenhum' %}checked{% endif %}>
+        <span class="bank">{% if a %}<b class="acct">{{ mark.initials }}</b>{% endif %}</span>Sem logo
+      </label>
+    </div>
+    <div class="logo-choice grid">
+      {% for id in logos %}
+      <label title="Logo {{ id }}">
+        <input type="radio" name="logo" value="{{ id }}" aria-label="Logo {{ id }}" {% if mark.chosen == id %}checked{% endif %}>
+        {{ logo_image(picture(id), lazy=true) }}
+      </label>
+      {% endfor %}
+    </div>
+  </fieldset>
+  <label class="field"><span>Sigla <small class="muted">(1 ou 2, sem logo)</small></span><input type="text" name="sigla" maxlength="2" value="{{ a.initials or '' if a }}" placeholder="{{ account_marks[a.id].initials if a }}"></label>
   <label class="field"><span>Instituição <small class="muted">(se o nome da conta não disser o banco)</small></span><input type="text" name="instituicao" maxlength="60" value="{{ a.institution or '' if a }}"></label>
 {% endmacro %}
 <div class="panel-grid">

@@ -9,6 +9,8 @@ paths are compared in a canonical form: "_Sistema./Lixeira" is the trash too.
   them: the AI instructions, the vault configuration and the finance data.
 - In the finance folder, the properties of account and category notes decide totals and
   dates: only the finance service changes them. The text of those notes is an ordinary note.
+- With finance on, the public holidays move card due dates, so the `feriados_AAAA` lists
+  are the owner's to change. Personal days off stay open.
 """
 
 from __future__ import annotations
@@ -17,7 +19,13 @@ import unicodedata
 
 from ..storage.base import InvalidPath, is_ignored, normalize_path
 from .config import CONFIG_PATH, VaultConfig
-from .frontmatter import Document, FrontmatterError, frontmatter_hint, normalize_newlines
+from .frontmatter import (
+    Document,
+    FrontmatterError,
+    frontmatter_hint,
+    normalize_newlines,
+    to_jsonable,
+)
 
 # A note's `tipo` whose properties only the finance service changes. A new kind of note that
 # decides numbers (debts, for instance) goes here.
@@ -122,3 +130,25 @@ def locked_part(data: bytes | None) -> object:
     except FrontmatterError:
         return tuple(doc.lines)
     return tuple(doc.lines) if kind in FINANCE_NOTE_TYPES else None
+
+
+def is_holidays(path: str, config: VaultConfig) -> bool:
+    return config.finance_enabled and canonical(path) == canonical(config.folder("feriados"))
+
+
+def public_holidays(data: bytes | None) -> object:
+    """The `feriados_AAAA` lists of the holidays note, read as the calendar reads them."""
+    if data is None:
+        return {}
+    try:
+        text = normalize_newlines(data.decode("utf-8"))
+    except UnicodeDecodeError:
+        return data
+    if frontmatter_hint(text):
+        return text
+    doc = Document.parse(text)
+    try:
+        found = to_jsonable(doc.data())
+    except FrontmatterError:
+        return tuple(doc.lines)
+    return {k: v for k, v in found.items() if str(k).startswith("feriados_")}

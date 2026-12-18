@@ -1,0 +1,4 @@
+{# Answer to a button of Revisar: the rows that changed, as they are now. #}
+{% from "_revisar.html" import purchase, recent_list with context %}
+<ul data-changed>{% for p in changed %}{{ purchase(p, told=True) }}{% endfor %}</ul>
+{{ recent_list(recent) }}

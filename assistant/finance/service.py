@@ -187,7 +187,12 @@ class FinanceService:
         where = "" if include_inactive else " WHERE a.active = 1"
         rows = self.db.query(
             "SELECT a.id, a.name, a.kind, a.space, a.closing_day, a.due_day, a.active,"
-            " a.institution, a.initials, a.color, a.cycles, a.spaces, a.history_error,"
+            " a.institution, a.initials, a.logo, a.cycles, a.spaces, a.history_error,"
+            # An account renewed at the bank has an old item too: the one in use wins.
+            " (SELECT i.connector FROM finance_sources s"
+            "  JOIN finance_sync_items i ON i.item = s.item"
+            "  WHERE s.account = a.id AND s.approved IS NOT NULL AND i.connector IS NOT NULL"
+            "  ORDER BY s.active DESC, s.approved DESC LIMIT 1) AS connector,"
             " (SELECT b.cents FROM finance_balances b WHERE b.account = a.id"
             "  ORDER BY b.date DESC, b.rowid DESC LIMIT 1) AS balance,"
             " (SELECT MAX(b.date) FROM finance_balances b WHERE b.account = a.id) AS balance_date"
@@ -214,7 +219,7 @@ class FinanceService:
         active: bool | None = None,
         institution: str | None = None,
         initials: str | None = None,
-        color: str | None = None,
+        logo: str | None = None,
         cycle_from: str | None = None,
         remove_cycle: str | None = None,
         space_from: str | None = None,
@@ -223,7 +228,7 @@ class FinanceService:
         approval: str | None = None,
     ) -> dict[str, Any]:
         """Create (no id) or change (id) an account. None leaves a field as it is;
-        "" clears institution, initials or color.
+        "" clears institution, initials or logo (the bank's own is then used).
 
         With cycle_from (a month), closing_day and due_day are a cycle from the bill that
         closes in it. With space_from (a date), space is from that day on. Without them
@@ -234,8 +239,11 @@ class FinanceService:
         self.require()
         if approval:  # checked even when nothing needs it: it goes to the audit log as one
             decider(who, approval)
-        if color and color not in looks.COLORS:
-            raise FinanceError("cor inválida: use " + ", ".join(looks.COLORS))
+        if logo:
+            if not looks.known_logo(logo):
+                known = ", ".join((looks.NO_LOGO, *looks.LOGO_IDS))
+                raise FinanceError(f"logo desconhecido: use vazio (automático) ou {known}")
+            logo = str(logo)
         if initials:
             initials = initials.strip().upper()
             if not looks.INITIALS.fullmatch(initials):
@@ -281,7 +289,7 @@ class FinanceService:
             "ativa": active,
             "instituicao": institution,
             "sigla": initials,
-            "cor": color,
+            "logo": logo,
         }
         with self.lock:
             if account_id:
@@ -394,27 +402,39 @@ class FinanceService:
         who: str,
         label: str,
         group: str,
-        nature: str = "despesa",
-        essential: bool = False,
+        nature: str | None = None,
+        essential: bool | None = None,
         category_id: str | None = None,
         icon: str | None = None,
+        approval: str | None = None,
     ) -> dict[str, Any]:
-        """icon: None leaves it as it is, "" goes back to the automatic one."""
+        """nature, essential, icon: None leaves it as it is; icon "" goes back to the
+        automatic one. A nature decides totals of rows that exist: only the owner changes
+        it, or his approval words."""
         self.require()
         if icon and icon not in looks.CATEGORY_ICONS:
             raise FinanceError("ícone inválido: use " + ", ".join(looks.CATEGORY_ICONS))
         label, group = plain_text(label, 80), plain_text(group, 60)
         if not label or not group:
             raise FinanceError("categoria precisa de nome e grupo")
-        if nature not in NATURES:
+        if nature is not None and nature not in NATURES:
             raise FinanceError("natureza inválida: use " + ", ".join(NATURES))
         with self.lock:
             if category_id:
                 existing = self.db.query_one(
-                    "SELECT path, icon FROM finance_categories WHERE id = ?", (category_id,)
+                    "SELECT path, icon, nature, essential FROM finance_categories WHERE id = ?",
+                    (category_id,),
                 )
                 if existing is None:
                     raise FinanceError(f"categoria não existe: {category_id}")
+                moves = nature not in (None, existing["nature"]) and not is_user(who)
+                approved = who.startswith(VIA) and len(plain_text(approval, APPROVAL_MAX)) >= 2
+                if moves and not approved:
+                    raise FinanceError(
+                        "mudar a natureza mexe nos totais: só com a aprovação do dono"
+                    )
+                nature = nature or existing["nature"]
+                essential = bool(existing["essential"]) if essential is None else essential
                 path, adding = existing["path"], False
                 if icon == "" and not existing["icon"]:
                     icon = None
@@ -433,8 +453,8 @@ class FinanceService:
                 "id": category_id,
                 "grupo": group,
                 "nome": label,
-                "natureza": nature,
-                "essencial": essential,
+                "natureza": nature or "despesa",
+                "essencial": bool(essential),
             }
             if icon or (icon == "" and not adding):
                 item["icone"] = icon

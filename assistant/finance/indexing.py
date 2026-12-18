@@ -67,7 +67,7 @@ def make_note_handlers(runtime: Runtime):
         conn.execute(
             "INSERT OR REPLACE INTO finance_accounts"
             " (path, id, name, kind, space, closing_day, due_day, active,"
-            " institution, initials, color, cycles, spaces, history_error)"
+            " institution, initials, logo, cycles, spaces, history_error)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 path,
@@ -80,7 +80,7 @@ def make_note_handlers(runtime: Runtime):
                 int(fm.get("ativa") is not False),
                 str(fm.get("instituicao") or "")[:60] or None,
                 str(fm.get("sigla") or "")[:2].upper() or None,
-                _one_of(fm.get("cor"), looks.COLORS),
+                looks.known_logo(fm.get("logo")),
                 json.dumps(history["cycles"]),
                 json.dumps(history["spaces"]),
                 history["history_error"],

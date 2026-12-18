@@ -743,8 +743,8 @@ def test_an_ai_changes_account_history_only_with_approval_and_version(fin, tools
 
 
 def test_an_ai_still_renames_without_approval(tools):
-    saved = tools.save_account(actor="Assistente", account_id=CREDIT, color="roxo", closing_day=28)
-    assert saved["color"] == "roxo"
+    saved = tools.save_account(actor="Assistente", account_id=CREDIT, initials="CA", closing_day=28)
+    assert saved["initials"] == "CA"
 
 
 def test_an_ai_sets_a_rows_space_only_with_approval(fin, tools):

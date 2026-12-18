@@ -56,6 +56,12 @@ def _code(value: Any) -> str:
     return value if isinstance(value, str) and re.fullmatch(r"[A-Z_]{1,60}", value) else "?"
 
 
+def _connector(item: dict[str, Any]) -> str | None:
+    connector = item.get("connector")
+    number = connector.get("id") if isinstance(connector, dict) else None
+    return str(number) if type(number) is int and 0 < number < 10**6 else None
+
+
 def vault_in_repository(settings) -> bool:
     """A local vault inside this (public) repository, like the example one."""
     if settings.storage != "local":
@@ -305,8 +311,10 @@ class FinanceSync:
 
     def _item(self, client, item_id: str, import_rows: bool, accept, result) -> None:
         status, refreshed, error, accounts = None, None, None, []
+        connector = None
         try:
             item = client.item(item_id)
+            connector = _connector(item)
             status = _code(item.get("status"))
             execution = _code(item.get("executionStatus"))
             refreshed = str(item.get("lastUpdatedAt") or "")[:30] or None
@@ -324,11 +332,12 @@ class FinanceSync:
         if not error and not accounts and expected:
             error = "o banco devolveu nenhuma conta: nada foi alterado"
         self.db.execute(
-            "INSERT INTO finance_sync_items (item, checked_at, status, updated_at, error)"
-            " VALUES (?, ?, ?, ?, ?) ON CONFLICT(item) DO UPDATE SET"
+            "INSERT INTO finance_sync_items (item, checked_at, status, updated_at, error,"
+            " connector) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(item) DO UPDATE SET"
             " checked_at = excluded.checked_at, status = excluded.status,"
-            " updated_at = excluded.updated_at, error = excluded.error",
-            (item_id, _utc_now(), status, refreshed, error),
+            " updated_at = excluded.updated_at, error = excluded.error,"
+            " connector = COALESCE(excluded.connector, connector)",
+            (item_id, _utc_now(), status, refreshed, error, connector),
         )
         if error:
             result["errors"].append(error)

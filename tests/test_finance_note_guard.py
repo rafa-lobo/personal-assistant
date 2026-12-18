@@ -265,3 +265,45 @@ def test_the_guard_holds_on_case_insensitive_onedrive(tmp_path, drive, monkeypat
             with pytest.raises(ToolError, match=REFUSED):
                 act()
         assert services.vault.read_text(ACCOUNT)[0] == before
+
+
+# ---- public holidays move due dates -----------------------------------------------
+
+HOLIDAYS = "_sistema/feriados.md"
+
+
+def holidays(vault_dir, body):
+    (vault_dir / HOLIDAYS).write_text(f"---\n{body}---\nTexto\n")
+
+
+def test_an_ai_cannot_change_the_public_holidays(tools, vault_dir):
+    holidays(vault_dir, "feriados_2027:\n  - 2027-03-01\npessoais_2027:\n  - 2027-03-02\n")
+    refused(
+        vault_dir,
+        lambda: tools.edit_note(HOLIDAYS, "2027-03-01", "2027-03-04", actor=ACTOR),
+        "feriados",
+    )
+    refused(vault_dir, lambda: tools.delete(HOLIDAYS, actor=ACTOR), "feriados")
+    refused(vault_dir, lambda: tools.move(HOLIDAYS, "0. Inbox/f.md", actor=ACTOR), "feriados")
+
+
+def test_an_ai_still_records_a_personal_day_off(tools, vault_dir):
+    holidays(vault_dir, "feriados_2027:\n  - 2027-03-01\npessoais_2027:\n  - 2027-03-02\n")
+    tools.edit_note(HOLIDAYS, "2027-03-02", "2027-03-05", actor=ACTOR)
+    tools.append(HOLIDAYS, "Observação.", actor=ACTOR)
+    assert "2027-03-05" in (vault_dir / HOLIDAYS).read_text()
+
+
+# ---- a category's nature moves totals ---------------------------------------------
+
+
+def test_an_ai_changes_a_nature_only_with_approval(tools, services):
+    made = tools.save_category(actor=ACTOR, label="Feira", group="Comida", essential=True)
+    same = {"label": "Feira livre", "group": "Comida", "category_id": made["id"]}
+    renamed = tools.save_category(actor=ACTOR, **same)
+    assert (renamed["natureza"], renamed["essencial"]) == ("despesa", True)  # kept
+    services.sync_once()
+    with pytest.raises(ToolError, match="natureza"):
+        tools.save_category(actor=ACTOR, **same, nature="receita")
+    changed = tools.save_category(actor=ACTOR, **same, nature="receita", approval="pode mudar")
+    assert changed["natureza"] == "receita"

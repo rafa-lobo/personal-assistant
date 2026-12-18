@@ -385,7 +385,7 @@ def test_sync_suggests_and_old_purchases_installments_are_history(settings):
 
 
 def values(page):
-    found = re.findall(r'name="item"[^>]*value="([^"]+)"', page.text)
+    found = re.findall(r'name="item\.[^"]+"[^>]*value="([^"]+)"', page.text)
     return list(dict.fromkeys(found))  # a row's other forms carry the same value
 
 
@@ -669,20 +669,27 @@ def test_a_page_never_cuts_a_group(svc, web):
     for _ in range(60):
         add(svc, "Bar B", who=AI, category=OUT)
     first = web.get("/financas/revisar")
-    second = web.get("/financas/revisar?inicio=60")
+    after = re.search(r'href="([^"]+)">Ver mais', first.text).group(1).replace("&amp;", "&")
+    second = web.get(after)
     for response in (first, second):
         shown, html = values(response), response.text
         assert len(shown) == 60 and len({v.split("|")[2] for v in shown}) == 1
-        assert "Aprovar as 60 marcadas" in html
-    assert "inicio=60" in first.text
+        assert html.count(" checked") >= 60 and "data-confirm" in html
+    assert set(values(first)).isdisjoint(values(second))
 
 
 def test_an_action_keeps_the_place_in_the_queue(svc, web):
-    row = add(svc, who=AI, category=FAIR)
-    value = f"{row['id']}|{row['versao']}|{FAIR}"
-    data = {"acao": "aprovar", "inicio": "60", "vista": "historico", "item": value}
+    for category in (FAIR, OUT):
+        for _ in range(60):
+            cells(svc, add(svc, who=AI, category=category), lote="historico")
+    first = web.get("/financas/revisar?vista=historico").text
+    after = re.search(r'href="([^"]+)">Ver mais', first).group(1).replace("&amp;", "&")
+    token = re.search(r"depois=([^&]+)", after).group(1)
+    page = web.get(after)
+    data = {"vista": "historico", "depois": token, "item.x": values(page)[0]}
     r = web.post("/financas/revisar", data=data, follow_redirects=False)
-    assert "inicio=60" in r.headers["location"] and "vista=historico" in r.headers["location"]
+    assert r.status_code == 303
+    assert f"depois={token}" in r.headers["location"] and "vista=historico" in r.headers["location"]
 
 
 def test_past_the_end_shows_the_last_page(svc, web):

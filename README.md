@@ -106,13 +106,19 @@ Files live in `pastas.financas` (default `2. Areas/Finanças Pessoais`):
 | `Dados/Conexões.csv` | Which bank account feeds which account |
 
 - Amounts are negative for money out, in every account type.
-- An account note may set `instituicao`, `sigla` (1-2 characters) and `cor` for the bank's
-  mark. Without them the mark comes from the account's name. A category's icon comes from
-  `icone`, else from its name. Valid colors and icons are in `assistant/finance/looks.py`.
-- There are four payment marks. A credit card is a small card filled with `cor`, the only
-  filled one. The others show the account's outlined initial with a barcode (boleto,
+- The bank's mark is a logo from `assistant/web/static/banks/`, named by Pluggy's connector
+  ID. The account note's `logo` wins (pick it in *gear > Contas*, or `nenhum` for none), else
+  the connector of the account's connection, which each sync saves. With neither, or with an
+  ID that has no file, it is an initial from `sigla` (1-2 characters), `instituicao` or the
+  account's name. Meu Pluggy's own connector has no logo, so pick those by hand. An old
+  `cor` key is ignored and kept.
+- A category's icon comes from `icone`, else from its name. Valid icons and logos are in
+  `assistant/finance/looks.py`.
+- Left of the bank's mark is the payment type: a solid card (credit), a barcode (boleto,
   convênio), a % (fees, interest, charges) or arrows (everything else, Pix included). A
-  transaction's page says the type in words.
+  card purchase still pending at the bank has a small clock before it, meaning *fatura
+  aberta*, or *parcela futura* for an installment of a month to come. Other accounts say
+  "pendente no banco". A transaction's page says all of it in words.
 - Only the owner confirms a category. AIs and rules leave `sugerida` or `duvida`.
 - `Dados/` is written only by the finance service. A row nobody changed keeps its bytes,
   and malformed rows are kept and reported in Atenção.
@@ -180,8 +186,15 @@ espacos:
   without a counterparty gets no suggestion.
 - A category may have `proprio_banco: "001"` (edit `Categorias.md`): money sent to the
   owner's own account at that bank gets that category suggested.
-- A batch approves only the suggestions shown. A row that changed meanwhile is refused.
-  Doubts and flagged rows are decided one at a time. Confirmations can be undone.
+- *Confirmar N* sends the checked suggestions and the rows where the owner picked a
+  category, each with its own, as they were shown. Picking alone saves nothing. A row
+  without a category is never sent. A doubt goes in only with a category picked on it, and
+  a row with an alert is decided only by its own button. Confirmations can be undone.
+- With JavaScript nothing reloads: a confirmed row stays in place with *Desfazer*, and
+  checks and picks survive other confirmations, failures and a reload (the tab keeps only
+  IDs, in sessionStorage, until logout). A confirmation that changes another row's
+  suggestion shows it unchecked. A row changed elsewhere is refused and shown again.
+  Without JavaScript it is one plain form, and picks not sent are lost when it reloads.
 - An AI confirms only through `confirm_transactions`, with the owner's words, recorded in
   `aprovacao` and as `usuario via ia:<connection>`. The server can't verify that the owner
   said them, hence the separate actor and the undo.
@@ -192,7 +205,9 @@ espacos:
 - A purchase in installments is one item in Revisar, in the tab's count and in the reminder,
   when its rows agree (account, purchase date, description, similar amount, each number
   once). Anything ambiguous stays as separate rows. The MCP tools keep one item per row.
-- One button approves what is checked on that page, and a page doesn't cut a group up to 200.
+- One button confirms what is selected on that page, up to 200 rows at a time, and a page
+  doesn't cut a group up to 200. *Ver mais* goes on with what wasn't shown yet, so rows
+  confirmed meanwhile make it neither skip nor repeat.
 - Once a day at `financas.revisao.lembrar` (19:00), while something outside Histórico is
   unconfirmed `financas.revisao.dias` (3) days after its date, a notification shows how many.
   It respects quiet hours and the hourly limit.
@@ -415,4 +430,5 @@ contents. If a secret is ever committed, rotate it immediately.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE), except the bank logos in `assistant/web/static/banks/`: they are
+trademarks of their owners, shown only to identify a bank, and are not covered by it.
