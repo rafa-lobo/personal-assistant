@@ -4,6 +4,13 @@
 <input type="hidden" name="acao" value="{{ action }}">
 <input type="hidden" name="vista" value="{{ view }}">
 {% endmacro %}
+{% macro refuse(card) %}
+<form method="post" action="/financas/vinculos">
+  {{ link_hidden('recusar') }}
+  {% for o in card.options %}<input type="hidden" name="vinculo" value="{{ link_value(o) }}">{% endfor %}
+  <button class="btn">{{ 'Nenhum destes' if card.options | length > 1 else 'Não é' }}</button>
+</form>
+{% endmacro %}
 {% macro far_side(o) %}
 <p class="link-says">{{ icon('link', 's') }}{{ says.get(o.kind, 'Vínculo') }}</p>
 <div class="link-side">
@@ -20,7 +27,7 @@
       {{ transaction_side(e.row, here) }}
       {{ far_side(e) }}
       <p class="link-note attention">{{ e.problem }}</p>
-      <div class="options">
+      <div class="link-actions">
         {% if e.keep %}
         <form method="post" action="/financas/vinculos">
           {{ link_hidden('ligar') }}<input type="hidden" name="vinculo" value="{{ link_value(e) }}">
@@ -46,25 +53,24 @@
       <p class="row-note" role="status" hidden></p>
       {{ transaction_side(card.row, here) }}
       {% if card.ask %}<p class="link-note attention">{% if card.options | length > 1 %}Qual destes? Nenhum está escolhido.{% else %}Outro lançamento também poderia ser este par. Confira.{% endif %}</p>{% endif %}
+      {% set single = card.options | length == 1 %}
       {% for o in card.options %}
       {{ far_side(o) }}
       {% set moves = o.kind in ('transferencia', 'pagamento_fatura') %}
-      {% if moves or o.category %}
-      <form method="post" action="/financas/vinculos" class="link-form">
-        {{ link_hidden('ligar') }}<input type="hidden" name="vinculo" value="{{ link_value(o) }}">
-        {% if moves %}{{ movement_select(o.category) }}{% else %}<span class="link-category">fica em {{ category_names.get(o.category, o.category) }}</span>{% endif %}
-        <button class="btn">Ligar e confirmar</button>
-      </form>
-      {% else %}
-      <p class="link-note">Confirme a categoria da compra primeiro. O vínculo fica com ela.</p>
-      {% endif %}
+      {% if not (moves or o.category) %}<p class="link-note">Confirme a categoria da compra primeiro. O vínculo fica com ela.</p>{% endif %}
       {% if o.by and o.by != 'regra' %}<p class="link-note">sugerido por {{ o.by }}</p>{% endif %}
+      <div class="link-actions">
+        {% if moves or o.category %}
+        <form method="post" action="/financas/vinculos">
+          {{ link_hidden('ligar') }}<input type="hidden" name="vinculo" value="{{ link_value(o) }}">
+          {% if moves %}{{ movement_select(o.category) }}{% else %}<span class="link-category">fica em {{ category_names.get(o.category, o.category) }}</span>{% endif %}
+          <button class="btn">Ligar e confirmar</button>
+        </form>
+        {% endif %}
+        {% if single %}{{ refuse(card) }}{% endif %}
+      </div>
       {% endfor %}
-      <form method="post" action="/financas/vinculos" class="options">
-        {{ link_hidden('recusar') }}
-        {% for o in card.options %}<input type="hidden" name="vinculo" value="{{ link_value(o) }}">{% endfor %}
-        <button class="btn">{{ 'Nenhum destes' if card.options | length > 1 else 'Não é' }}</button>
-      </form>
+      {% if not single %}<div class="link-actions">{{ refuse(card) }}</div>{% endif %}
     </li>
     {% endfor %}
   </ul>

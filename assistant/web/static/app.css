@@ -677,9 +677,12 @@ summary.fact::-webkit-details-marker { display: none; }
 .link-side { margin-left: 18px; }
 .link-note { margin: 0; padding: 0 12px 8px; color: var(--text-2); font-size: 0.8125rem; }
 .link-note.attention { color: var(--attention); }
-.link-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 12px 8px 30px; }
-.link-form select, .link-category { flex: 1 1 180px; min-width: 0; }
-.link-form select { width: auto; }
+/* A card's answers sit together under what they answer, on the text's own edge. */
+.link-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 12px 10px; }
+.link-actions > form { display: contents; }
+.link-actions .btn { padding: 6px 12px; font-size: 0.875rem; }
+.link-actions select, .link-actions .link-category { flex: 1 0 100%; width: auto; min-width: 0; }
+.link-list .options { padding-left: 12px; }
 .link-category { color: var(--text-2); font-size: 0.875rem; overflow-wrap: anywhere; }
 .link-open { margin-bottom: 14px; }
 .link-list { margin-bottom: 14px; }
@@ -689,7 +692,7 @@ summary.fact::-webkit-details-marker { display: none; }
 li:has(select option[value=""]:checked) .pick input[data-needs-pick],
 [data-group]:has(> .group-choice option[value=""]:checked) li[data-kind="member"] .pick input[data-needs-pick] { visibility: hidden; }
 .review-row[tabindex="-1"]:focus { outline: 0; }
-.busy > .pick-row, .busy > .options, .busy > .choose, .busy > .other, .busy > .row-state { opacity: 0.55; }
+.busy > .pick-row, .busy > .options, .busy > .link-actions, .busy > .choose, .busy > .other, .busy > .row-state { opacity: 0.55; }
 .done-mark { color: var(--ok); cursor: default; }
 .decided-row { box-shadow: none; }
 .decided-row > .pick-row > .txn { min-height: 0; padding-bottom: 0; }
