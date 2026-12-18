@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import html
+import re
 import shutil
 import sqlite3
 import threading
@@ -1101,3 +1103,114 @@ def test_the_link_tools_over_mcp(web, svc, fin):
     )
     assert not out.get("isError"), out
     assert now(fin, received)["estado"] == "pendente"
+
+
+# ---- screens
+
+
+def form_of(page, action):
+    """The fields of the first form with that action, as a browser would send them."""
+    for found in re.finditer(r'<form[^>]*method="post".*?</form>', page, re.S):
+        body = found.group(0)
+        if f'name="acao" value="{action}"' not in body:
+            continue
+        data: dict[str, list[str]] = {}
+        for name, value in re.findall(r'<input[^>]*name="([^"]+)" value="([^"]*)"', body):
+            data.setdefault(name, []).append(html.unescape(value))
+        for name, options in re.findall(
+            r'<select[^>]*name="([^"]+)".*?>(.*?)</select>', body, re.S
+        ):
+            chosen = re.search(r'<option value="([^"]*)"[^>]*selected', options)
+            first = re.search(r'<option value="([^"]+)"', options)
+            data.setdefault(name, []).append(html.unescape((chosen or first).group(1)))
+        return re.search(r'action="([^"]+)"', body).group(1), data
+    raise AssertionError(f"no form for {action}")
+
+
+def test_review_confirms_a_link_with_its_category(web, fin):
+    sent, received = pair(fin)
+    page = web.get("/financas/revisar").text
+    assert "Vínculos" in page and page.count('type="checkbox"') == 0  # decided as one
+    url, data = form_of(page, "ligar")
+    data["categoria"] = [MOVE]
+    done = web.post(url, data=data, follow_redirects=False)
+    assert done.status_code == 303 and done.headers["location"].startswith("/financas/revisar")
+    assert now(fin, sent)["categoria"] == now(fin, received)["categoria"] == MOVE
+
+
+def test_review_refuses_a_stale_link_as_one(web, fin):
+    sent, received = pair(fin)
+    url, data = form_of(web.get("/financas/revisar").text, "ligar")
+    data["categoria"] = [MOVE]
+    cells(fin, received, nota="mudou")
+    refused = web.post(url, data=data)
+    assert refused.status_code in (409, 422) and "mudou" in refused.text
+    assert not now(fin, sent).get("vinculo")
+
+
+def test_review_turns_a_suggestion_down(web, fin):
+    pair(fin)
+    url, data = form_of(web.get("/financas/revisar").text, "recusar")
+    assert web.post(url, data=data, follow_redirects=False).status_code == 303
+    page = web.get("/financas/revisar").text
+    assert "Vínculos" not in page and 'type="checkbox"' in page
+
+
+def test_review_confirms_a_refund_in_the_purchases_category(web, fin):
+    add(fin, CARD, amount="-70", category=OUT, description="Bazar Fictício")
+    back = add(fin, CARD, amount="70", description="Estorno Bazar Fictício")
+    url, data = form_of(web.get("/financas/revisar").text, "ligar")
+    assert web.post(url, data=data, follow_redirects=False).status_code == 303
+    assert now(fin, back)["categoria"] == OUT
+
+
+def test_review_shows_a_broken_link(web, svc, fin):
+    sent, received = pair(fin)
+    link(svc, TRANSFER, sent, received)
+    cells(fin, received, data="2027-03-12")
+    page = web.get("/financas/revisar").text
+    assert "Conferir vínculos" in page and "mudou" in page
+    url, data = form_of(page, "ligar")
+    assert web.post(url, data=data, follow_redirects=False).status_code == 303
+    assert "Conferir vínculos" not in web.get("/financas/revisar").text
+
+
+def test_detail_shows_both_directions_and_undoes_from_either(web, svc, fin):
+    sent, received = pair(fin)
+    link(svc, TRANSFER, sent, received)
+    out = web.get(f"/financas/l/{sent['id']}").text
+    into = web.get(f"/financas/l/{received['id']}").text
+    assert f"/financas/l/{received['id']}" in out and f"/financas/l/{sent['id']}" in into
+    assert "Confirmada" in into and "Salvar e confirmar" not in into
+    url, data = form_of(into, "desligar")
+    assert web.post(url, data=data, follow_redirects=False).status_code == 303
+    assert now(fin, received)["estado"] == "pendente"
+
+
+def test_detail_links_by_hand_without_js(web, fin):
+    bought = add(fin, CARD, amount="-200", category=OUT, description="Bazar Fictício")
+    back = add(fin, LUME, amount="75", description="Pessoa Inventada")
+    assert "ligar=1" in web.get(f"/financas/l/{back['id']}").text
+    page = web.get(f"/financas/l/{back['id']}?ligar=1&busca=bazar").text
+    assert bought["id"] in page
+    url, data = form_of(page, "ligar")
+    data["tipo"] = [REPAID]
+    assert web.post(url, data=data, follow_redirects=False).status_code == 303
+    assert now(fin, back)["categoria"] == OUT
+    assert now(fin, back)["vinculo"] == f"{REPAID}:{bought['id']}"
+
+
+def test_link_screens_escape_bank_text(web, fin):
+    evil = '<img src=x onerror="alert(1)">Bazar'
+    add(fin, CARD, amount="-70", category=OUT, description=evil)
+    back = add(fin, CARD, amount="70", description=f"Estorno {evil}")
+    for url in ("/financas/revisar", f"/financas/l/{back['id']}?ligar=1"):
+        assert "<img src=x" not in web.get(url).text
+
+
+def test_the_link_route_needs_the_owner_and_caches_nothing(web, fin):
+    pair(fin)
+    assert web.get("/financas/revisar").headers["cache-control"] == "no-store"
+    web.cookies.clear()
+    out = web.post("/financas/vinculos", data={"acao": "ligar"}, follow_redirects=False)
+    assert out.headers["location"] == "/login"

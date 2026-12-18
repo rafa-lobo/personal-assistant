@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_financas.html" import category, category_options, category_select, flashes, payment_mark, picker, transaction_item with context %}
+{% from "_financas_links.html" import bill_side, link_value, movement_select, transaction_side with context %}
 {% block title %}Lançamento · Assistente{% endblock %}
 {% macro hidden(action) %}
 <input type="hidden" name="versao" value="{{ row.versao }}"><input type="hidden" name="volta" value="{{ volta }}"><input type="hidden" name="acao" value="{{ action }}">
@@ -10,6 +11,7 @@
 {% set account = account_marks.get(row.conta, {}) %}
 {% set paid = payment(account.kind, row.tipo_banco) %}
 {% set action = '/financas/l/' ~ row.id %}
+{% set self_url = action ~ '?volta=' ~ (volta | urlencode) %}
 <div class="narrow finance">
 <header class="back-row">
   <a class="icon-btn" href="{{ volta }}#l-{{ row.id }}" aria-label="Voltar">{{ icon('chevron-left') }}</a>
@@ -47,7 +49,10 @@
     {{ icon('lock', 's', 'não muda') }}
   </div>
   {% endif %}
-  <details class="fact-edit" {% if live and not row.categoria %}open{% endif %}>
+  {% if linked %}
+  <div class="fact"><small>Categoria</small><span class="fact-value">{{ category(row) }}</span>{{ icon('link', 's', 'vem do vínculo') }}</div>
+  {% else %}
+  <details class="fact-edit" {% if live and not row.categoria and not linking %}open{% endif %}>
     <summary class="fact"><small>Categoria</small><span class="fact-value">{{ category(row) }}</span>{{ icon('pencil', 's') }}</summary>
     <form method="post" action="{{ action }}" class="fact-form">
       {{ hidden('categoria') }}
@@ -55,6 +60,7 @@
       <button class="btn {% if not row.categoria %}primary{% endif %}">Salvar e confirmar</button>
     </form>
   </details>
+  {% endif %}
   <div class="fact"><small>Pago com</small><span class="fact-value paid">{{ payment_mark(row, spoken=False) }}<span>{{ account.name or row.conta }}, {{ paid[1] }}</span></span></div>
   {% if row.parcelas %}
   <div class="fact"><small>Parcela</small><span class="fact-value">{{ row.parcela }} de {{ row.parcelas }}</span></div>
@@ -96,6 +102,78 @@
   </details>
 </div>
 
+{% if row_links %}
+<h2 class="group-head">{{ icon('link', 's') }}<span>{{ 'Vínculo' if row_links | length == 1 else 'Vínculos' }}</span></h2>
+<ul class="rows preview link-list">
+  {% for e in row_links %}
+  <li>
+    <p class="link-says">{{ link_says[e.pointing].get(e.kind, 'Vínculo') }}</p>
+    {% if e.bill and e.pointing %}{{ bill_side(e.bill) }}{% elif e.other %}{{ transaction_side(e.other, volta) }}{% endif %}
+    {% if e.also %}
+    <p class="link-says">Também pagaram esta fatura</p>
+    {% for other in e.also %}{{ transaction_side(other, volta) }}{% endfor %}
+    {% endif %}
+    {% if e.problem %}<p class="link-note attention">{{ e.problem }}</p>{% endif %}
+    <div class="options">
+      {% if e.keep %}
+      <form method="post" action="{{ action }}">
+        {{ hidden('ligar') }}<input type="hidden" name="vinculo" value="{{ link_value(e) }}">
+        <button class="btn">Ainda vale</button>
+      </form>
+      {% endif %}
+      <form method="post" action="{{ action }}">
+        {{ hidden('desligar') }}<input type="hidden" name="vinculo" value="{{ link_value(e) }}">
+        <button class="btn">Desfazer vínculo</button>
+      </form>
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% if can_link and not linking %}
+<a class="btn link-open" href="{{ self_url }}&ligar=1#ligar">{{ icon('link', 's') }}&nbsp;Ligar a outro lançamento</a>
+{% elif can_link %}
+<section id="ligar" class="link-panel">
+  <h2 class="group-head">{{ icon('link', 's') }}<span>Ligar</span></h2>
+  <form method="get" action="{{ action }}" class="search-form" role="search">
+    <input type="hidden" name="ligar" value="1"><input type="hidden" name="volta" value="{{ volta }}">
+    <label class="search">{{ icon('search', 's') }}<input type="text" name="busca" value="{{ searched }}" placeholder="Buscar lançamento" aria-label="Buscar o lançamento a ligar"></label>
+    <button class="btn">Buscar</button>
+  </form>
+  {% for found in link_candidates %}
+  <details class="panel" {% if loop.first %}open{% endif %}>
+    <summary>{{ candidate_titles[found.kind] }} ({{ found.options | length }})</summary>
+    <form method="post" action="{{ action }}">
+      {{ hidden('ligar') }}
+      <ul class="group-rows preview link-choices">
+        {% for o in found.options %}
+        {% set end = o.row if o.source != row.id else o.other %}
+        <li class="pick-row">
+          <label class="pick"><input type="radio" name="vinculo" value="{{ link_value(o) }}" required aria-label="{% if o.bill %}Fatura que vence {{ full_day(o.bill.due) }}{% else %}{{ end.titulo }}, {{ full_day(end.data) }}{% endif %}"></label>
+          {% if o.bill %}{{ bill_side(o.bill) }}{% else %}{{ transaction_side(end, volta) }}{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      <div class="choose">
+        {% if found.offsets %}
+        <select name="tipo" aria-label="Tipo de devolução">
+          <option value="estorno">Estorno</option>
+          <option value="reembolso">Reembolso</option>
+        </select>
+        {% else %}
+        {{ movement_select(found.category) }}
+        {% endif %}
+        <button class="btn primary">Ligar e confirmar</button>
+      </div>
+      {% if found.offsets %}<p class="muted small">O valor que volta fica na categoria da compra.</p>{% endif %}
+    </form>
+  </details>
+  {% else %}
+  <p class="muted">Nada que dê para ligar. Uma devolução precisa da compra confirmada, e uma transferência, do mesmo valor em outra conta.</p>
+  {% endfor %}
+</section>
+{% endif %}
+
 {% if split and row.status_banco != 'removido' %}
 <h2 class="group-head">Partes</h2>
 <ul class="rows preview">{% for p in parts %}{{ transaction_item(p, volta) }}{% endfor %}</ul>
@@ -106,7 +184,7 @@
 </form>
 {% endif %}
 
-{% if live and row.estado == 'sugerida' and row.categoria in category_marks and not row.alerta %}
+{% if live and not linked and row.estado == 'sugerida' and row.categoria in category_marks and not row.alerta %}
 <form method="post" action="{{ action }}" class="confirm">
   {{ hidden('categoria') }}<input type="hidden" name="categoria" value="{{ row.categoria }}">
   <button class="btn primary big">{{ icon('check', 's') }}&nbsp;Confirmar {{ category_marks[row.categoria].label }}</button>

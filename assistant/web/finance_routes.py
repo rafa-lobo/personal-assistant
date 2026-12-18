@@ -14,10 +14,11 @@ import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ..finance import looks, money, suggest
+from ..finance import links, looks, money, suggest
 from ..finance.model import (
     ACCOUNT_KINDS,
     ACCOUNT_SIDES,
+    CONFIRMED,
     DEFAULT_SPACE,
     DOUBT,
     NATURES,
@@ -49,6 +50,24 @@ from .routes import NO_STORE, api_user, page_user, render, templates
 
 PAGE_SIZE = 500  # a whole month, so each day's total is whole
 QUEUE_SIZE = 100
+LINK_SAYS = {  # seen from the row that points, and from the other one
+    True: {
+        links.TRANSFER: "Transferência para",
+        links.PAYMENT: "Pagamento de",
+        links.REFUND: "Estorno de",
+        links.REPAID: "Reembolso de",
+    },
+    False: {
+        links.TRANSFER: "Transferência vinda de",
+        links.REFUND: "Estornado por",
+        links.REPAID: "Reembolsado por",
+    },
+}
+CANDIDATE_TITLES = {
+    links.TRANSFER: "Transferência entre contas",
+    links.PAYMENT: "Pagamento de fatura",
+    links.REFUND: "Estorno ou reembolso",
+}
 ALERTS = {
     "possivel_duplicata": "possível duplicata",
     "valor_alterado": "o banco mudou o valor",
@@ -295,8 +314,11 @@ def _detail_page(
     error: str | None = None,
     status_code: int = 200,
     volta: str | None = None,
+    linking: bool = False,
+    searched: str = "",
 ):
     svc = _svc(request)
+    linker = request.app.state.services.finance_review.links
     try:
         svc.require()
         row = svc.transaction(row_id)
@@ -306,6 +328,15 @@ def _detail_page(
     except FinanceError as exc:
         return failed(request, exc, 404)
     parts, spaces = svc.parts(row_id), svc.spaces()
+    row_links = linker.of(row_id)
+    # The category is the link's on the row that points, and on a transfer's other side.
+    linked = any(
+        e["pointing"]
+        or (e["kind"] == links.TRANSFER and row["estado"] == CONFIRMED and not e["broken"])
+        for e in row_links
+    )
+    transfer = any(e["kind"] == links.TRANSFER for e in row_links)
+    can_link = not (linked or transfer or parts) and row.get("status_banco") != REMOVED
     return page(
         request,
         "financas_item.html",
@@ -317,6 +348,14 @@ def _detail_page(
         parts=parts,
         parent=parent,
         today=svc.today(),
+        row_links=row_links,
+        linked=linked,
+        can_link=can_link,
+        linking=linking,
+        searched=searched,
+        link_candidates=linker.candidates(row_id, searched) if can_link and linking else [],
+        link_says=LINK_SAYS,
+        candidate_titles=CANDIDATE_TITLES,
         spaces=spaces,
         space_options=list(dict.fromkeys([*spaces, DEFAULT_SPACE])),
         error=error,
@@ -326,9 +365,9 @@ def _detail_page(
 
 
 @router.get("/l/{row_id}", response_class=HTMLResponse)
-def detail(request: Request, row_id: str, volta: str = ""):
+def detail(request: Request, row_id: str, volta: str = "", ligar: str = "", busca: str = ""):
     page_user(request)
-    return _detail_page(request, row_id, volta=volta)
+    return _detail_page(request, row_id, volta=volta, linking=bool(ligar), searched=busca.strip())
 
 
 @router.post("/l/{row_id}", response_class=HTMLResponse)
@@ -400,6 +439,10 @@ async def detail_submit(request: Request, row_id: str):
                 space=form.get("espaco", ""),
                 version=version,
             )
+        elif action in ("ligar", "desligar"):
+            linker = request.app.state.services.finance_review.links
+            verb = "desfazer" if action == "desligar" else action
+            message = await anyio.to_thread.run_sync(_link_action, linker, verb, submitted)
         elif action == "juntar":
             message = "Divisão desfeita"
             items = [{"id": row_id, "version": version or ""}]
@@ -413,7 +456,7 @@ async def detail_submit(request: Request, row_id: str):
         else:
             raise FinanceError("ação desconhecida")
     except (FinanceError, StorageError) as exc:
-        return _detail_page(request, row_id, str(exc), 422, volta)
+        return _detail_page(request, row_id, str(exc), 422, volta, linking=action == "ligar")
     path = f"/financas/l/{row_id}"
     return back(f"{path}?volta={quote(volta, safe='')}" if volta else path, message)
 
@@ -736,9 +779,9 @@ def _review_page(
     review = request.app.state.services.finance_review
     view = "historico" if vista == "historico" else ""
     try:
-        rows = review.open_rows(history=bool(view))
-        waiting = {"recentes": review.to_review(), "historico": review.to_review(history=True)}
-        flags, recent = review.flags(), review.recent()
+        found = review.screen(history=bool(view))
+        rows, waiting = found["rows"], found["waiting"]
+        flags, recent = found["flags"], found["recent"]
     except FinanceError as exc:
         return failed(request, exc)
     shown = choices(svc)
@@ -762,6 +805,9 @@ def _review_page(
         waiting=waiting,
         review_count=waiting["recentes"],
         flags=flags,
+        link_cards=found["links"][:QUEUE_SIZE],
+        more_links=max(0, len(found["links"]) - QUEUE_SIZE),
+        broken_links=found["broken"],
         recent=recent,
         suggested=by_kind["suggested"],
         checked=sum(len(g["purchases"]) for g in by_kind["suggested"]),
@@ -822,3 +868,47 @@ async def review_submit(request: Request):
     return RedirectResponse(
         f"/financas/revisar?{query}msg={message}", status_code=303, headers=NO_STORE
     )
+
+
+# ---- links -----------------------------------------------------------------------
+
+
+def _link_action(linker, action: str, form) -> str:
+    """One decision from a form. Each `vinculo` is both sides, as they were shown."""
+    shown = [str(value).split("|", 5) for value in form.getlist("vinculo")]
+    if not shown or any(len(parts) != 6 for parts in shown):
+        raise FinanceError("escolha o que ligar")
+    kind, source, version, target_version, category, target = shown[0]
+    if action == "recusar":
+        if any(parts[1:3] != [source, version] for parts in shown):
+            raise FinanceError("recuse um lançamento por vez")
+        linker.refuse(source, version, [parts[5] for parts in shown], who=USER)
+        return "Sugestão recusada"
+    if len(shown) != 1:
+        raise FinanceError("um vínculo por vez")
+    if action == "desfazer":
+        linker.unlink(source, version, target, who=USER)
+        return "Vínculo desfeito"
+    if action != "ligar":
+        raise FinanceError("ação desconhecida")
+    if kind in links.OFFSETS:
+        if form.get("tipo") in links.OFFSETS:
+            kind = str(form.get("tipo"))
+    elif form.get("categoria") is not None:
+        category = str(form.get("categoria"))
+    linker.link(kind, source, version, target, target_version, category, who=USER)
+    return "Ligado e confirmado"
+
+
+@router.post("/vinculos", response_class=HTMLResponse)
+async def links_submit(request: Request):
+    page_user(request)
+    form = await request.form()
+    vista = "historico" if form.get("vista") == "historico" else ""
+    linker = request.app.state.services.finance_review.links
+    action = str(form.get("acao", ""))
+    try:
+        message = await anyio.to_thread.run_sync(_link_action, linker, action, form)
+    except (FinanceError, StorageError) as exc:
+        return _review_page(request, vista, error=str(exc), status_code=422)
+    return back(f"/financas/revisar{'?vista=historico' if vista else ''}", message)

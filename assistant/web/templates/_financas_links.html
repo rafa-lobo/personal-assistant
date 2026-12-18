@@ -1,0 +1,33 @@
+{# What a link is made of, for Revisar and for a transaction's screen. #}
+{% from "_financas.html" import installments, notes, origin with context %}
+{% macro link_value(o) -%}
+{{ o.kind }}|{{ o.source }}|{{ o.version }}|{{ o.target_version }}|{{ o.category }}|{{ o.target }}
+{%- endmacro %}
+
+{% macro movement_select(selected='') %}
+<select name="categoria" aria-label="Categoria do vínculo" required>
+  <option value="">Categoria do vínculo…</option>
+  {% for group, items in category_groups.items() %}{% for c in items if c.nature == 'movimentacao' %}
+  <option value="{{ c.id }}" {% if c.id == selected %}selected{% endif %}>{{ c.label }}</option>
+  {% endfor %}{% endfor %}
+</select>
+{% endmacro %}
+
+{% macro transaction_side(r, back) %}
+<a class="txn review-txn" href="/financas/l/{{ r.id }}?volta={{ back | urlencode }}">
+  <span class="txn-title">{{ r.titulo or 'Sem descrição' }}{{ installments(r) }}</span>
+  <span class="txn-amount amount {% if r.centavos > 0 %}ok-text{% endif %}">{{ r.centavos | valor }}</span>
+  <span class="txn-when">{{ day_label(r.data, today) }}</span>
+  {{ origin(r) }}
+  {% if r.titulo != r.descricao %}<span class="txn-bank">{{ r.descricao }}</span>{% endif %}
+  {{ notes(r) }}
+</a>
+{% endmacro %}
+
+{% macro bill_side(b) %}
+<div class="txn review-txn">
+  <span class="txn-title">Fatura {{ account_names.get(b.account, b.account) }}</span>
+  <span class="txn-amount amount">{{ (-b.cents) | valor }}</span>
+  <span class="txn-when">vence {{ day_label(b.due, today) | lower }}</span>
+</div>
+{% endmacro %}

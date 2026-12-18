@@ -69,6 +69,7 @@
 </ul>
 {% endif %}
 
+{% if not start %}{% include "_financas_vinculos.html" %}{% endif %}
 {% if suggested %}<form method="post" action="/financas/revisar" id="aprovar">{{ hidden('aprovar') }}</form>{% endif %}
 {% for group in suggested %}
 {% set c = category_marks[group.category] %}
@@ -131,7 +132,7 @@
 </section>
 {% endif %}
 
-{% if not suggested and not alone and not pending and not (flags and not view and not start) %}<p class="muted">Nada para revisar aqui.</p>{% endif %}
+{% if not suggested and not alone and not pending and not link_cards and not ((flags or broken_links) and not view and not start) %}<p class="muted">Nada para revisar aqui.</p>{% endif %}
 
 {% if previous is not none or following is not none %}
 <nav class="pager" aria-label="Páginas da fila">

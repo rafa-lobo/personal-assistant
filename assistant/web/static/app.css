@@ -654,6 +654,17 @@ summary.fact::-webkit-details-marker { display: none; }
 .other-form select, .other-form .pick-category, .choose select, .choose .pick-category { flex: 1 1 180px; width: auto; }
 .pager { display: flex; gap: 8px; margin-top: 12px; }
 .pager .btn { flex: 1; }
+.link-says { display: flex; align-items: center; gap: 5px; margin: 0; padding: 6px 12px 0; color: var(--text-2); font-size: 0.8125rem; }
+.link-side { margin-left: 18px; }
+.link-note { margin: 0; padding: 0 12px 8px; color: var(--text-2); font-size: 0.8125rem; }
+.link-note.attention { color: var(--attention); }
+.link-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 12px 8px 30px; }
+.link-form select, .link-category { flex: 1 1 180px; min-width: 0; }
+.link-form select { width: auto; }
+.link-category { color: var(--text-2); font-size: 0.875rem; overflow-wrap: anywhere; }
+.link-open { margin-bottom: 14px; }
+.link-list { margin-bottom: 14px; }
+.link-choices { max-height: 60vh; overflow-y: auto; }
 .decided { margin: 0 0 8px 44px; color: var(--text-2); font-size: 0.8125rem; }
 .approve-bar {
   position: sticky; z-index: 4; bottom: calc(62px + env(safe-area-inset-bottom));
