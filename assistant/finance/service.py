@@ -167,7 +167,12 @@ class FinanceService:
         where = "" if include_inactive else " WHERE a.active = 1"
         rows = self.db.query(
             "SELECT a.id, a.name, a.kind, a.space, a.closing_day, a.due_day, a.active,"
-            " a.institution, a.initials, a.color,"
+            " a.institution, a.initials, a.logo,"
+            # An account renewed at the bank has an old item too: the one in use wins.
+            " (SELECT i.connector FROM finance_sources s"
+            "  JOIN finance_sync_items i ON i.item = s.item"
+            "  WHERE s.account = a.id AND s.approved IS NOT NULL AND i.connector IS NOT NULL"
+            "  ORDER BY s.active DESC, s.approved DESC LIMIT 1) AS connector,"
             " (SELECT b.cents FROM finance_balances b WHERE b.account = a.id"
             "  ORDER BY b.date DESC, b.rowid DESC LIMIT 1) AS balance,"
             " (SELECT MAX(b.date) FROM finance_balances b WHERE b.account = a.id) AS balance_date"
@@ -194,13 +199,16 @@ class FinanceService:
         active: bool | None = None,
         institution: str | None = None,
         initials: str | None = None,
-        color: str | None = None,
+        logo: str | None = None,
     ) -> dict[str, Any]:
         """Create (no id) or change (id) an account. None leaves a field as it is;
-        "" clears institution, initials or color."""
+        "" clears institution, initials or logo (the bank's own is then used)."""
         self.require()
-        if color and color not in looks.COLORS:
-            raise FinanceError("cor inválida: use " + ", ".join(looks.COLORS))
+        if logo:
+            if not looks.known_logo(logo):
+                known = ", ".join((looks.NO_LOGO, *looks.LOGO_IDS))
+                raise FinanceError(f"logo desconhecido: use vazio (automático) ou {known}")
+            logo = str(logo)
         if initials:
             initials = initials.strip().upper()
             if not looks.INITIALS.fullmatch(initials):
@@ -224,7 +232,7 @@ class FinanceService:
             "ativa": active,
             "instituicao": institution,
             "sigla": initials,
-            "cor": color,
+            "logo": logo,
         }
         with self.lock:
             if account_id:

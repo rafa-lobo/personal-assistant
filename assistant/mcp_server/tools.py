@@ -20,7 +20,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from ..checkin import stats as habit_stats
 from ..checkin.form import AnswerError
 from ..checkin.service import CheckinError
-from ..finance import money
+from ..finance import looks, money
 from ..finance.model import CONFIRMED, NATURES, STATES, FinanceError, plain_text
 from ..finance.service import LIVE
 from ..storage.base import (
@@ -561,7 +561,7 @@ class VaultTools:
         for account in self.finance.accounts(include_inactive=include_inactive):
             cents = account.pop("balance")
             out.append({**account, "balance": None if cents is None else money.to_stored(cents)})
-        return {"accounts": out}
+        return {"accounts": out, "logos": list(looks.LOGO_IDS)}
 
     @_finance
     def save_account(self, *, actor: str, **fields: Any) -> dict[str, Any]:

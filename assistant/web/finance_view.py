@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode
 
 from ..finance import looks
+from ..finance.model import BANK_PENDING
 from .formatting import MONTHS, WEEKDAYS, WEEKDAYS_LONG
 
 _LISTS = re.compile(r"/financas(?:/revisar)?")
@@ -42,17 +43,27 @@ def local_list(url: str | None) -> str | None:
     return f"{path}?{urlencode(pairs)}" if pairs else path
 
 
-def accounts_shown(accounts: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
-    out = {}
-    for account in accounts:
-        initials, color = looks.bank_mark(account)
-        out[account["id"]] = {
+def open_bill(row: dict[str, Any], account_kind: str | None, today: dt.date) -> str:
+    """What the clock of a card row pending at the bank says, or "" for no clock."""
+    if account_kind != "cartao" or row.get("status_banco") != BANK_PENDING:
+        return ""
+    if row.get("parcelas") and row["competencia"] > f"{today:%Y-%m}":
+        return "parcela futura"
+    return "fatura aberta"
+
+
+def accounts_shown(accounts: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {
+        account["id"]: {
             "name": account["name"],
             "kind": account["kind"],
-            "initials": initials,
-            "color": color,
+            "initials": looks.initials(account),
+            "logo": looks.picture(looks.account_logo(account)),
+            "automatic": looks.picture(looks.account_logo({**account, "logo": None})),
+            "chosen": looks.chosen_logo(account),
         }
-    return out
+        for account in accounts
+    }
 
 
 def categories_shown(categories: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
@@ -71,6 +82,8 @@ def purchase_shown(found: list[dict[str, Any]]) -> dict[str, Any]:
     """One purchase, which may be several installments."""
     return {
         "row": found[0],
+        # In installments the first one still at the bank says which clock it is.
+        "at_bank": next((r for r in found if r.get("status_banco") == BANK_PENDING), found[0]),
         "count": len(found),
         "cents": sum(r["centavos"] for r in found),
         "each": amount(abs(found[0]["centavos"])).lstrip("+"),

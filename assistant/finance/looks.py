@@ -3,14 +3,26 @@
 from __future__ import annotations
 
 import re
-import zlib
 from collections.abc import Mapping
 from typing import Any
 
 from .model import TRANSFER_TYPES, fold
 
-# Muted, each readable under white text. The CSS has one class per name.
-COLORS = ("azul", "petroleo", "verde", "oliva", "terracota", "vinho", "roxo", "grafite")
+# The pictures in static/banks, by Pluggy's connector id: the whole set, never one bank.
+_PICTURES = """201 202 203 204 205 206 208 211 212 214 215 219 223 228 238 247 651 652 653 654 656
+    657 659 661 663 671 674 676 705 708 711 716 720"""
+LOGO_PICTURES = tuple(_PICTURES.split())
+_SAME_PICTURE = {  # connectors whose picture is another's
+    **{str(n): str(n - 400) for n in (601, 602, 603, 604, 606, 608, 611, 612, 615, 619, 647)},
+    "717": "716",
+    "719": "716",
+}
+LOGO_IDS = tuple(sorted((*LOGO_PICTURES, *_SAME_PICTURE)))
+# These have a second file for dark backgrounds.
+_WITH_DARK = """201 202 203 204 211 212 214 215 219 223 228 238 651 653 654 657 659 661 663 674 676
+    705 708 711 716 720"""
+DARK_PICTURES = frozenset(_WITH_DARK.split())
+NO_LOGO = "nenhum"
 INITIALS = re.compile(r"[^\W_]{1,2}")
 
 CATEGORY_ICONS = {
@@ -120,9 +132,8 @@ NATURE_ICONS = {
     "movimentacao": "arrow-left-right",
 }
 
-# Four marks in all, so credit stands out: it is drawn as a filled card with the bank's
-# initial, and is the only mark in the bank's color. The others are sprite icons.
-CARD, BARCODE, PERCENT, ARROWS = "cartao", "barcode", "percent", "arrow-left-right"
+# Four marks in all, sprite icons of one size. Credit is the only filled one, so it stands out.
+CARD, BARCODE, PERCENT, ARROWS = "card-filled", "barcode", "percent", "arrow-left-right"
 PAYMENTS = {  # key: mark, how it is called in words
     "credito": (CARD, "cartão de crédito"),
     "boleto": (BARCODE, "boleto ou convênio"),
@@ -180,12 +191,40 @@ def category_icon(category: Mapping[str, Any]) -> str:
     return NATURE_ICONS.get(category.get("nature") or "", "tag")
 
 
-def bank_mark(account: Mapping[str, Any]) -> tuple[str, str]:
-    """(initials, color name). An account and a card of the same bank get the same mark."""
+def initials(account: Mapping[str, Any]) -> str:
+    """Drawn without a logo. An account and a card of the same bank get the same one."""
     name = account.get("institution") or account.get("name") or ""
     found = re.findall(r"[^\W_]+", fold(name))
     key = next((w for w in found if w not in _NOT_A_BANKS_NAME), found[0] if found else "?")
-    color = account.get("color")
-    if color not in COLORS:
-        color = COLORS[zlib.crc32(key.encode()) % len(COLORS)]
-    return account.get("initials") or key[0].upper(), color
+    return account.get("initials") or key[0].upper()
+
+
+def known_logo(value: object) -> str | None:
+    """A logo id or NO_LOGO, from what a note or a bank sent. None for anything else."""
+    if type(value) not in (int, str):
+        return None
+    text = str(value)
+    return text if text == NO_LOGO or text in LOGO_IDS else None
+
+
+def chosen_logo(account: Mapping[str, Any]) -> str:
+    """What the owner chose: a picture, NO_LOGO, or "" for the automatic one."""
+    chosen = known_logo(account.get("logo")) or ""
+    return _SAME_PICTURE.get(chosen, chosen)
+
+
+def account_logo(account: Mapping[str, Any]) -> str | None:
+    """The chosen logo, else the bank connector's. None is the initial."""
+    logo = chosen_logo(account) or known_logo(account.get("connector"))
+    if not logo or logo == NO_LOGO:
+        return None
+    return _SAME_PICTURE.get(logo, logo)
+
+
+def picture(logo: str | None) -> dict[str, str] | None:
+    """The files of a logo, for light and for dark backgrounds."""
+    if not logo or logo not in LOGO_IDS:
+        return None
+    name = _SAME_PICTURE.get(logo, logo)
+    dark = f"{name}-dark.svg" if name in DARK_PICTURES else ""
+    return {"id": name, "light": f"{name}.svg", "dark": dark}

@@ -37,28 +37,36 @@
 </nav>
 {% endmacro %}
 
-{# A card is the only filled mark, in the bank's color. An account is an outlined initial. #}
-{% macro bank(account_id) %}
-{% set a = account_marks.get(account_id, {}) -%}
-{% if a.kind == 'cartao' -%}
-<b class="credit bank-{{ a.color }}" aria-hidden="true">{{ a.initials }}</b>
-{%- else -%}
-<b class="acct" aria-hidden="true">{{ a.initials or '?' }}</b>
-{%- endif %}
+{# A logo is drawn bare, with no tile: a second file is for dark backgrounds. #}
+{% macro logo_image(logo, lazy=False) -%}
+<picture>
+  {%- if logo.dark %}<source srcset="/static/banks/{{ logo.dark }}" media="(prefers-color-scheme: dark)">{% endif -%}
+  <img src="/static/banks/{{ logo.light }}" width="26" height="20" alt=""{% if lazy %} loading="lazy"{% endif %}>
+</picture>
 {%- endmacro %}
 
-{# One of the four payment marks. Its meaning is in words for who doesn't see it. #}
+{# The bank: its logo, else the outlined initial. #}
+{% macro bank(account_id) %}
+{% set a = account_marks.get(account_id, {}) -%}
+<span class="bank" aria-hidden="true">
+  {%- if a.logo %}{{ logo_image(a.logo) }}{% else %}<b class="acct">{{ a.initials or '?' }}</b>{% endif -%}
+</span>
+{%- endmacro %}
+
+{# One of the four payment marks, then the bank. Its meaning is in words for who doesn't see it. #}
 {% macro payment_mark(r, spoken=True) %}
 {% set a = account_marks.get(r.conta, {}) %}
 {% set paid = payment(a.kind, r.tipo_banco) -%}
 <span class="pay" {% if spoken %}role="img" aria-label="{{ a.name or r.conta }}, {{ paid[1] }}"{% else %}aria-hidden="true"{% endif %}>
-  {%- if paid[0] != 'cartao' %}{{ icon(paid[0], 's') }}{% endif %}{{ bank(r.conta) -}}
+  {{- icon(paid[0], 's credit' if paid[0] == 'card-filled' else 's') }}{{ bank(r.conta) -}}
 </span>
 {%- endmacro %}
 
-{% macro origin(r) %}
+{% macro origin(r, p=None) %}
 {% set a = account_marks.get(r.conta, {}) %}
-<span class="txn-origin" title="{{ a.name or r.conta }}, {{ payment(a.kind, r.tipo_banco)[1] }}">
+{% set bill = open_bill(p.at_bank if p else r, a.kind, today) %}
+<span class="txn-origin" title="{{ a.name or r.conta }}, {{ payment(a.kind, r.tipo_banco)[1] }}{% if bill %}, {{ bill }}{% endif %}">
+  <span class="bill">{% if bill %}{{ icon('clock', 's', bill) }}{% endif %}</span>
   {{ payment_mark(r) }}<span class="origin-name" aria-hidden="true">{{ a.name or r.conta }}</span>
 </span>
 {% endmacro %}
@@ -74,10 +82,12 @@
 {% endmacro %}
 
 {% macro notes(r) %}
-{% if r.alerta or r.status_banco == 'pendente' %}
+{# A card's pending row has the clock beside its mark instead of a line. #}
+{% set at_bank = r.status_banco == 'pendente' and account_marks.get(r.conta, {}).get('kind') != 'cartao' %}
+{% if r.alerta or at_bank %}
 <span class="txn-notes">
   {% if r.alerta %}<span class="attention">{{ icon('triangle-alert', 's') }}{{ alerts.get(r.alerta, r.alerta) }}</span>{% endif %}
-  {% if r.status_banco == 'pendente' %}<span>{{ icon('clock', 's') }}pendente no banco</span>{% endif %}
+  {% if at_bank %}<span>{{ icon('clock', 's') }}pendente no banco</span>{% endif %}
 </span>
 {% endif %}
 {% endmacro %}
@@ -93,14 +103,14 @@
     <span class="txn-title">{{ r.titulo or 'Sem descrição' }}{{ installments(r, p) }}{% if earlier %} <small>de {{ r.data[8:10] }}/{{ r.data[5:7] }}</small>{% endif %}</span>
     <span class="txn-amount amount {% if r.centavos > 0 %}ok-text{% endif %}">{{ (p.cents if p else r.centavos) | valor }}</span>
     {{ category(r) }}
-    {{ origin(r) }}
+    {{ origin(r, p) }}
     {{ notes(r) }}
   </a>
 </li>
 {% endmacro %}
 
-{% macro category_select(groups, selected='', empty='Categoria…', required=false, label='Categoria') %}
-<select name="categoria" data-picker aria-label="{{ label }}" {% if required %}required{% endif %}>
+{% macro category_select(groups, selected='', empty='Categoria…', required=false, label='Categoria', name='categoria') %}
+<select name="{{ name }}" data-picker aria-label="{{ label }}" {% if required %}required{% endif %}>
   <option value="">{{ empty }}</option>
   {{ category_options(groups, selected) }}
 </select>
@@ -124,5 +134,5 @@
     {% endfor %}
   </div>
 </dialog>
-<script defer src="/static/finance.js"></script>
+<script defer src="/static/finance.js?v={{ asset_version() }}"></script>
 {% endmacro %}

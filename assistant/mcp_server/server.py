@@ -284,7 +284,8 @@ class AssistantMCP:
 
         @tool(annotations=READ)
         async def list_accounts(include_inactive: bool = False) -> dict[str, Any]:
-            """Bank, card, investment and cash accounts, with the latest recorded balance."""
+            """Bank, card, investment and cash accounts, with the latest recorded balance,
+            the logo the owner chose, the bank's connector, and the `logos` ids that exist."""
             return await run(t.list_accounts, include_inactive)
 
         @tool(annotations=WRITE)
@@ -298,14 +299,15 @@ class AssistantMCP:
             active: bool | None = None,
             institution: str | None = None,
             initials: str | None = None,
-            color: str | None = None,
+            logo: str | None = None,
         ) -> dict[str, Any]:
             """Create an account (no account_id: name and kind required) or change one.
             Only when the owner asks. kind: corrente, cartao, poupanca, investimento,
             dinheiro. closing_day and due_day are for cards. space defaults to pessoal.
-            institution and initials (1-2 characters) are the bank's mark in the app, and
-            color (azul, petroleo, verde, oliva, terracota, vinho, roxo, grafite) fills
-            that mark on a card only; "" clears."""
+            logo is the bank's mark in the app: an id from list_accounts' `logos` (Pluggy's
+            connector ids), or "nenhum" for none. Without one the bank connector's is used.
+            institution and initials (1-2 characters) are the mark when there is no logo.
+            "" clears."""
             return await writing(
                 t.save_account,
                 account_id=account_id,
@@ -317,7 +319,7 @@ class AssistantMCP:
                 active=active,
                 institution=institution,
                 initials=initials,
-                color=color,
+                logo=logo,
             )
 
         @tool(annotations=WRITE)
@@ -477,7 +479,9 @@ class AssistantMCP:
         ) -> dict[str, Any]:
             """Transactions waiting for the owner: suggestions, doubts and pending ones, a
             merchant's rows together, plus warnings on rows already confirmed. history=true
-            is the backlog from before each bank was connected."""
+            is the backlog from before each bank was connected. Confirming takes rows out
+            and changes other rows' suggestions and versions, so after a confirmation read
+            again from offset 0 instead of going on from an old offset or version."""
             return await run(t.review_queue, history, limit, offset)
 
         @tool(annotations=WRITE)

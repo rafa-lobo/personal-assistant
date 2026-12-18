@@ -18,7 +18,7 @@ SPRITE = set(re.findall(r'<symbol id="([^"]+)"', (STATIC / "icons/ui.svg").read_
 
 
 def test_every_icon_is_in_the_sprite():
-    payments = {name for name, _ in looks.PAYMENTS.values() if name != looks.CARD}
+    payments = {name for name, _ in looks.PAYMENTS.values()}
     assert set(looks.CATEGORY_ICONS) | payments <= SPRITE
     assert {name for _, name in looks.KEYWORDS} <= set(looks.CATEGORY_ICONS)
 
@@ -55,8 +55,8 @@ def test_the_sprite_has_only_shapes():
 @pytest.mark.parametrize(
     ("kind", "bank_type", "icon", "words"),
     [
-        ("cartao", "PIX", "cartao", "cartão de crédito"),
-        ("cartao", "ENCARGOS_JUROS", "cartao", "cartão de crédito"),
+        ("cartao", "PIX", "card-filled", "cartão de crédito"),
+        ("cartao", "ENCARGOS_JUROS", "card-filled", "cartão de crédito"),
         ("corrente", "BOLETO", "barcode", "boleto"),
         ("corrente", "CONVENIO_ARRECADACAO", "barcode", "convênio"),
         ("corrente", "TARIFA_SERVICOS_AVULSOS", "percent", "tarifa"),
@@ -100,12 +100,11 @@ def test_category_icon_guess(label, group, nature, icon):
     assert looks.category_icon({**category, "icon": "plane"}) == "plane"
 
 
-def test_bank_mark_is_the_same_for_a_banks_account_and_card():
-    account = looks.bank_mark({"name": "Banco Aurora"})
-    card = looks.bank_mark({"name": "Cartão Aurora"})
-    assert account == card and account[0] == "A" and account[1] in looks.COLORS
-    chosen = {"name": "Conta", "initials": "BX", "color": "vinho"}
-    assert looks.bank_mark(chosen) == ("BX", "vinho")
+def test_initials_are_the_same_for_a_banks_account_and_card():
+    account = looks.initials({"name": "Banco Aurora"})
+    card = looks.initials({"name": "Cartão Aurora"})
+    assert account == card == "A"
+    assert looks.initials({"name": "Conta", "initials": "BX"}) == "BX"
 
 
 def test_identity_is_saved_and_cleared(services, vault_dir):
@@ -115,15 +114,15 @@ def test_identity_is_saved_and_cleared(services, vault_dir):
         account_id="banco-exemplo",
         institution="Banco Aurora",
         initials="au",
-        color="verde",
+        logo=looks.LOGO_IDS[1],
     )
-    assert (saved["institution"], saved["initials"], saved["color"]) == (
+    assert (saved["institution"], saved["initials"], saved["logo"]) == (
         "Banco Aurora",
         "AU",
-        "verde",
+        looks.LOGO_IDS[1],
     )
-    cleared = f.save_account(who="usuario", account_id="banco-exemplo", color="", initials="")
-    assert (cleared["institution"], cleared["color"], cleared["initials"]) == (
+    cleared = f.save_account(who="usuario", account_id="banco-exemplo", logo="", initials="")
+    assert (cleared["institution"], cleared["logo"], cleared["initials"]) == (
         "Banco Aurora",
         None,
         None,
@@ -134,15 +133,15 @@ def test_saving_without_looks_leaves_the_note_alone(services, vault_dir):
     note = vault_dir / ROOT / "Contas/Banco Exemplo.md"
     before = note.read_text()
     services.finance.save_account(
-        who="usuario", account_id="banco-exemplo", institution="", initials="", color=""
+        who="usuario", account_id="banco-exemplo", institution="", initials="", logo=""
     )
     assert note.read_text() == before
 
 
 def test_unknown_looks_are_refused(services):
     f = services.finance
-    with pytest.raises(FinanceError, match="cor"):
-        f.save_account(who="usuario", account_id="banco-exemplo", color="red;}")
+    with pytest.raises(FinanceError, match="logo"):
+        f.save_account(who="usuario", account_id="banco-exemplo", logo="../x")
     with pytest.raises(FinanceError, match="sigla"):
         f.save_account(who="usuario", account_id="banco-exemplo", initials="ABC")
     with pytest.raises(FinanceError, match="ícone"):
@@ -176,11 +175,11 @@ def test_mcp_sets_identity(logged_client):
         token,
         "save_account",
         account_id="cartao-exemplo",
-        color="roxo",
+        logo=looks.LOGO_IDS[0],
         initials="CE",
         institution="Banco Exemplo",
     )["structuredContent"]
-    assert (account["color"], account["initials"]) == ("roxo", "CE")
+    assert (account["logo"], account["initials"]) == (looks.LOGO_IDS[0], "CE")
     category = call(
         logged_client,
         token,

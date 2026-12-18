@@ -56,6 +56,9 @@
     </form>
   </details>
   <div class="fact"><small>Pago com</small><span class="fact-value paid">{{ payment_mark(row, spoken=False) }}<span>{{ account.name or row.conta }}, {{ paid[1] }}</span></span></div>
+  {% if row.status_banco == 'pendente' %}
+  <div class="fact"><small>Situação</small><span class="fact-value">{{ open_bill(row, account.kind, today) or 'pendente no banco' }}</span>{{ icon('clock', 's') }}</div>
+  {% endif %}
   {% if row.parcelas %}
   <div class="fact"><small>Parcela</small><span class="fact-value">{{ row.parcela }} de {{ row.parcelas }}</span></div>
   {% endif %}

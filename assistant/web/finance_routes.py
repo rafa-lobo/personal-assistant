@@ -39,11 +39,13 @@ from .finance_view import (
     day_label,
     full_day,
     local_list,
+    open_bill,
     purchase_shown,
     statement,
 )
 from .formatting import MONTHS, MONTHS_LONG
 from .routes import NO_STORE, api_user, page_user, render, templates
+from .task_routes import static_version
 
 PAGE_SIZE = 500  # a whole month, so each day's total is whole
 QUEUE_SIZE = 100
@@ -78,6 +80,8 @@ templates.env.globals.update(
     month_label=month_label,
     finance_states=STATES,
     payment=looks.payment,
+    open_bill=open_bill,
+    asset_version=static_version,
     day_label=day_label,
     full_day=full_day,
     alerts=ALERTS,
@@ -215,6 +219,7 @@ def preview(request: Request):
         "month": month,
         "month_name": MONTHS_LONG[int(month[5:7]) - 1],
         "totals": found["totals"],
+        "today": svc.today(),
         "waiting": found["waiting"],
         "flags": found["flags"],
         "shown": [purchase_shown(p) for p in found["purchases"]],
@@ -287,6 +292,7 @@ def _detail_page(
         "financas_item.html",
         status_code,
         row=row,
+        today=svc.today(),
         volta=local_list(volta) or f"/financas?mes={row['competencia']}",
         amount=money.to_stored(abs(row["centavos"])).replace(".", ","),
         split=svc.has_parts(row_id),
@@ -384,7 +390,8 @@ def _accounts_page(request: Request, error: str | None = None, status_code: int 
         "financas_contas.html",
         status_code,
         kinds=ACCOUNT_KINDS,
-        colors=looks.COLORS,
+        logos=looks.LOGO_PICTURES,
+        picture=looks.picture,
         today=svc.today().isoformat(),
         error=error,
         msg=request.query_params.get("msg"),
@@ -424,7 +431,7 @@ async def accounts_submit(request: Request):
             active=(form.get("ativa") == "sim") if editing else None,
             institution=form.get("instituicao"),
             initials=form.get("sigla"),
-            color=form.get("cor"),
+            logo=form.get("logo"),
         )
     except (FinanceError, StorageError) as exc:
         return _accounts_page(request, str(exc), 422)

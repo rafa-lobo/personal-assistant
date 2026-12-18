@@ -101,13 +101,19 @@ Files live in `pastas.financas` (default `2. Areas/Finanças Pessoais`):
 | `Dados/Conexões.csv` | Which bank account feeds which account |
 
 - Amounts are negative for money out, in every account type.
-- An account note may set `instituicao`, `sigla` (1-2 characters) and `cor` for the bank's
-  mark. Without them the mark comes from the account's name. A category's icon comes from
-  `icone`, else from its name. Valid colors and icons are in `assistant/finance/looks.py`.
-- There are four payment marks. A credit card is a small card filled with `cor`, the only
-  filled one. The others show the account's outlined initial with a barcode (boleto,
+- The bank's mark is a logo from `assistant/web/static/banks/`, named by Pluggy's connector
+  ID. The account note's `logo` wins (pick it in *gear > Contas*, or `nenhum` for none), else
+  the connector of the account's connection, which each sync saves. With neither, or with an
+  ID that has no file, it is an initial from `sigla` (1-2 characters), `instituicao` or the
+  account's name. Meu Pluggy's own connector has no logo, so pick those by hand. An old
+  `cor` key is ignored and kept.
+- A category's icon comes from `icone`, else from its name. Valid icons and logos are in
+  `assistant/finance/looks.py`.
+- Left of the bank's mark is the payment type: a solid card (credit), a barcode (boleto,
   convênio), a % (fees, interest, charges) or arrows (everything else, Pix included). A
-  transaction's page says the type in words.
+  card purchase still pending at the bank has a small clock before it, meaning *fatura
+  aberta*, or *parcela futura* for an installment of a month to come. Other accounts say
+  "pendente no banco". A transaction's page says all of it in words.
 - Only the owner confirms a category. AIs and rules leave `sugerida` or `duvida`.
 - `Dados/` is written only by the finance service. A row nobody changed keeps its bytes,
   and malformed rows are kept and reported in Atenção.
@@ -338,4 +344,5 @@ contents. If a secret is ever committed, rotate it immediately.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE), except the bank logos in `assistant/web/static/banks/`: they are
+trademarks of their owners, shown only to identify a bank, and are not covered by it.

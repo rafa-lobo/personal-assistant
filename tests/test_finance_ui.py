@@ -49,10 +49,14 @@ def test_pix_row_shows_who_the_arrows_and_says_pix(logged_client, svc):
 def test_only_credit_is_a_filled_card(logged_client):
     html = logged_client.get(MONTH).text
     card, account = item(html, "exemplo00003"), item(html, "exemplo00002")
-    assert re.search(r'<b class="credit bank-\w+"', card) and 'class="acct"' not in card
+    assert "ui.svg#card-filled" in card
     assert "ui.svg#credit-card" not in card and "ui.svg#arrow-left-right" not in card
+    # The card is the size of the other glyphs, has no letters and stands left of the bank.
+    svg = re.search(r"<svg([^>]*)><use[^>]*#card-filled", card).group(1)
+    assert re.search(r'class="i s credit"', svg)
+    assert card.index("#card-filled") < card.index('class="bank"')
     assert 'aria-label="Cartão Exemplo, cartão de crédito"' in card
-    assert 'class="acct"' in account and "credit bank-" not in account and "bank-" not in account
+    assert 'class="acct"' in account and "card-filled" not in account
 
 
 def test_finance_tabs_have_icons_and_the_count(logged_client):
@@ -129,9 +133,9 @@ def test_settings_change_icon_and_bank_mark(logged_client, svc):
     logged_client.post("/financas/categorias", data={**category, "natureza": "despesa"})
     assert "ui.svg#landmark" in item(logged_client.get(MONTH).text, "exemplo00002")
     account = {"conta": "cartao-exemplo", "nome": "Cartão Exemplo", "ativa": "sim"}
-    logged_client.post("/financas/contas", data={**account, "sigla": "bx", "cor": "vinho"})
+    logged_client.post("/financas/contas", data={**account, "sigla": "bx", "logo": "nenhum"})
     row = item(logged_client.get(MONTH).text, "exemplo00003")
-    assert "bank-vinho" in row and ">BX<" in row
+    assert ">BX<" in row and "/static/banks/" not in row
 
 
 def test_month_of_fifteen_hundred_rows_is_paged(logged_client, svc):
