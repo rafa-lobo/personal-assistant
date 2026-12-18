@@ -331,7 +331,10 @@ class FinanceReview:
         def decide(ledger, row, item, book):
             check_counts(ledger, row)
             if row.get("vinculo"):
-                return restored(row, who, words, self.finance.stamp())
+                changes = restored(row, who, words, self.finance.stamp())
+                if changes["estado"] == CONFIRMED:  # confirmed before it was linked
+                    changes["estado"] = SUGGESTED
+                return changes
             if row["id"] in book.settled:
                 raise FinanceError("confirmado por um vínculo: desfaça o vínculo")
             if row.get("estado") != CONFIRMED:

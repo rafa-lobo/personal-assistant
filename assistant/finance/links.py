@@ -103,6 +103,8 @@ def wrong(kind: str, row, other, accounts: Mapping[str, Any], space: Space) -> s
             return "um estorno ou reembolso liga uma entrada a uma saída"
         if json.loads(row["data"]).get("tipo_banco") == BILL_PAYMENT:
             return "um pagamento de fatura não é estorno"
+        if space(row) != space(other):
+            return "são de espaços diferentes: mude o espaço de um dos lançamentos antes"
     else:
         return "tipo de vínculo inválido: use " + ", ".join(KINDS)
     return ""

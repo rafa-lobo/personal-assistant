@@ -224,7 +224,7 @@ the row that points, so it is one write even across monthly files. Both rows sho
 |---|---|---|---|
 | `transferencia` | money out | the same amount into another of the owner's accounts, in the same space | one of nature `movimentacao`, for both rows |
 | `pagamento_fatura` | money out of an account | a bill in `Dados/Faturas/` (several payments may point at one) | one of nature `movimentacao` |
-| `estorno`, `reembolso` | money in | the purchase (several, up to its value or that of all its installments) | the purchase's confirmed category |
+| `estorno`, `reembolso` | money in | a purchase in the same space (several, up to its value or that of all its installments) | the purchase's confirmed category |
 
 - A link and its category are one decision, refused whole if either side changed since it
   was shown. While linked, the category changes only by undoing the link, which gives back

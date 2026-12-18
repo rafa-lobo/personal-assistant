@@ -848,8 +848,9 @@ def test_a_turned_down_suggestion_stays_down(svc, fin, links):
 
 
 def test_suggestions_go_to_the_queue_of_their_row(fin, links):
-    sent, _ = pair(fin)
+    sent, received = pair(fin)
     cells(fin, sent, lote="historico")
+    cells(fin, received, lote="historico")
     assert links.suggested() == [] and len(links.suggested(history=True)) == 1
 
 
@@ -1273,3 +1274,29 @@ def test_a_transactions_page_says_its_time_when_known(web, fin):
     assert " · 14:05" not in web.get(f"/financas/l/{row['id']}").text
     cells(fin, row, hora="14:05")
     assert " · 14:05" in web.get(f"/financas/l/{row['id']}").text
+
+
+def test_a_refund_from_another_space_is_not_linked(svc, fin):
+    fin.save_account(who=USER, account_id=LUME, space="casal")
+    bought = add(fin, LUME, amount="-100", category=OUT, description="Bazar Fictício")
+    back = add(fin, AURORA, amount="100", description="Pessoa Inventada")
+    with pytest.raises(FinanceError, match="espaço"):
+        link(svc, REPAID, back, bought)
+
+
+def test_a_transfer_with_one_recent_side_waits_in_recentes(svc, fin):
+    sent, received = pair(fin)
+    cells(fin, sent, lote="historico")
+    review = svc.finance_review
+    assert review.to_review() == 1 and review.to_review(history=True) == 0
+    assert [c["row"]["id"] for c in review.links.suggested()] == [sent["id"]]
+
+
+def test_undoing_a_confirmation_sends_a_linked_row_back_to_the_queue(svc, fin):
+    sent, received = pair(fin)
+    fin.update_transaction(sent["id"], who=USER, category=MOVE)
+    link(svc, TRANSFER, sent, received)
+    row = now(fin, sent)
+    done = svc.finance_review.undo([{"id": row["id"], "version": row["versao"]}], who=USER)
+    assert [r["estado"] for r in done["done"]] == ["sugerida"]
+    assert not now(fin, sent).get("vinculo") and now(fin, received)["estado"] != "confirmada"

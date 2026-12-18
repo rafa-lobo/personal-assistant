@@ -388,7 +388,9 @@ class FinanceLinks:
                 or any(wanted[o["target"]] > 1 or o["target"] in pointing for o in options_here)
             )
             card["category"] = options_here[0]["category"] if len(options_here) == 1 else ""
-            card["history"] = card["row"]["batch"] == HISTORY
+            # A transfer decides both rows: it waits in Histórico only when both are there.
+            sides = [o["other"] for o in options_here if o["kind"] == TRANSFER]
+            card["history"] = all(r["batch"] == HISTORY for r in (card["row"], *sides))
         return out
 
     def suggested(
