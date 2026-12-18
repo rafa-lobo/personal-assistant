@@ -50,7 +50,6 @@ from .finance_view import (
 )
 from .formatting import MONTHS, MONTHS_LONG
 from .routes import NO_STORE, api_user, page_user, render, templates, theme_of
-from .task_routes import static_version
 
 PAGE_SIZE = 500  # a whole month, so each day's total is whole
 QUEUE_SIZE = 100
@@ -111,7 +110,6 @@ templates.env.globals.update(
     finance_states=STATES,
     payment=looks.payment,
     open_bill=open_bill,
-    asset_version=static_version,
     day_label=day_label,
     full_day=full_day,
     alerts=ALERTS,

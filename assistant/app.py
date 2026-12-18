@@ -8,11 +8,9 @@ import logging
 import threading
 import time
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import RedirectResponse
-from fastapi.staticfiles import StaticFiles
 
 from .auth.microsoft import MicrosoftAuth
 from .auth.sessions import DEV_USER, LoginRequired
@@ -32,6 +30,7 @@ from .storage.base import NotConnected, Storage, StorageError
 from .tasks.indexing import make_task_handler
 from .tasks.service import TaskService
 from .vault.service import Vault
+from .web.assets import VersionedStatic
 from .web.auth_routes import router as auth_router
 from .web.finance_routes import router as finance_router
 from .web.mcp_routes import router as mcp_router
@@ -316,8 +315,7 @@ def create_app(
     async def _setup_required(request: Request, exc: SetupRequired):
         return RedirectResponse("/configurar", status_code=303)
 
-    static_dir = Path(__file__).parent / "web" / "static"
-    app.mount("/static", StaticFiles(directory=static_dir), name="static")
+    app.mount("/static", VersionedStatic(keep=not settings.dev_mode), name="static")
     app.include_router(router)
     app.include_router(auth_router)
     app.include_router(mcp_router)

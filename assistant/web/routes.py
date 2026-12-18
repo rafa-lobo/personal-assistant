@@ -31,6 +31,7 @@ from ..checkin.service import CheckinError
 from ..checkin.stats import DONE, MISSED, NO_DATA
 from ..storage.base import StorageError, VersionConflict
 from . import charts
+from .assets import static_url
 from .formatting import long_date, relative_day, short_date
 from .icons import icon
 
@@ -47,7 +48,9 @@ templates = Jinja2Templates(
     directory=str(Path(__file__).parent / "templates"),
     context_processors=[lambda request: {"theme": theme_of(request)}],
 )
-templates.env.globals.update(short_date=short_date, long_date=long_date, icon=icon)
+templates.env.globals.update(
+    short_date=short_date, long_date=long_date, icon=icon, static_url=static_url
+)
 templates.env.filters["tojson_attr"] = lambda v: json.dumps(v, ensure_ascii=False, default=str)
 
 router = APIRouter()

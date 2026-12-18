@@ -16,7 +16,7 @@ function worker() {
     if (!stores.has(name)) stores.set(name, new Map());
     const store = stores.get(name);
     return {
-      addAll: async (list) => list.forEach((p) => store.set(key(p), new Response(`static ${p}`))),
+      addAll: async (list) => list.forEach((p) => store.set(key(p), new Response(`static ${key(p)}`))),
       put: async (k, res) => store.set(key(k), new Response(await res.text())),
       match: async (k) => store.get(key(k))?.clone(),
     };
@@ -50,7 +50,13 @@ function worker() {
       unregister: async () => (unregistered = true),
     },
   };
-  vm.runInNewContext(source, { self, caches, fetch: fetchStub, URL, Response, Promise, console });
+  class Request {
+    constructor(url, options = {}) {
+      this.url = new URL(url, ORIGIN).href;
+      this.cache = options.cache;
+    }
+  }
+  vm.runInNewContext(source, { self, caches, fetch: fetchStub, URL, Request, Response, Promise, console });
 
   async function fire(type, fields = {}) {
     const waits = [];
@@ -100,7 +106,7 @@ out.offlineCheckin = await w.visit("/checkin?d=2026-12-19&t=noturno");
 out.offlineOtherDay = await w.visit("/checkin?d=2026-12-18&t=noturno");
 out.offlineFinance = await w.visit("/financas");
 out.offlineTasks = await w.visit("/tarefas");
-out.offlineStatic = await w.xhr("/static/app.css");
+out.offlineStatic = await w.xhr("/static/app.css?v=__VERSION__");
 
 // Logout, then offline.
 w = worker();
@@ -108,7 +114,7 @@ await w.fire("install");
 await w.visit("/");
 out.logoutAnswered = await w.post("/logout");
 out.afterLogout = w.cached();
-out.shellKept = [...w.stores.values()].some((s) => s.has("/static/app.css"));
+out.shellKept = [...w.stores.values()].some((s) => s.has("/static/app.css?v=__VERSION__"));
 w.net.online = false;
 out.offlineAfterLogout = await w.visit("/");
 

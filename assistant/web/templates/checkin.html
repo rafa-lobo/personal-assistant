@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ state.title }} · Assistente{% endblock %}
-{% block head %}<script defer src="/static/checkin.js"></script>{% endblock %}
+{% block head %}<script defer src="{{ static_url('checkin.js') }}"></script>{% endblock %}
 {% block content %}
 <script type="application/json" id="checkin-config">{{ config | tojson }}</script>
 <div class="narrow" x-data="checkinForm()" x-cloak>

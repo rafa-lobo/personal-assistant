@@ -46,7 +46,7 @@ def test_checkins_are_compact_rows_with_their_state(logged_client, svc):
     rows = html[html.index('id="hoje-checkins"') : html.index('id="hoje-tarefas"')]
     assert rows.count('class="line-row"') == 4
     assert rows.count("feito") == 1 and rows.count("pendente") == 3
-    assert "ui.svg#check" in rows and "ontem" in rows
+    assert '#check"' in rows and "ontem" in rows
 
 
 def test_hoje_uses_sprite_icons_instead_of_emoji(logged_client, svc):
@@ -54,11 +54,11 @@ def test_hoje_uses_sprite_icons_instead_of_emoji(logged_client, svc):
     for emoji in ("⚠", "✨", "⏳", "🔁", "✓"):
         assert emoji not in html
     for name in ("triangle-alert", "check", "clock", "repeat", "plus"):
-        assert f"ui.svg#{name}" in html
+        assert f'#{name}"' in html
     done = logged_client.post(
         "/t/rg7pl4nt/acao", data={"action": "done"}, headers={"HX-Request": "true"}
     ).text
-    assert "Concluída" in done and "ui.svg#check" in done and "✓" not in done
+    assert "Concluída" in done and '#check"' in done and "✓" not in done
 
 
 @pytest.mark.parametrize("url", ["/", "/tarefas"])

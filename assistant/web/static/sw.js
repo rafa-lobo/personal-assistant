@@ -1,26 +1,27 @@
 // Service worker: push notifications with actions, and an offline shell for Hoje and Check-in.
 // The server replaces __VERSION__ with a hash of the static files, so a deploy
-// that changes any of them installs a new worker and drops the old cache.
+// that changes any of them installs a new worker and drops the old cache. Every address
+// of a static file carries that hash, so no cache can hand a page an older file.
 const CACHE = "assistente-__VERSION__";
 // Pages have personal content, so they live apart from the shell: logout drops only them.
 // app.js knows this prefix too.
 const PAGE_CACHE = "assistente-paginas-__VERSION__";
 const SHELL = [
-  "/static/app.css",
-  "/static/app.js",
-  "/static/checkin.js",
-  "/static/finance.js",
-  "/static/vendor/alpine.min.js",
-  "/static/vendor/htmx.min.js",
-  "/static/icons/icon-192.png",
-  "/static/icons/badge-96.png",
-  "/static/icons/ui.svg",
+  "/static/app.css?v=__VERSION__",
+  "/static/app.js?v=__VERSION__",
+  "/static/checkin.js?v=__VERSION__",
+  "/static/finance.js?v=__VERSION__",
+  "/static/vendor/alpine.min.js?v=__VERSION__",
+  "/static/vendor/htmx.min.js?v=__VERSION__",
+  "/static/icons/icon-192.png?v=__VERSION__",
+  "/static/icons/badge-96.png?v=__VERSION__",
+  "/static/icons/ui.svg?v=__VERSION__",
 ];
 const PAGES = ["/", "/checkin"];
 const OFFLINE = `<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sem conexão · Assistente</title><link rel="stylesheet" href="/static/app.css"></head>
+<title>Sem conexão · Assistente</title><link rel="stylesheet" href="/static/app.css?v=__VERSION__"></head>
 <body><main class="page"><h1>Sem conexão</h1>
 <p>Esta página não está guardada neste aparelho.</p>
 <p class="row-actions"><a class="btn primary" href="">Tentar de novo</a><a class="btn" href="/">Ir para Hoje</a></p>
@@ -52,7 +53,7 @@ async function offline(url) {
 }
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((url) => new Request(url, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (event) => {
@@ -123,8 +124,8 @@ self.addEventListener("push", (event) => {
       tag: data.tag,
       renotify: !!data.renotify,
       actions: data.actions || [],
-      icon: "/static/icons/icon-192.png",
-      badge: "/static/icons/badge-96.png",
+      icon: "/static/icons/icon-192.png?v=__VERSION__",
+      badge: "/static/icons/badge-96.png?v=__VERSION__",
       data: { url: data.url || "/", taskId: data.taskId },
     })
   );

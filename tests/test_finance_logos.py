@@ -140,7 +140,7 @@ def account_html(client, svc, account="cartao-exemplo") -> str:
 def test_the_chosen_logo_is_drawn_without_a_tile(logged_client, svc):
     svc.finance.save_account(who=USER, account_id="cartao-exemplo", logo="602")
     html = account_html(logged_client, svc)
-    assert "/static/banks/202.svg" in html and "/static/banks/202-dark.svg" in html
+    assert "/static/banks/202.svg?v=" in html and "/static/banks/202-dark.svg?v=" in html
     assert "prefers-color-scheme: dark" in html
     assert 'class="acct"' not in html
 
@@ -149,7 +149,7 @@ def test_marks_are_clock_then_glyph_then_logo(logged_client, svc):
     svc.finance.save_account(who=USER, account_id="cartao-exemplo", logo="201")
     row = spend(svc, status_banco="pendente")
     html = shown(logged_client.get(month_page(svc)).text, row["id"])
-    order = [html.index(s) for s in ("ui.svg#clock", "ui.svg#card-filled", "/static/banks/")]
+    order = [html.index(s) for s in ('#clock"', '#card-filled"', "/static/banks/")]
     assert order == sorted(order)
 
 
@@ -272,7 +272,7 @@ def test_an_open_bill_is_a_clock_without_a_line(logged_client, svc):
         html = shown(logged_client.get(url).text, row["id"])
         assert "fatura aberta" in html and "pendente no banco" not in html
         assert "txn-notes" not in html
-        assert html.index("ui.svg#clock") < html.index("ui.svg#card-filled")
+        assert html.index('#clock"') < html.index('#card-filled"')
     preview = logged_client.get("/financas/resumo").text
     assert 'aria-label="fatura aberta"' in preview
     assert "fatura aberta" in logged_client.get(f"/financas/l/{row['id']}").text
@@ -295,7 +295,7 @@ def test_other_accounts_keep_the_words(logged_client, svc):
 
 def test_a_posted_card_row_has_no_clock(logged_client, svc):
     row = spend(svc)
-    assert "ui.svg#clock" not in shown(logged_client.get(month_page(svc)).text, row["id"])
+    assert '#clock"' not in shown(logged_client.get(month_page(svc)).text, row["id"])
 
 
 # ---- the schema

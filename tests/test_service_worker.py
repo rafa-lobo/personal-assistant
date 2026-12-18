@@ -41,7 +41,7 @@ def test_a_fetched_fragment_is_left_to_the_network(run):
 
 
 def test_static_files_work_offline(run):
-    assert run["offlineStatic"]["body"] == "static /static/app.css"
+    assert run["offlineStatic"]["body"] == "static /static/app.css?v=__VERSION__"
 
 
 def test_logout_clears_the_pages_and_keeps_the_shell(run):

@@ -3,9 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import functools
-import hashlib
-from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
@@ -21,6 +18,7 @@ from pydantic import BaseModel
 
 from ..tasks.service import TaskError, description_of, history_entries
 from ..vault.frontmatter import Document, to_jsonable
+from .assets import STATIC, static_version
 from .formatting import due_label
 from .routes import api_user, page_user, render, templates
 from .task_form import (
@@ -37,7 +35,6 @@ from .task_form import (
 )
 
 router = APIRouter()
-STATIC = Path(__file__).parent / "static"
 FILTERS = {
     "hoje": ("Hoje", ["overdue", "today"]),
     "proximas": ("Próximas", ["upcoming"]),
@@ -92,17 +89,6 @@ def service_worker():
         media_type="text/javascript",
         headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
     )
-
-
-@functools.cache
-def static_version() -> str:
-    """Hash of every static file: changes whenever any of them does."""
-    digest = hashlib.sha256()
-    for path in sorted(STATIC.rglob("*")):
-        if path.is_file():
-            digest.update(path.relative_to(STATIC).as_posix().encode())
-            digest.update(path.read_bytes())
-    return digest.hexdigest()[:12]
 
 
 @router.get("/manifest.webmanifest", include_in_schema=False)

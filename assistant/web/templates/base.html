@@ -11,14 +11,14 @@
   <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
   {% endif %}
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
+  <link rel="icon" href="{{ static_url('icons/icon.svg') }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="{{ static_url('icons/icon-192.png') }}">
   <title>{% block title %}Assistente{% endblock %}</title>
-  <link rel="stylesheet" href="/static/app.css">
-  <script defer src="/static/app.js"></script>
+  <link rel="stylesheet" href="{{ static_url('app.css') }}">
+  <script defer src="{{ static_url('app.js') }}"></script>
   {% block head %}{% endblock %}
-  <script defer src="/static/vendor/htmx.min.js"></script>
-  <script defer src="/static/vendor/alpine.min.js"></script>
+  <script defer src="{{ static_url('vendor/htmx.min.js') }}"></script>
+  <script defer src="{{ static_url('vendor/alpine.min.js') }}"></script>
 </head>
 <body class="{% if nav %}has-nav{% endif %}">
   <main class="page">{% block content %}{% endblock %}</main>

@@ -28,7 +28,7 @@ def test_row_has_category_left_and_origin_right(logged_client):
     row = item(logged_client.get(MONTH).text, "exemplo00003")
     order = [row.index(f'class="txn-{part}') for part in ("title", "amount", "cat", "origin")]
     assert order == sorted(order)
-    assert "ui.svg#shopping-cart" in row
+    assert '#shopping-cart"' in row
     assert "230,45" in row and 'aria-label="sugerida"' in row
 
 
@@ -40,7 +40,7 @@ def test_row_without_category_asks_for_one(logged_client):
 def test_pix_row_shows_who_the_arrows_and_says_pix(logged_client, svc):
     from_bank(svc, "exemplo00002", tipo_banco="PIX", contraparte="Pessoa Inventada")
     row = item(logged_client.get(MONTH).text, "exemplo00002")
-    assert "Pessoa Inventada" in row and "ui.svg#arrow-left-right" in row
+    assert "Pessoa Inventada" in row and '#arrow-left-right"' in row
     assert 'aria-label="Banco Exemplo, Pix"' in row
     detail = logged_client.get("/financas/l/exemplo00002").text
     assert "Banco Exemplo, Pix" in detail
@@ -49,8 +49,8 @@ def test_pix_row_shows_who_the_arrows_and_says_pix(logged_client, svc):
 def test_only_credit_is_a_filled_card(logged_client):
     html = logged_client.get(MONTH).text
     card, account = item(html, "exemplo00003"), item(html, "exemplo00002")
-    assert "ui.svg#card-filled" in card
-    assert "ui.svg#credit-card" not in card and "ui.svg#arrow-left-right" not in card
+    assert '#card-filled"' in card
+    assert '#credit-card"' not in card and '#arrow-left-right"' not in card
     # The card is the size of the other glyphs, has no letters and stands left of the bank.
     svg = re.search(r"<svg([^>]*)><use[^>]*#card-filled", card).group(1)
     assert re.search(r'class="i s credit"', svg)
@@ -62,7 +62,7 @@ def test_only_credit_is_a_filled_card(logged_client):
 def test_finance_tabs_have_icons_and_the_count(logged_client):
     html = logged_client.get(MONTH).text
     tabs = re.search(r'<nav class="sections".*?</nav>', html, re.S).group(0)
-    assert "ui.svg#list" in tabs and "ui.svg#inbox" in tabs
+    assert '#list"' in tabs and '#inbox"' in tabs
     assert re.search(r'<span class="ico">.*?<span class="badge info">2</span></span>', tabs)
     assert "Contas" not in tabs
 
@@ -131,7 +131,7 @@ def test_owner_text_is_escaped_everywhere(logged_client, svc):
 def test_settings_change_icon_and_bank_mark(logged_client, svc):
     category = {"id": "casa.aluguel", "grupo": "Casa", "nome": "Aluguel", "icone": "landmark"}
     logged_client.post("/financas/categorias", data={**category, "natureza": "despesa"})
-    assert "ui.svg#landmark" in item(logged_client.get(MONTH).text, "exemplo00002")
+    assert '#landmark"' in item(logged_client.get(MONTH).text, "exemplo00002")
     account = {"conta": "cartao-exemplo", "nome": "Cartão Exemplo", "ativa": "sim"}
     logged_client.post("/financas/contas", data={**account, "sigla": "bx", "logo": "nenhum"})
     row = item(logged_client.get(MONTH).text, "exemplo00003")
@@ -220,7 +220,7 @@ def test_an_unknown_kind_is_refused(logged_client, svc):
 @pytest.mark.parametrize("url", ["/configuracoes", MONTH, "/financas/contas"])
 def test_settings_are_a_gear(logged_client, url):
     html = logged_client.get(url).text
-    assert 'ui.svg#settings"' in html and "settings-2" not in html
+    assert '#settings"' in html and "settings-2" not in html
 
 
 def test_accounts_tab_is_a_bank(logged_client):

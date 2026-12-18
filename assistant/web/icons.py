@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from markupsafe import Markup
 
-SPRITE = "/static/icons/ui.svg"
+from .assets import static_url
+
+SPRITE = "icons/ui.svg"
 
 
 def icon(name: str, cls: str = "", label: str = "") -> Markup:
@@ -14,5 +16,5 @@ def icon(name: str, cls: str = "", label: str = "") -> Markup:
     else:
         spoken = Markup('aria-hidden="true">')
     return Markup('<svg class="{}" {}<use href="{}#{}"/></svg>').format(
-        f"i {cls}".strip(), spoken, SPRITE, name
+        f"i {cls}".strip(), spoken, static_url(SPRITE), name
     )

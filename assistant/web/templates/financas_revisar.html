@@ -87,6 +87,6 @@
 {{ recent_list(recent) }}
 <p class="sr-only" role="status" data-said></p>
 {{ picker() }}
-<script defer src="/static/review.js?v={{ asset_version() }}"></script>
+<script defer src="{{ static_url('review.js') }}"></script>
 </div>
 {% endblock %}
