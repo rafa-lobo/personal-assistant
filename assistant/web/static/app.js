@@ -69,6 +69,19 @@ if (document.querySelector("[data-clear-pages]") && "caches" in window) {
     .catch(() => {});
 }
 
+// What was chosen on Revisar lasts until logout, or until the login page is shown.
+(() => {
+  const forget = () => {
+    try {
+      sessionStorage.removeItem("revisar-escolhas");
+    } catch (_) {
+      // No storage, nothing kept.
+    }
+  };
+  if (document.querySelector("[data-clear-pages]")) forget();
+  document.addEventListener("submit", (e) => e.target.getAttribute("action") === "/logout" && forget());
+})();
+
 // Register the service worker on every page (installable PWA, offline shell).
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));

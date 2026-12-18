@@ -487,7 +487,7 @@ pre.code { background: var(--bg); border: 1px solid var(--border); border-radius
 .day-head h3 { margin: 0; font-size: 1.0625rem; font-weight: 600; }
 .day-head .amount { color: var(--text-2); font-size: 0.875rem; }
 .rows { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
-.rows > li { scroll-margin-top: 30vh; }
+.rows > li, .group-rows > li { scroll-margin-top: 30vh; }
 .rows > li + li { border-top: 1px solid var(--border); }
 .rows > li:target { background: var(--on-bg); }
 .more-rows { width: 100%; margin-top: 12px; }
@@ -609,6 +609,8 @@ summary.fact::-webkit-details-marker { display: none; }
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
 }
 .undecided + .undecided { margin-top: 10px; }
+.undecided[data-group]:has(> ul > .needs-row) { box-shadow: inset 3px 0 var(--attention); }
+.undecided[data-group] > ul > .needs-row { box-shadow: none; }
 .group-head small { margin-left: auto; flex: none; color: var(--text-2); font-size: 0.8125rem; font-weight: normal; }
 .group-rows { list-style: none; margin: 0; padding: 0; }
 .group-rows > li + li { border-top: 1px solid var(--border); }
@@ -620,24 +622,44 @@ summary.fact::-webkit-details-marker { display: none; }
 .review-txn { grid-template-areas: "title amount" "cat origin"; }
 .txn-when { grid-area: cat; align-self: center; font-size: 0.875rem; }
 .txn-bank { grid-column: 1 / -1; color: var(--text-2); font-size: 0.8125rem; overflow-wrap: anywhere; }
-.review-page .ask { margin: 0 12px 8px; font-size: 0.875rem; }
-.options { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 8px; }
+.review-page .ask { margin: 0 12px 8px 44px; font-size: 0.875rem; }
+.options { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 8px 44px; }
 .options .btn { gap: 6px; padding: 6px 10px; font-size: 0.875rem; }
-.other { padding: 0 12px; }
-.pick-row + .other { padding-left: 44px; }
+.other { padding: 0 12px 0 44px; }
 /* "Outra categoria" belongs to the row above it: its 44 px target is all the space between. */
 .pick-row:has(+ .other) > .txn { min-height: 0; padding-bottom: 0; }
 /* The checkbox's target reaches into the empty corner beside "Outra categoria". */
 .pick-row:has(+ .other) > .pick { position: relative; margin-bottom: -12px; }
 .other summary { display: flex; width: fit-content; min-width: 44px; align-items: center; min-height: 44px; color: var(--accent); font-size: 0.8125rem; cursor: pointer; list-style: none; }
 .other summary::-webkit-details-marker { display: none; }
-.other-form, .choose { display: flex; flex-wrap: wrap; gap: 8px; }
-.other-form { padding-bottom: 10px; }
-.choose { padding: 10px 12px; border-top: 1px solid var(--border); }
-.other-form select, .other-form .pick-category, .choose select, .choose .pick-category { flex: 1 1 180px; width: auto; }
+.choose { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); }
+.choose[hidden] { display: none; }
+.other > .choose { padding: 0 0 10px; border-top: 0; }
+.choose select, .choose .pick-category { flex: 1 1 180px; width: auto; }
 .pager { display: flex; gap: 8px; margin-top: 12px; }
 .pager .btn { flex: 1; }
 .decided { margin: 0 0 8px 44px; color: var(--text-2); font-size: 0.8125rem; }
+/* A row without a category doesn't look selected: its box waits for the pick */
+li:has(select option[value=""]:checked) .pick input[data-needs-pick],
+[data-group]:has(> .group-choice option[value=""]:checked) li[data-kind="member"] .pick input[data-needs-pick] { visibility: hidden; }
+.review-row[tabindex="-1"]:focus { outline: 0; }
+.busy > .pick-row, .busy > .options, .busy > .choose, .busy > .other, .busy > .row-state { opacity: 0.55; }
+.done-mark { color: var(--ok); cursor: default; }
+.decided-row { box-shadow: none; }
+.decided-row > .pick-row > .txn { min-height: 0; padding-bottom: 0; }
+.row-state {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 44px;
+  margin: 0; padding: 0 12px 0 44px; color: var(--text-2); font-size: 0.8125rem;
+}
+.row-state.confirmed > :first-child { color: var(--ok); }
+.row-state.suggested { color: var(--accent); }
+.state-cat { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
+.link-btn {
+  display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; padding: 0 4px;
+  border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer;
+}
+.row-note { margin: 0; padding: 4px 12px 4px 44px; color: var(--warn-text); background: var(--warn-bg); font-size: 0.8125rem; }
+[data-recent] > .panel > summary { min-height: 44px; line-height: 44px; }
 .approve-bar {
   position: sticky; z-index: 4; bottom: calc(62px + env(safe-area-inset-bottom));
   margin-top: 14px; padding: 8px 0; background: var(--bg);

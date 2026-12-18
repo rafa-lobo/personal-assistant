@@ -142,8 +142,15 @@ Files live in `pastas.financas` (default `2. Areas/Finanças Pessoais`):
   without a counterparty gets no suggestion.
 - A category may have `proprio_banco: "001"` (edit `Categorias.md`): money sent to the
   owner's own account at that bank gets that category suggested.
-- A batch approves only the suggestions shown. A row that changed meanwhile is refused.
-  Doubts and flagged rows are decided one at a time. Confirmations can be undone.
+- *Confirmar N* sends the checked suggestions and the rows where the owner picked a
+  category, each with its own, as they were shown. Picking alone saves nothing. A row
+  without a category is never sent. A doubt goes in only with a category picked on it, and
+  a row with an alert is decided only by its own button. Confirmations can be undone.
+- With JavaScript nothing reloads: a confirmed row stays in place with *Desfazer*, and
+  checks and picks survive other confirmations, failures and a reload (the tab keeps only
+  IDs, in sessionStorage, until logout). A confirmation that changes another row's
+  suggestion shows it unchecked. A row changed elsewhere is refused and shown again.
+  Without JavaScript it is one plain form, and picks not sent are lost when it reloads.
 - An AI confirms only through `confirm_transactions`, with the owner's words, recorded in
   `aprovacao` and as `usuario via ia:<connection>`. The server can't verify that the owner
   said them, hence the separate actor and the undo.
@@ -152,7 +159,9 @@ Files live in `pastas.financas` (default `2. Areas/Finanças Pessoais`):
 - A purchase in installments is one item in Revisar, in the tab's count and in the reminder,
   when its rows agree (account, purchase date, description, similar amount, each number
   once). Anything ambiguous stays as separate rows. The MCP tools keep one item per row.
-- One button approves what is checked on that page, and a page doesn't cut a group up to 200.
+- One button confirms what is selected on that page, up to 200 rows at a time, and a page
+  doesn't cut a group up to 200. *Ver mais* goes on with what wasn't shown yet, so rows
+  confirmed meanwhile make it neither skip nor repeat.
 - Once a day at `financas.revisao.lembrar` (19:00), while something outside Histórico is
   unconfirmed `financas.revisao.dias` (3) days after its date, a notification shows how many.
   It respects quiet hours and the hourly limit.
