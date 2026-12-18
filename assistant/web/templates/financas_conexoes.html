@@ -65,21 +65,5 @@
 </section>
 {% endfor %}
 </div>
-{% if status.bills %}
-<section class="panel">
-  <h2 class="section-title">Faturas: total do banco e soma dos itens</h2>
-  <p class="muted small">Diferença ainda não explicada quer dizer número ainda não confiável.</p>
-  <ul class="bills">
-    {% for b in status.bills %}
-    <li>
-      <span>{{ account_names.get(b.account, b.account) }} · {{ b.due[8:10] }}/{{ b.due[5:7] }}/{{ b.due[:4] }}</span>
-      <span class="amount">{{ b.cents | brl }}</span>
-      {% if b.difference %}<span class="state">diferença {{ b.difference | brl }}</span>
-      {% elif b.difference is none %}<span class="state">sem soma</span>
-      {% else %}<span class="state confirmada">confere</span>{% endif %}
-    </li>
-    {% endfor %}
-  </ul>
-</section>
-{% endif %}
+<p class="muted small">As faturas dos cartões estão em <a href="/financas/cartoes">Cartões</a>.</p>
 {% endblock %}

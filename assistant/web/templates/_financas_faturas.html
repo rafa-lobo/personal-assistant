@@ -1,0 +1,28 @@
+{# A card bill in words, for the list and the bill's page. #}
+{% macro when(b) -%}
+{%- if b.stage != 'fechada' %}{% if b.closing %}fecha {{ day_label(b.closing.isoformat(), today) | lower }}{% endif %}{% if b.due %}{% if b.closing %} · {% endif %}vence {{ day_label(b.due.isoformat(), today) | lower }}{% endif %}
+{%- elif b.status == 'paga' %}paga
+{%- elif b.due %}
+  {%- if b.status == 'vencida' %}<span class="attention">venceu {{ day_label(b.due.isoformat(), today) | lower }}, sem pagamento registrado</span>
+  {%- else %}{% if b.status == 'parcial' %}paga em parte · {% endif %}vence {{ day_label(b.due.isoformat(), today) | lower }}{% endif %}
+{%- endif %}
+{%- endmacro %}
+
+{% macro checked(b) -%}
+{%- if b.check == 'confere' %} · confere
+{%- elif b.check == 'aceita' %} · diferença aceita
+{%- elif b.check == 'diferenca' %} · <span class="attention">diferença de {{ b.difference | valor }}</span>
+{%- elif b.check == 'sem_anterior' %} · sem a anterior para conferir
+{%- endif %}
+{%- endmacro %}
+
+{% macro bill_line(b) %}
+<li>
+  <a class="line-row" href="/financas/cartoes/{{ b.ref }}">
+    <span class="line-main">{{ bill_label(b, today) }}
+      <small class="under">{{ when(b) }}{{ checked(b) }}</small>
+    </span>
+    <span class="line-amount amount">{{ b.total | brl }}</span>
+  </a>
+</li>
+{% endmacro %}

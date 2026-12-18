@@ -13,7 +13,16 @@
       <span class="line-amount amount">{{ totals.cents.despesa | valor }}</span>
     </a>
   </li>
-  {# The next bill goes here (stage 5c). #}
+  {% if bill %}
+  <li>
+    <a class="line-row" href="/financas/cartoes/{{ bill.ref }}">
+      <span class="line-main">Fatura {{ account_names.get(bill.account, bill.account) }}
+        <small class="under">{% if bill.due < today %}<span class="attention">venceu {{ day_label(bill.due.isoformat(), today) | lower }}</span>{% else %}vence {{ day_label(bill.due.isoformat(), today) | lower }}{% if bill.stage == 'aberta' %}, ainda aberta{% endif %}{% endif %}</small>
+      </span>
+      <span class="line-amount amount">{{ (-bill.total) | valor }}</span>
+    </a>
+  </li>
+  {% endif %}
   {% set volta = '/financas/revisar' if waiting else '/financas' %}
   {% for p in shown %}{{ transaction_item(p.row, volta, p=p) }}{% endfor %}
   <li>

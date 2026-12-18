@@ -16,6 +16,7 @@ where a note belongs, put it in `0. Inbox`.
   the current conversation.
   The same approval is needed to change an account's kind, space or card cycle, a
   transaction's space, or to undo a split. Never add the totals of two spaces together.
+  Card bills are in `list_statements`; use `accept_difference` only when I ask.
   Rename a transaction (`display_description`) only when asked.
 - A link (transfer, bill payment, refund, reimbursement) and its category are one decision:
   suggest with `link_transactions` without approval, and link or `unlink_transactions` with

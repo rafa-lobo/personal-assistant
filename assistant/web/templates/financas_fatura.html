@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% from "_financas.html" import flashes, transaction_item with context %}
+{% from "_financas_faturas.html" import checked, when with context %}
+{% block title %}Fatura · Assistente{% endblock %}
+{% macro sum_line(label, cents, strong=false) %}
+<div class="sum-line{% if strong %} total{% endif %}"><dt>{{ label }}</dt><dd class="amount">{{ cents | valor }}</dd></div>
+{% endmacro %}
+{% block content %}
+<div class="narrow finance">
+<header class="back-row">
+  <a class="icon-btn" href="/financas/cartoes" aria-label="Voltar para Cartões">{{ icon('chevron-left') }}</a>
+  <h1>{{ bill_label(bill, today) }} · {{ account_names.get(bill.account, bill.account) }}</h1>
+</header>
+{{ flashes(msg, error) }}
+<div class="hero">
+  <p class="hero-amount amount">{{ bill.total | brl }}</p>
+  <p class="hero-date">{{ when(bill) }}{{ checked(bill) }}</p>
+  {% if bill.stage == 'fechada' and bill.bank is none %}<p class="hero-state">O banco ainda não mandou esta fatura: soma dos lançamentos.</p>{% endif %}
+</div>
+
+{% if bill.check and bill.check != 'sem_itens' %}
+<h2 class="group-head">Conta da fatura</h2>
+<dl class="sum panel">
+  {% if bill.previous is not none %}{{ sum_line('Fatura anterior', bill.previous) }}{% endif %}
+  {{ sum_line('Compras, parcelas e encargos', spent) }}
+  {% if credits %}{{ sum_line('Estornos e créditos', -credits) }}{% endif %}
+  {% if bill.charged %}{{ sum_line('Encargos fora dos lançamentos', bill.charged) }}{% endif %}
+  {% if bill.previous is not none %}{{ sum_line('Pagamentos', -(bill.payments | sum(attribute='cents'))) }}{% endif %}
+  {{ sum_line('Calculado', bill.calculated, true) }}
+  {{ sum_line('No banco', bill.bank, true) }}
+  {% if bill.difference %}{{ sum_line('Diferença' if bill.difference | abs > 1 else 'Arredondamento', bill.difference) }}{% endif %}
+</dl>
+{% if bill.check in ('diferenca', 'sem_anterior') %}
+<form method="post" action="/financas/cartoes/{{ bill.ref }}" class="panel stack">
+  <input type="hidden" name="acao" value="aceitar"><input type="hidden" name="diferenca" value="{{ difference }}">
+  <label class="field"><span>Por que a diferença é aceita</span><input type="text" name="nota" maxlength="200" required></label>
+  <button class="btn">Aceitar diferença</button>
+</form>
+{% elif bill.check == 'aceita' %}
+<form method="post" action="/financas/cartoes/{{ bill.ref }}" class="panel stack">
+  <input type="hidden" name="acao" value="desfazer"><input type="hidden" name="diferenca" value="{{ difference }}">
+  <p class="wrap">{{ bill.accepted.note }}</p>
+  <button class="btn">Voltar a mostrar a diferença</button>
+</form>
+{% endif %}
+{% endif %}
+
+{% if paid_by %}
+<h2 class="group-head">{{ icon('link', 's') }}<span>Pagamento ligado</span></h2>
+<ul class="rows preview">{% for r in paid_by %}{{ transaction_item(r, here) }}{% endfor %}</ul>
+{% endif %}
+
+<h2 class="group-head">Lançamentos</h2>
+{% if items or bill.planned %}
+<ul class="rows preview">
+  {% for r in items %}{{ transaction_item(r, here) }}{% endfor %}
+  {% for p in planned %}
+  <li>
+    <a class="line-row" href="/financas/l/{{ p.row.id }}?volta={{ here | urlencode }}">
+      <span class="line-main">{{ p.row.titulo }} <small>{{ p.number }}/{{ p.count }}</small>
+        <small class="under">prevista: o banco ainda não lançou</small>
+      </span>
+      <span class="line-amount amount">{{ p.cents | valor }}</span>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="muted">Nenhum lançamento desta fatura foi importado.</p>
+{% endif %}
+</div>
+{% endblock %}

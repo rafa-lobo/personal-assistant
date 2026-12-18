@@ -9,9 +9,9 @@ from urllib.parse import parse_qsl, urlencode
 
 from ..finance import looks
 from ..finance.model import BANK_PENDING
-from .formatting import MONTHS, WEEKDAYS, WEEKDAYS_LONG
+from .formatting import MONTHS, MONTHS_LONG, WEEKDAYS, WEEKDAYS_LONG
 
-_LISTS = re.compile(r"/financas(?:/revisar)?")
+_LISTS = re.compile(r"/financas(?:/revisar|/cartoes/[a-z0-9.-]+)?")
 
 
 def amount(cents: int) -> str:
@@ -32,6 +32,15 @@ def full_day(value: str) -> str:
     day = dt.date.fromisoformat(value)
     weekday = WEEKDAYS_LONG[day.weekday()].capitalize()
     return f"{weekday}, {day.day} {MONTHS[day.month - 1]} {day.year}"
+
+
+def bill_label(bill: Any, today: dt.date) -> str:
+    """A bill goes by the month it is due."""
+    if not bill.month:
+        return "Fatura"
+    year, number = int(bill.month[:4]), int(bill.month[5:7])
+    other = "" if year == today.year else f" de {year}"
+    return f"Fatura de {MONTHS_LONG[number - 1]}{other}"
 
 
 def local_list(url: str | None) -> str | None:

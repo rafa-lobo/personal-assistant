@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.datastructures import FormData
 
-from ..finance import links, looks, money, suggest
+from ..finance import cards, links, looks, money, suggest
 from ..finance.model import (
     ACCOUNT_KINDS,
     ACCOUNT_SIDES,
@@ -31,6 +31,7 @@ from ..finance.model import (
     add_months,
     parse_date,
     parse_month,
+    space_of,
 )
 from ..finance.purchases import purchases
 from ..finance.review import BATCH_MAX, facts, rules_may_judge
@@ -40,6 +41,7 @@ from ..tasks.service import TaskError
 from .finance_view import (
     accounts_shown,
     amount,
+    bill_label,
     categories_shown,
     day_label,
     full_day,
@@ -79,7 +81,10 @@ ALERTS = {
     "valor_alterado_dividido": "o banco mudou o valor do que foi dividido",
 }
 log = logging.getLogger(__name__)
+CLOSED_SHOWN = 3
 PAGES = {  # the finance section a template belongs to
+    "financas_cartoes.html": "cartoes",
+    "financas_fatura.html": "cartoes",
     "financas_revisar.html": "revisar",
     "financas_contas.html": "contas",
     "financas_categorias.html": "categorias",
@@ -110,6 +115,7 @@ templates.env.globals.update(
     finance_states=STATES,
     payment=looks.payment,
     open_bill=open_bill,
+    bill_label=bill_label,
     day_label=day_label,
     full_day=full_day,
     alerts=ALERTS,
@@ -247,6 +253,98 @@ def overview(
     )
 
 
+@router.get("/cartoes", response_class=HTMLResponse)
+def cards_page(request: Request, todas: int = 0):
+    page_user(request)
+    svc = _svc(request)
+    try:
+        derived = svc._derived()
+        found = cards.statements(svc, derived)
+    except FinanceError as exc:
+        return failed(request, exc)
+    today, several = svc.today(), len(svc.spaces(derived)) > 1
+    shown = []
+    for account_id, bills in found.items():
+        account = derived.accounts[account_id]
+        if not account["active"] and not bills:
+            continue
+        closed = [b for b in reversed(bills) if b.stage == cards.CLOSED]
+        space = space_of(today.isoformat(), account["space"], account["spaces"])
+        shown.append(
+            {
+                "account": account,
+                "space": space if several else "",
+                "open": next((b for b in bills if b.stage == cards.OPEN), None),
+                "closed": closed if todas else closed[:CLOSED_SHOWN],
+                "older": 0 if todas else len(closed[CLOSED_SHOWN:]),
+                "future": [b for b in bills if b.stage == cards.FUTURE],
+            }
+        )
+    return page(
+        request,
+        "financas_cartoes.html",
+        cards=shown,
+        today=today,
+        msg=request.query_params.get("msg"),
+        **choices(svc),
+    )
+
+
+def _bill_page(request: Request, ref: str, error: str | None = None, status_code: int = 200):
+    svc = _svc(request)
+    try:
+        bill = cards.find(svc, ref)
+    except FinanceError as exc:
+        return failed(request, exc, 404)
+    derived = svc._derived()
+    items = svc.views(sorted(bill.rows, key=lambda r: (r["date"], r["id"]), reverse=True), derived)
+    planned = [{**p, "row": svc.views([p["row"]], derived)[0]} for p in bill.planned]
+    return page(
+        request,
+        "financas_fatura.html",
+        status_code,
+        bill=bill,
+        items=items,
+        planned=planned,
+        paid_by=[svc.transaction(i) for i in bill.linked],
+        spent=-sum(r["cents"] for r in bill.rows if r["cents"] < 0),
+        credits=sum(r["cents"] for r in bill.rows if r["cents"] > 0),
+        difference=money.to_stored(bill.difference),
+        here=f"/financas/cartoes/{ref}",
+        today=svc.today(),
+        error=error,
+        msg=request.query_params.get("msg"),
+        **choices(svc),
+    )
+
+
+@router.get("/cartoes/{ref}", response_class=HTMLResponse)
+def bill_page(request: Request, ref: str):
+    page_user(request)
+    return _bill_page(request, ref)
+
+
+@router.post("/cartoes/{ref}", response_class=HTMLResponse)
+async def bill_submit(request: Request, ref: str):
+    page_user(request)
+    form = {k: str(v) for k, v in (await request.form()).items()}
+    undo = form.get("acao") == "desfazer"
+    try:
+        await write(
+            functools.partial(cards.accept, _svc(request)),
+            ref=ref,
+            difference=form.get("diferenca", ""),
+            note=form.get("nota", ""),
+            undo=undo,
+        )
+    except (FinanceError, StorageError) as exc:
+        return _bill_page(request, ref, str(exc), 422)
+    return back(
+        f"/financas/cartoes/{ref}",
+        "A diferença voltou a aparecer" if undo else "Diferença aceita",
+    )
+
+
 @router.get("/resumo", response_class=HTMLResponse)
 def preview(request: Request):
     """Hoje's finance preview, fetched after that page opens so it is never in the offline copy."""
@@ -268,6 +366,7 @@ def preview(request: Request):
         "waiting": found["waiting"],
         "flags": found["flags"],
         "shown": [purchase_shown(p) for p in found["purchases"]],
+        "bill": cards.next_bill(svc),
         **choices(svc),
     }
     return templates.TemplateResponse(request, "_financas_resumo.html", ctx, headers=NO_STORE)

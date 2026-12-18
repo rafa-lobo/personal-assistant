@@ -515,9 +515,8 @@ class AssistantMCP:
 
         @tool(annotations=READ)
         async def finance_sync_status() -> dict[str, Any]:
-            """Bank connections: what is linked or proposed, errors, held removals, and each
-            card bill's total against the sum of its items. A difference means the numbers
-            aren't reconciled: say so instead of presenting them as final."""
+            """Bank connections: what is linked or proposed, errors and held removals. Card
+            bills and whether they match are in list_statements."""
             return await run(t.finance_sync_status)
 
         @tool(annotations=WRITE)
@@ -574,6 +573,28 @@ class AssistantMCP:
             and can be undone. Rows that changed, doubts and flagged rows are refused."""
             return await writing(t.confirm_transactions, items, approval)
 
+        @tool(annotations=READ)
+        async def list_statements(
+            account: str | None = None, bill: str | None = None
+        ) -> dict[str, Any]:
+            """Card bills, newest first: stage (aberta, fechada, futura), total (positive =
+            owed), payment (paga, parcial, a_vencer, vencida) and check (confere, aceita,
+            diferenca, sem_anterior, sem_itens) with its calculation: previous + items +
+            charges_not_among_items - payments = the bank's total. account: a card's id.
+            bill: one bill's id, to also get its transactions and the installments the bank
+            hasn't posted yet (planned)."""
+            return await run(t.list_statements, account, bill)
+
+        @tool(annotations=WRITE)
+        async def accept_difference(
+            bill: str, difference: str, approval: str, note: str = "", undo: bool = False
+        ) -> dict[str, Any]:
+            """Record that the owner accepts a bill's unexplained difference, with their
+            reason. NEVER call this unless the owner asked for it in the current
+            conversation. difference: as list_statements showed it. approval: their words.
+            note: the reason, in Portuguese. undo=true shows the difference again."""
+            return await writing(t.accept_difference, bill, difference, approval, note, undo)
+
         @tool(annotations=WRITE)
         async def categorize_transactions(
             items: list[dict[str, str]], approval: str
@@ -609,7 +630,7 @@ class AssistantMCP:
         ) -> dict[str, Any]:
             """Link two transactions, written on the one that points. kind: transferencia
             (money out -> money in of another own account), pagamento_fatura (payment -> bill
-            id from finance_sync_status), estorno or reembolso (money in -> purchase).
+            id from list_statements), estorno or reembolso (money in -> purchase).
             version and target_version: both sides as shown.
             Without approval it only suggests, and changes no category or total. NEVER pass
             approval unless you showed the owner both sides and the category and they

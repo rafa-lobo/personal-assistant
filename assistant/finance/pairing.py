@@ -80,6 +80,73 @@ def transfers(rows: list[dict[str, Any]], cards: set[str], movements: set[str]) 
                 yield Found(TRANSFER, out["id"], into["id"])
 
 
+def _named(row: dict[str, Any]) -> bool:
+    """It names someone else."""
+    party = _party(row)
+    return bool(party) and not party.startswith(OWN_ACCOUNT)
+
+
+def _unrivalled(candidates: dict[str, set[str]]) -> set[str]:
+    """Of {row: what it could be}, the rows that can all have one each. Where several
+    compete for fewer, none is picked."""
+    out = set()
+    for row, mine in candidates.items():
+        rivals = [other for other in candidates.values() if other & mine]
+        if len(rivals) <= len(set().union(*rivals)):
+            out.add(row)
+    return out
+
+
+def contributions(
+    rows: list[dict[str, Any]], bills: list[dict[str, Any]], cards: set[str]
+) -> dict[str, str]:
+    """{row id: the space it goes to} of money leaving one space for another: a transfer
+    into an account of that space, or the payment of one of its cards' bills. `rows` carry
+    the space they count in and `bills` their card's."""
+    coming = defaultdict(list)
+    for row in rows:
+        if row["centavos"] > 0 and row["conta"] not in cards and (got := _day(row["data"])):
+            coming[row["centavos"]].append((row, got))
+    owed = defaultdict(list)
+    for bill in bills:
+        owed[bill["left"]].append(bill)
+    moved: dict[str, set[str]] = {}
+    paying: dict[str, set[str]] = {}
+    goes: dict[str, str] = {}  # what a candidate is, to its space
+    left = {}
+    for row in rows:
+        if row["centavos"] >= 0 or row["conta"] in cards or not (sent := _day(row["data"])):
+            continue
+        left[row["id"]] = row["espaco"]
+        if not _named(row):
+            for into, got in coming.get(-row["centavos"], ()):
+                if (
+                    into["conta"] != row["conta"]
+                    and abs((got - sent).days) <= TRANSFER_DAYS
+                    and not _named(into)
+                    and _own(row, into)
+                ):
+                    moved.setdefault(row["id"], set()).add(into["id"])
+                    goes[into["id"]] = into["espaco"]
+        if row.get("tipo_banco") == "CARTAO":
+            continue
+        for bill in owed.get(-row["centavos"], ()):
+            due = _day(bill["due"])
+            if not due:
+                continue
+            first = _day(bill["closing"]) or due - dt.timedelta(days=BILL_OPEN_DAYS)
+            if first <= sent <= due + dt.timedelta(days=BILL_LATE_DAYS):
+                paying.setdefault(row["id"], set()).add(bill["id"])
+                goes[bill["id"]] = bill["space"]
+    out = {}
+    for candidates in (moved, paying):
+        for row in _unrivalled(candidates):
+            spaces = {goes[c] for c in candidates[row]}
+            if len(spaces) == 1 and (space := spaces.pop()) != left[row]:
+                out[row] = space
+    return out
+
+
 def payments(
     rows: list[dict[str, Any]], bills: list[dict[str, Any]], cards: set[str], movements: set[str]
 ) -> Iterable[Found]:

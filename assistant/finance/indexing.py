@@ -212,10 +212,35 @@ def _balance(conn, path: str, row: dict[str, str]) -> str | None:
     return None
 
 
+def _facts(cell: str | None) -> str | None:
+    """A bill's list of the bank's facts, or nothing if any entry can't be read."""
+    try:
+        found = json.loads(cell or "[]")
+        for entry in found:
+            money.parse_stored(entry.get("valor") or "0")
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return json.dumps(found, ensure_ascii=False) if found else None
+
+
+def _accepted(row: dict[str, str]) -> str | None:
+    """A difference the owner accepted, in the app or by approving it to an AI."""
+    by, value = row.get("aceite_por") or "", row.get("aceite_diferenca")
+    approved = by.startswith("usuario via ") and row.get("aceite_aprovacao")
+    if not value or not (by == "usuario" or approved):
+        return None
+    try:
+        cents = money.parse_stored(value)
+    except money.MoneyError:
+        return None
+    found = {"difference": cents, "note": row.get("aceite_nota") or "", "by": by}
+    return json.dumps(found, ensure_ascii=False)
+
+
 def _bill(conn, path: str, row: dict[str, str]) -> str | None:
     conn.execute(
-        "INSERT INTO finance_bills (path, id, account, external_id, due, closing, cents, items)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO finance_bills (path, id, account, external_id, due, closing, cents, items,"
+        " payments, charges, accepted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             path,
             row["id"],
@@ -225,6 +250,9 @@ def _bill(conn, path: str, row: dict[str, str]) -> str | None:
             row.get("fechamento") or None,
             money.parse_stored(row.get("valor", "")),
             money.parse_stored(row["soma_itens"]) if row.get("soma_itens") else None,
+            _facts(row.get("pagamentos")),
+            _facts(row.get("encargos")),
+            _accepted(row),
         ),
     )
     return None

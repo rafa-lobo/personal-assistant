@@ -25,6 +25,7 @@
 <nav class="sections" aria-label="Seções de finanças">
   <a href="/financas" {% if current == '' %}aria-current="page"{% endif %}><span class="ico">{{ icon('list') }}</span>Extrato</a>
   <a href="/financas/revisar" {% if current == 'revisar' %}aria-current="page"{% endif %}><span class="ico">{{ icon('inbox') }}{% if review_count %}<span class="badge info">{{ review_count }}</span>{% endif %}</span>Revisar</a>
+  <a href="/financas/cartoes" {% if current == 'cartoes' %}aria-current="page"{% endif %}><span class="ico">{{ icon('credit-card') }}</span>Cartões</a>
 </nav>
 {% endmacro %}
 

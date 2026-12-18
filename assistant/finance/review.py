@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from ..storage.base import StorageError
-from . import links, money, purchases, suggest
+from . import links, money, pairing, purchases, suggest
 from .derived import IS_SPLIT, LIVE, Derived
 from .ledger import Ledger, row_version
 from .linking import FinanceLinks, restored
@@ -28,6 +28,7 @@ from .model import (
     SUGGESTED,
     FinanceError,
     plain_text,
+    space_of,
 )
 from .service import (
     LINKED,
@@ -397,9 +398,10 @@ class FinanceReview:
         """Only rows nobody judged, and the rule's own earlier suggestions."""
         self.finance.require()
         with self.finance.lock:
-            book = self.finance._derived().links
+            derived = self.finance._derived()
+            book = derived.links
             rows = [
-                view(r)
+                view(r) | {"espaco": derived.space(r)}
                 for r in self.db.query(
                     f"SELECT t.* FROM finance_transactions t WHERE {LIVE}"
                     " ORDER BY t.date DESC, t.id"
@@ -416,6 +418,7 @@ class FinanceReview:
             open_rows = [r for r in rows if rules_may_judge(r) and not r.get("vinculo")]
             categories = self.db.query("SELECT id, own_bank FROM finance_categories")
             wanted = suggest.suggestions(confirmed, open_rows, [dict(c) for c in categories])
+            wanted |= self._contributions(rows, open_rows, derived, {c["id"] for c in categories})
             items = []
             for row in open_rows:
                 now = wanted[row["id"]]
@@ -444,6 +447,29 @@ class FinanceReview:
                 return 0
             done = self._batch(items, RULE, "finance_suggest", decide, limit=None)
             return len(done["done"])
+
+    def _contributions(self, rows, open_rows, derived, known) -> dict[str, suggest.Judgment]:
+        """Money going into another space is a contribution to it, when that space has a
+        category `<space>.minha-contribuicao`. It beats what history would suggest."""
+        cards = {a for a, acc in derived.accounts.items() if acc["kind"] == "cartao"}
+        bills = [
+            {
+                "id": bill["id"],
+                "left": bill["cents"],
+                "due": bill["due"],
+                "closing": bill["closing"],
+                "space": space_of(bill["due"], card["space"], card["spaces"]),
+            }
+            for bill in derived.all_bills.values()
+            if bill["cents"] > 0 and (card := derived.accounts.get(bill["account"]))
+        ]
+        found = pairing.contributions(rows, bills, cards)
+        ids = {r["id"] for r in open_rows}
+        return {
+            row: suggest.Judgment(SUGGESTED, category, "", ())
+            for row, space in found.items()
+            if row in ids and (category := f"{space}.minha-contribuicao") in known
+        }
 
     # ---- helpers -------------------------------------------------------------
 

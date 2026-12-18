@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "_financas.html" import bank, flashes, sections, top with context %}
+{% from "_financas_faturas.html" import bill_line with context %}
+{% block title %}Cartões · Assistente{% endblock %}
+{% block content %}
+<div class="narrow finance">
+{{ top() }}
+{{ sections('cartoes') }}
+{{ flashes(msg, None) }}
+{% for card in cards %}
+<section>
+  <h2 class="group-head">{{ bank(card.account.id) }}<span>{{ card.account.name }}</span>{% if card.space %}<small>{{ card.space | espaco }}</small>{% endif %}</h2>
+  {% if card.open or card.closed or card.future %}
+  {% if card.open %}<h3 class="list-head">Aberta</h3><ul class="rows">{{ bill_line(card.open) }}</ul>{% endif %}
+  {% if card.closed %}<h3 class="list-head">Fechadas</h3><ul class="rows">{% for b in card.closed %}{{ bill_line(b) }}{% endfor %}</ul>{% endif %}
+  {% if card.older %}<a class="btn small more-rows" href="/financas/cartoes?todas=1">Ver as {{ card.older }} anteriores</a>{% endif %}
+  {% if card.future %}<h3 class="list-head">Próximas</h3><ul class="rows">{% for b in card.future %}{{ bill_line(b) }}{% endfor %}</ul>{% endif %}
+  {% else %}
+  <p class="muted">Nenhuma fatura ainda.</p>
+  {% endif %}
+</section>
+{% else %}
+<p class="muted">Nenhum cartão. Crie um em <a href="/financas/contas">Contas</a>.</p>
+{% endfor %}
+</div>
+{% endblock %}

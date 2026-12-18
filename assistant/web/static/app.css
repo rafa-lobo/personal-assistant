@@ -749,3 +749,12 @@ li:has(select option[value=""]:checked) .pick input[data-needs-pick],
 }
 .preview .txn-origin { justify-self: end; }
 .preview .origin-name { display: none; }
+
+/* Card bills: the list's parts and a bill's calculation. */
+.list-head { margin: 10px 0 4px; color: var(--text-2); font-size: 0.8125rem; font-weight: 600; }
+.sum { display: grid; gap: 6px; }
+.sum-line { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.sum-line dt { min-width: 0; color: var(--text-2); }
+.sum-line dd { margin: 0; white-space: nowrap; }
+.sum-line.total { padding-top: 6px; border-top: 1px solid var(--border); font-weight: 600; }
+.sum-line.total ~ .sum-line.total { padding-top: 0; border-top: 0; }

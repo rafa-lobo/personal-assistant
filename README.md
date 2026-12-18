@@ -103,7 +103,7 @@ Files live in `pastas.financas` (default `2. Areas/Finanças Pessoais`):
 | `Categorias.md` | `tipo: categorias`, one `- {id, grupo, nome, natureza, essencial}` line per category, optionally `icone` |
 | `Dados/Lançamentos/AAAA/AAAA-MM.csv` | One row per transaction, in the file of the month it was created for |
 | `Dados/Saldos/AAAA.csv` | Balance snapshots |
-| `Dados/Faturas/AAAA.csv` | Card bills, with the payments and charges the bank lists (JSON cells) |
+| `Dados/Faturas/AAAA.csv` | Card bills, with the payments and charges the bank lists (JSON cells) and any accepted difference (`aceite_*`) |
 | `Dados/Conexões.csv` | Which bank account feeds which account |
 
 - Amounts are negative for money out, in every account type.
@@ -160,8 +160,8 @@ espacos:
 ```
 
 - A cycle starts with the bill that closes in its month, so each month has one closing. A
-  purchase is on the first bill that closes on its day or later. An installment is placed
-  by that day in its own month.
+  purchase is on the first bill that closes after its day: what is bought on the closing day
+  is on the next one. An installment is placed by the purchase's day in its own month.
 - A due date on a weekend or on a date in `feriados_AAAA` moves to the next business day.
   `pessoais_AAAA` doesn't move it. The app knows no other holidays.
 - The bank's bill dates always win, also after it stops listing that bill, and a closing
@@ -273,7 +273,18 @@ Set `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET` and `PLUGGY_ITEM_IDS`, then open
   a payment of that amount within 2 days. Otherwise it stays a credit, like a refund.
 - A bill's payments and charges are kept as the bank lists them. Charges are informational
   and may also be items, so they never become transactions.
-- Each card bill keeps the bank's total and the sum of its items, and the difference is shown.
+- Each card bill keeps the bank's total and the sum of its items.
+- *Cartões* shows each card's open, closed and coming bills. A closed bill from the bank is
+  checked: previous bill + items + charges not among them - payments of the cycle = the
+  bank's total, with 1 cent taken as rounding. A difference stays visible until the owner
+  accepts it with a reason, which holds while the difference is the same. The app never
+  adds a transaction to close a bill. Installments the bank hasn't posted are shown as
+  *prevista* and never stored.
+- Money moved from one space into another (a transfer into one of its accounts, or the
+  payment of one of its cards' bills) is suggested as `<space>.minha-contribuicao`, when
+  that category exists: a group named like the space with a *Minha contribuição* category.
+  A transfer naming someone else, or one of several that could be the same money, gets
+  no such suggestion.
 - A local vault inside this repository (such as the example one) never syncs, so real
   bank data can't be committed. To try it locally, use a copy outside the repository.
 
@@ -339,7 +350,7 @@ protected paths (see *How it works*) are never writable. Tools: `list_files`, `r
 `record_checkin`, `get_checkins`, `habits_summary`, `status`; finance:
 `finance_guide`, `list_accounts`, `save_account`, `record_balance`, `list_categories`,
 `save_category`, `list_transactions`, `create_transaction`, `update_transaction`,
-`split_transaction`, `undo_split`, `set_transaction_space`, `finance_sync_status`, `sync_finance_now`, `map_account`, `review_queue`,
+`split_transaction`, `undo_split`, `set_transaction_space`, `list_statements`, `accept_difference`, `finance_sync_status`, `sync_finance_now`, `map_account`, `review_queue`,
 `suggest_categories`, `flag_doubt`, `confirm_transactions`, `categorize_transactions`, `undo_confirmation`,
 `link_transactions`, `unlink_transactions`.
 
