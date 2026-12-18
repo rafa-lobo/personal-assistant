@@ -6,6 +6,8 @@ changed meanwhile is refused, and the others in the same batch still go through.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from collections import defaultdict
 from collections.abc import Callable, Iterable
@@ -13,7 +15,7 @@ from typing import Any
 
 from ..storage.base import StorageError
 from . import money, purchases, suggest
-from .ledger import Ledger
+from .ledger import Ledger, row_version
 from .model import (
     CONFIRMED,
     DOUBT,
@@ -33,8 +35,20 @@ VIA = "usuario via ia:"
 BATCH_MAX = 200
 QUESTION_MAX, APPROVAL_MAX = 200, 200
 LATEST_READ = 200  # enough rows for a few purchases, installments included
+PLACES_KEPT = 100
+JUDGMENT = frozenset(
+    ["categoria", "estado", "decidido_por", "decidido_em", "pergunta", "opcoes", "aprovacao"]
+)
+ALERTED = "tem um alerta: confira este lançamento sozinho, no app"
 
-Decide = Callable[[Ledger, dict[str, str], dict[str, str]], dict[str, str]]
+Decide = Callable[[Ledger, dict[str, str], dict[str, Any]], dict[str, str]]
+Landed = Callable[[dict[str, str], dict[str, Any]], bool]
+
+
+def facts(row: dict[str, Any]) -> str:
+    """Changes with anything but the judgment, so only a rule's change keeps it."""
+    kept = {k: v for k, v in row.items() if k not in JUDGMENT and k != "versao"}
+    return row_version(kept)
 
 
 def decider(who: str, approval: str | None) -> str:
@@ -158,6 +172,47 @@ class FinanceReview:
         )
         return [view(r) for r in rows]
 
+    def current(self, ids: Iterable[str]) -> dict[str, tuple[dict[str, Any], bool]]:
+        """id: (the row as it is now, whether it counts)."""
+        self.finance.require()
+        wanted = list(dict.fromkeys(ids))
+        out = {}
+        for start in range(0, len(wanted), 500):
+            chunk = wanted[start : start + 500]
+            marks = ",".join("?" * len(chunk))
+            for row in self.db.query(
+                f"SELECT t.*, ({LIVE}) AS live FROM finance_transactions t WHERE t.id IN ({marks})",
+                tuple(chunk),
+            ):
+                out[row["id"]] = (view(row), bool(row["live"]))
+        return out
+
+    # ---- the place in the queue ----------------------------------------------
+
+    def place(self, token: str) -> tuple[str, set[str]] | None:
+        """(the page before, every row shown until it), kept under `token`. A place is
+        the rows already seen: rows leave the queue and move in it, so no position holds."""
+        row = self.db.query_one(
+            "SELECT previous, seen FROM finance_review_pages WHERE token = ?", (token,)
+        )
+        return (row["previous"], set(json.loads(row["seen"]))) if row else None
+
+    def keep_place(self, previous: str, seen: set[str]) -> str:
+        text = json.dumps(sorted(seen))
+        token = hashlib.sha256(f"{previous} {text}".encode()).hexdigest()[:16]
+        with self.db.connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO finance_review_pages (token, previous, seen)"
+                " VALUES (?, ?, ?)",
+                (token, previous, text),
+            )
+            conn.execute(
+                "DELETE FROM finance_review_pages WHERE rowid NOT IN"
+                " (SELECT rowid FROM finance_review_pages ORDER BY rowid DESC LIMIT ?)",
+                (PLACES_KEPT,),
+            )
+        return token
+
     # ---- deciding ------------------------------------------------------------
 
     def approve(
@@ -168,14 +223,7 @@ class FinanceReview:
 
         def decide(ledger, row, item):
             check_open(ledger, row)
-            if row.get("estado") != SUGGESTED:
-                raise FinanceError("só sugestões são aprovadas assim: escolha a categoria")
-            if not item.get("category") or row.get("categoria") != item["category"]:
-                raise FinanceError("a categoria sugerida não é a que foi exibida")
-            if row.get("alerta"):
-                raise FinanceError("tem um alerta: confira este lançamento sozinho, no app")
-            self.finance.check_category(item["category"])
-            return self._judged(item["category"], CONFIRMED, who, approval=words)
+            return self._approved(row, item, who, words)
 
         return self._decided(self._batch(items, who, "finance_confirm", decide))
 
@@ -190,12 +238,38 @@ class FinanceReview:
             check_open(ledger, row)
             if not alone and (row.get("estado") == DOUBT or row.get("alerta")):
                 raise FinanceError("dúvidas e alertas são decididos um por um")
-            changes = self._judged(category, CONFIRMED, who)
-            if row.get("alerta"):
-                changes["alerta"] = ""
-            return changes
+            return self._chosen(row, category, who)
 
         return self._decided(self._batch(items, who, "finance_confirm", decide))
+
+    def confirm(
+        self, items: list[dict[str, Any]], *, who: str, alone: bool = False
+    ) -> dict[str, Any]:
+        """The owner's decisions on Revisar, each with its own category: `picked` by the
+        owner, or the suggestion as shown. A warning goes only `alone`, by its own button."""
+        if not is_user(who):
+            raise FinanceError("só o dono escolhe e confirma; uma IA sugere")
+        alone = alone and len(items) == 1
+
+        def decide(ledger, row, item):
+            check_open(ledger, row)
+            if row.get("alerta") and not alone:
+                raise FinanceError(ALERTED)
+            if not item.get("picked"):
+                return self._approved(row, item, who)
+            self.finance.check_category(item["category"])
+            return self._chosen(row, item["category"], who)
+
+        def landed(row, item):
+            return (
+                row.get("estado") == CONFIRMED
+                and row.get("status_banco") != REMOVED
+                and bool(item.get("category"))
+                and row.get("categoria") == item["category"]
+            )
+
+        with self.finance.lock:  # the rules' changes belong to the same answer
+            return self._decided(self._batch(items, who, "finance_confirm", decide, landed=landed))
 
     def propose(self, items: list[dict[str, str]], *, who: str) -> dict[str, Any]:
         def decide(ledger, row, item):
@@ -235,7 +309,17 @@ class FinanceReview:
                 raise FinanceError("não está confirmado")
             return self._judged(row.get("categoria", ""), SUGGESTED, who)
 
-        return self._decided(self._batch(items, who, "finance_undo", decide))
+        def landed(row, item):
+            return (
+                is_user(who)
+                and bool(item.get("category"))
+                and row.get("estado") == SUGGESTED
+                and row.get("decidido_por") == who
+                and row.get("categoria") == item["category"]
+            )
+
+        with self.finance.lock:
+            return self._decided(self._batch(items, who, "finance_undo", decide, landed=landed))
 
     def acknowledge(self, item: dict[str, str], *, who: str) -> dict[str, Any]:
         if not is_user(who):
@@ -253,7 +337,10 @@ class FinanceReview:
                     raise FinanceError("as partes não somam mais o valor do banco")
             return {"alerta": ""}
 
-        return self._batch([item], who, "finance_acknowledge", decide)
+        def landed(row, item):
+            return row.get("status_banco") != REMOVED and not row.get("alerta")
+
+        return self._batch([item], who, "finance_acknowledge", decide, landed=landed)
 
     # ---- suggestions by rule -------------------------------------------------
 
@@ -269,7 +356,7 @@ class FinanceReview:
                 )
             ]
             confirmed = [r for r in rows if r["estado"] == CONFIRMED]
-            open_rows = [r for r in rows if _rules_may_judge(r)]
+            open_rows = [r for r in rows if rules_may_judge(r)]
             categories = self.db.query("SELECT id, own_bank FROM finance_categories")
             wanted = suggest.suggestions(confirmed, open_rows, [dict(c) for c in categories])
             items = []
@@ -286,7 +373,7 @@ class FinanceReview:
 
             def decide(ledger, row, item):
                 check_open(ledger, row)
-                if not _rules_may_judge(row):
+                if not rules_may_judge(row):
                     raise FinanceError("já foi decidido")
                 new = wanted[row["id"]]
                 changes = self._judged(
@@ -302,6 +389,24 @@ class FinanceReview:
             return len(done["done"])
 
     # ---- helpers -------------------------------------------------------------
+
+    def _approved(
+        self, row: dict[str, str], item: dict[str, Any], who: str, words: str = ""
+    ) -> dict[str, str]:
+        if row.get("estado") != SUGGESTED:
+            raise FinanceError("só sugestões são aprovadas assim: escolha a categoria")
+        if not item.get("category") or row.get("categoria") != item["category"]:
+            raise FinanceError("a categoria sugerida não é a que foi exibida")
+        if row.get("alerta"):
+            raise FinanceError(ALERTED)
+        self.finance.check_category(item["category"])
+        return self._judged(item["category"], CONFIRMED, who, approval=words)
+
+    def _chosen(self, row: dict[str, str], category: str, who: str) -> dict[str, str]:
+        changes = self._judged(category, CONFIRMED, who)
+        if row.get("alerta"):
+            changes["alerta"] = ""
+        return changes
 
     def _judged(
         self,
@@ -334,14 +439,17 @@ class FinanceReview:
 
     def _batch(
         self,
-        items: list[dict[str, str]],
+        items: list[dict[str, Any]],
         who: str,
         action: str,
         decide: Decide,
         *,
         limit: int | None = BATCH_MAX,
+        landed: Landed | None = None,
     ) -> dict[str, Any]:
-        """{"done": the rows as they are now, "refused": [{id, reason}]}."""
+        """{"done": the rows as they are now, "refused": [{id, reason}]}.
+
+        With `landed`, what an earlier try already saved is done, and isn't written again."""
         self.finance.require()
         if not items:
             raise FinanceError("nenhum lançamento selecionado")
@@ -377,6 +485,10 @@ class FinanceReview:
                 def change(ledger, wanted=wanted, outcome=outcome) -> None:
                     outcome.clear()  # runs again on a conflict
                     for item in wanted:
+                        saved = ledger.get(item["id"])
+                        if landed and saved and landed(saved, item):
+                            outcome[item["id"]] = None
+                            continue
                         try:
                             row = self.finance.fresh(ledger, item["id"], item["version"])
                             ledger.update(item["id"], decide(ledger, row, item))
@@ -401,7 +513,7 @@ class FinanceReview:
             }
 
 
-def _rules_may_judge(row: dict[str, Any]) -> bool:
+def rules_may_judge(row: dict[str, Any]) -> bool:
     if row.get("estado") == CONFIRMED:
         return False
     decided_by = row.get("decidido_por") or ""
