@@ -320,3 +320,12 @@ def test_upgrade_from_the_previous_schema(settings):
     names = {r["name"] for r in svc.db.query("SELECT name FROM schema_migrations")}
     assert "011_finance_logos.sql" in names
     assert all("logo" in account for account in svc.finance.accounts())
+
+
+@pytest.mark.parametrize(("choice", "dark"), [("claro", None), ("escuro", 'media="all"')])
+def test_a_chosen_theme_picks_the_logo_file(logged_client, svc, choice, dark):
+    svc.finance.save_account(who=USER, account_id="cartao-exemplo", logo="602")
+    logged_client.cookies.set("tema", choice)
+    html = account_html(logged_client, svc)
+    assert "prefers-color-scheme" not in html
+    assert ("202-dark.svg" in html) == bool(dark) and (dark or "") in html

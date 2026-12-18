@@ -65,6 +65,20 @@ def bank_date(value: Any) -> dt.date:
     return moment.astimezone(BANK_TZ).date()
 
 
+def bank_time(value: Any) -> str:
+    """ "HH:MM" in the banks' time zone, or nothing. Midnight, theirs or UTC's, is how
+    date-only values arrive."""
+    text = str(value or "")
+    try:
+        moment = dt.datetime.fromisoformat(text) if len(text) > 10 else None
+    except ValueError:
+        return ""
+    if moment is None or moment.tzinfo is None or moment.time() == dt.time(0):
+        return ""
+    local = moment.astimezone(BANK_TZ).time()
+    return "" if (local.hour, local.minute) == (0, 0) else f"{local:%H:%M}"
+
+
 def digits(value: Any) -> str:
     return re.sub(r"[^0-9]", "", str(value or ""))
 
@@ -105,12 +119,14 @@ def transaction(
         raise FinanceError("situação desconhecida vinda do banco")
 
     day, competence, number, count = posted, f"{posted:%Y-%m}", "", ""
+    moment = raw.get("date")  # the timestamp of `day`
     if card:
         k, n = meta.get("installmentNumber"), meta.get("totalInstallments")
         if type(k) is int and type(n) is int and 1 <= k <= n <= 120:
             number, count = str(k), str(n)
             if meta.get("purchaseDate"):
-                day = bank_date(meta["purchaseDate"])
+                moment = meta["purchaseDate"]
+                day = bank_date(moment)
                 competence = add_months(f"{day:%Y-%m}", k - 1)
 
     closing, cash, bill_id = None, None if card else posted, None
@@ -139,6 +155,7 @@ def transaction(
         "id_externo": external,
         "id_banco": short_hash(str(provider)) if provider else "",
         "data": day.isoformat(),
+        "hora": bank_time(moment),
         "competencia": competence,
         "fechamento": closing.isoformat() if closing else "",
         "data_caixa": cash.isoformat() if cash else "",

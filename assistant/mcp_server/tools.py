@@ -88,6 +88,7 @@ def for_ai(row: dict[str, Any]) -> dict[str, Any]:
         "account": row["conta"],
         "source": row.get("origem") or "manual",
         "date": row["data"],
+        "time": row.get("hora"),
         "month": row["competencia"],
         "cash_date": row.get("data_caixa"),
         "closing_date": row.get("fechamento"),

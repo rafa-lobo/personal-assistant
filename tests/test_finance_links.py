@@ -1266,3 +1266,10 @@ def test_upgrade_in_productions_order_adds_what_is_missing(settings, tmp_path, m
     upgraded.sync_once()
     assert upgraded.db.query("SELECT link FROM finance_transactions LIMIT 1")
     assert upgraded.db.query("SELECT cycles, logo FROM finance_accounts LIMIT 1") is not None
+
+
+def test_a_transactions_page_says_its_time_when_known(web, fin):
+    row = add(fin)
+    assert " · 14:05" not in web.get(f"/financas/l/{row['id']}").text
+    cells(fin, row, hora="14:05")
+    assert " · 14:05" in web.get(f"/financas/l/{row['id']}").text

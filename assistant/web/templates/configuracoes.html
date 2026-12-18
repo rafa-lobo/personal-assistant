@@ -34,6 +34,16 @@
   {% endif %}
 </section>
 
+<section class="panel" id="aparencia">
+  <h2 class="section-title">Aparência</h2>
+  <form method="post" action="/configuracoes/tema" class="action-row">
+    {% for value, label, active in (('sistema', 'Do sistema', ''), ('claro', 'Claro', 'light'), ('escuro', 'Escuro', 'dark')) %}
+    <button class="btn {% if (theme or '') == active %}primary{% endif %}" name="tema" value="{{ value }}" aria-pressed="{{ 'true' if (theme or '') == active else 'false' }}">{{ label }}</button>
+    {% endfor %}
+  </form>
+  <p class="muted small">Vale neste aparelho.</p>
+</section>
+
 <section class="panel" id="ia">
   <h2 class="section-title">Conexões de IA</h2>
   {% if msg %}<p class="flash ok">{{ msg }}</p>{% endif %}

@@ -8,7 +8,7 @@ import secrets
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -34,7 +34,19 @@ from . import charts
 from .formatting import long_date, relative_day, short_date
 from .icons import icon
 
-templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+# The cookie holds the choice on this device; without it the system decides.
+THEMES = {"claro": "light", "escuro": "dark"}
+THEME_COOKIE = "tema"
+
+
+def theme_of(request: Request) -> str:
+    return THEMES.get(request.cookies.get(THEME_COOKIE, ""), "")
+
+
+templates = Jinja2Templates(
+    directory=str(Path(__file__).parent / "templates"),
+    context_processors=[lambda request: {"theme": theme_of(request)}],
+)
 templates.env.globals.update(short_date=short_date, long_date=long_date, icon=icon)
 templates.env.filters["tojson_attr"] = lambda v: json.dumps(v, ensure_ascii=False, default=str)
 
@@ -308,6 +320,24 @@ def settings_page(request: Request):
         msg=request.query_params.get("msg"),
         erro=request.query_params.get("erro"),
     )
+
+
+@router.post("/configuracoes/tema")
+def set_theme(request: Request, tema: str = Form("")):
+    page_user(request)
+    response = RedirectResponse("/configuracoes#aparencia", status_code=303)
+    if tema in THEMES:
+        response.set_cookie(
+            THEME_COOKIE,
+            tema,
+            max_age=365 * 24 * 3600,
+            httponly=True,
+            samesite="lax",
+            secure=request.app.state.settings.base_url.startswith("https://"),
+        )
+    else:
+        response.delete_cookie(THEME_COOKIE)
+    return response
 
 
 # ---- API -----------------------------------------------------------------

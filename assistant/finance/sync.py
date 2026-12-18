@@ -695,7 +695,7 @@ def _add_aged_items(bills: list[dict[str, str]], aged: list[dict[str, str]]) -> 
 
 def _updated_cells(row: dict[str, str], new: convert.Incoming) -> dict[str, str]:
     cells = dict(new.cells)
-    for key in ("fechamento", "data_caixa", "id_banco", "saldo_apos"):
+    for key in ("fechamento", "data_caixa", "id_banco", "saldo_apos", "hora"):
         if not cells[key]:
             del cells[key]  # knowing less than before doesn't erase what was known
     old = row.get("id_externo")

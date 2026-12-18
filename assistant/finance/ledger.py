@@ -26,6 +26,7 @@ COLUMNS = (
     "fechamento",
     "data_caixa",
     "data_banco",
+    "hora",  # of `data`, when the bank says it
     # money
     "valor",
     "moeda",

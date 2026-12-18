@@ -40,7 +40,7 @@
 {# A logo is drawn bare, with no tile: a second file is for dark backgrounds. #}
 {% macro logo_image(logo, lazy=False) -%}
 <picture>
-  {%- if logo.dark %}<source srcset="/static/banks/{{ logo.dark }}" media="(prefers-color-scheme: dark)">{% endif -%}
+  {%- if logo.dark and theme != 'light' %}<source srcset="/static/banks/{{ logo.dark }}" media="{{ 'all' if theme == 'dark' else '(prefers-color-scheme: dark)' }}">{% endif -%}
   <img src="/static/banks/{{ logo.light }}" width="26" height="20" alt=""{% if lazy %} loading="lazy"{% endif %}>
 </picture>
 {%- endmacro %}

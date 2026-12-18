@@ -49,7 +49,7 @@ from .finance_view import (
     statement,
 )
 from .formatting import MONTHS, MONTHS_LONG
-from .routes import NO_STORE, api_user, page_user, render, templates
+from .routes import NO_STORE, api_user, page_user, render, templates, theme_of
 from .task_routes import static_version
 
 PAGE_SIZE = 500  # a whole month, so each day's total is whole
@@ -888,6 +888,7 @@ def _links_html(request: Request, vista: str, depois: str) -> str:
         view=vista,
         here=_here(vista),
         today=svc.today(),
+        theme=theme_of(request),
         **_link_context(review.links.suggested(history=bool(vista)), review.links.flagged()),
         **choices(svc),
     )
@@ -1050,6 +1051,7 @@ def _in_place(
         here=_here(vista, depois),
         today=svc.today(),
         chosen={},
+        theme=theme_of(request),
         checked=set(),  # whatever just appeared waits unchecked
         **choices(svc),
     )
@@ -1154,6 +1156,8 @@ async def links_submit(request: Request):
         touched = _sides(form)
         result = {"done": [] if refused else [{"id": i} for i in touched], "refused": refused}
         answer = _in_place(request, form, vista, depois, touched, result)
+        if message and action != "ligar":  # rows it frees aren't added to the queue in place
+            message += ". O que volta para a fila aparece ao recarregar a página"
         return message, answer | {"mensagem": message}
 
     try:

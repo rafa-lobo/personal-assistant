@@ -20,7 +20,7 @@
 {{ flashes(msg, error) }}
 <div class="hero">
   <p class="hero-amount amount {% if row.centavos > 0 %}ok-text{% endif %}">{{ row.centavos | brl }}</p>
-  <p class="hero-date">{{ full_day(row.data) }}</p>
+  <p class="hero-date">{{ full_day(row.data) }}{% if row.hora %} · {{ row.hora }}{% endif %}</p>
   <p class="hero-state {% if row.estado == 'sugerida' %}suggested{% elif row.estado != 'confirmada' %}attention{% endif %}">{{ finance_states[row.estado] }}</p>
 </div>
 {% if row.status_banco == 'removido' %}<p class="flash warn">{% if row.desfeita_por %}Parte de uma divisão desfeita{% else %}Removido{% endif %}: não entra nos totais.</p>{% endif %}

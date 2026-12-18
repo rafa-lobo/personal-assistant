@@ -6,6 +6,7 @@ A personal assistant that runs as a PWA on your phone and uses a markdown vault
 - **Daily check-ins** by touch, with forms generated from a JSON schema in the vault.
 - **Habit dashboards**: streaks, 8-week maps, 30-day trends.
 - **Hoje**: check-ins, tasks, a preview of finances and the last 7 days of up to 5 habits.
+- **Light or dark**, following the device unless one is chosen in *Ajustes → Aparência*.
 - **Tasks and nagging reminders** with web push (one-off, recurring, waiting-for).
 - **OneDrive** storage and Microsoft sign-in (the vault stays editable in Obsidian).
 - *(in progress)* An **MCP server** so AI assistants (Claude, Codex…) can read and
@@ -124,6 +125,8 @@ Files live in `pastas.financas` (default `2. Areas/Finanças Pessoais`):
   and malformed rows are kept and reported in Atenção.
 - `competencia` is the month of the expense, `data_caixa` when it leaves the account.
   See *Card cycles and spaces* for how a card's dates are derived.
+- `hora` is the time of `data` in the banks' time zone (`America/Sao_Paulo`), shown on the
+  transaction's page. Banks don't always say it: a midnight counts as none.
 - `data_banco` is the bank's date when it isn't `data`, as with installments. `saldo_apos`
   is the balance after the transaction, when the bank sends it, and `descricao_banco` its
   raw wording, when that differs from `descricao`.
