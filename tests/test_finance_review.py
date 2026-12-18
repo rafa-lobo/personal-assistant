@@ -713,3 +713,23 @@ def test_a_merchant_heading_is_only_for_a_group_of_several(svc, web):
     assert sum("Sem categoria" in h for h in headings) == 1
     assert "Barraca Sozinha" in html
     assert 'class="clamp"' in html
+
+
+def test_mcp_a_category_the_owner_names_is_confirmed_at_once(svc, web):
+    row = add(svc)
+    token = web.app.state.mcp.oauth.create_manual("usuario", svc.owner())
+
+    def use(name, **arguments):
+        return call(web, token, name, **arguments)
+
+    shown = use("review_queue")["structuredContent"]["items"][0]
+    named = {"id": row["id"], "version": shown["version"], "category": FAIR}
+    assert use("categorize_transactions", items=[named], approval=" ").get("isError")
+    assert now(svc, row)["estado"] == "pendente"
+    out = use("categorize_transactions", items=[named], approval="essa é feira")
+    out = out["structuredContent"]["done"][0]
+    assert (out["state"], out["decided_by"]) == ("confirmada", "usuario via ia:usuario")
+    assert now(svc, row)["aprovacao"] == "essa é feira"
+    again = {**named, "version": out["version"]}
+    refused = use("categorize_transactions", items=[again], approval="de novo")
+    assert refused["structuredContent"]["refused"][0]["reason"] == "já está confirmado"

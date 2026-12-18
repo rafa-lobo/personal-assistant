@@ -266,6 +266,23 @@ class FinanceReview:
 
         return self._decided(self._batch(items, who, "finance_confirm", decide))
 
+    def dictate(
+        self, items: list[dict[str, str]], *, who: str, approval: str | None = None
+    ) -> dict[str, Any]:
+        """Confirm the categories the owner named, as an AI reports it: nothing was
+        suggested first. A warning still waits for the owner in the app."""
+        words = decider(who, approval)
+
+        def decide(ledger, row, item, book):
+            check_open(ledger, row, book)
+            if row.get("alerta"):
+                raise FinanceError(ALERTED)
+            category = self.finance.check_category(item.get("category") or "")
+            return self._judged(category, CONFIRMED, who, approval=words)
+
+        with self.finance.lock:
+            return self._decided(self._batch(items, who, "finance_confirm", decide))
+
     def confirm(
         self, items: list[dict[str, Any]], *, who: str, alone: bool = False
     ) -> dict[str, Any]:

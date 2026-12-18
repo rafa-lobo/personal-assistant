@@ -198,8 +198,10 @@ espacos:
   IDs, in sessionStorage, until logout). A confirmation that changes another row's
   suggestion shows it unchecked. A row changed elsewhere is refused and shown again.
   Without JavaScript it is one plain form, and picks not sent are lost when it reloads.
-- An AI confirms only through `confirm_transactions`, with the owner's words, recorded in
-  `aprovacao` and as `usuario via ia:<connection>`. The server can't verify that the owner
+- An AI confirms only with the owner's words, recorded in `aprovacao` and as
+  `usuario via ia:<connection>`: `confirm_transactions` for suggestions the owner was
+  shown, `categorize_transactions` for a category the owner named, in one step. A category
+  the AI works out itself stays a suggestion. The server can't verify that the owner
   said them, hence the separate actor and the undo.
 - *Histórico* holds purchases from before a bank was connected, including installments of
   them still to come.
@@ -338,7 +340,7 @@ protected paths (see *How it works*) are never writable. Tools: `list_files`, `r
 `finance_guide`, `list_accounts`, `save_account`, `record_balance`, `list_categories`,
 `save_category`, `list_transactions`, `create_transaction`, `update_transaction`,
 `split_transaction`, `undo_split`, `set_transaction_space`, `finance_sync_status`, `sync_finance_now`, `map_account`, `review_queue`,
-`suggest_categories`, `flag_doubt`, `confirm_transactions`, `undo_confirmation`,
+`suggest_categories`, `flag_doubt`, `confirm_transactions`, `categorize_transactions`, `undo_confirmation`,
 `link_transactions`, `unlink_transactions`.
 
 - **Claude (web, desktop, mobile):** add a custom connector with the URL
