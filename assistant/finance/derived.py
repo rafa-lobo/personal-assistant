@@ -11,6 +11,7 @@ from collections import defaultdict
 from functools import cached_property
 from typing import Any
 
+from .links import Book
 from .model import (
     Closings,
     FinanceError,
@@ -21,6 +22,21 @@ from .model import (
     parse_date,
     space_of,
 )
+
+# A row replaced by its split. Parts of an undone split stay, as removed.
+IS_SPLIT = (
+    "EXISTS (SELECT 1 FROM finance_transactions c"
+    " WHERE c.parent = t.id AND COALESCE(c.bank_status, '') != 'removido')"
+)
+# A row that counts: not removed, not replaced by its split, not part of a removed row.
+LIVE = (
+    "COALESCE(t.bank_status, '') != 'removido'"
+    f" AND NOT {IS_SPLIT}"
+    " AND NOT EXISTS (SELECT 1 FROM finance_transactions p"
+    " WHERE p.id = t.parent AND p.bank_status = 'removido')"
+)
+# A row with what a link needs to know of it.
+END = f"SELECT t.*, ({LIVE}) AS live, {IS_SPLIT} AS is_split FROM finance_transactions t"
 
 
 def account_shown(row) -> dict[str, Any]:
@@ -62,6 +78,25 @@ class Derived:
         for (account, _), dates in self.bills.items():
             by_account[account].append(dates)
         return {account: closings_by_month(found) for account, found in by_account.items()}
+
+    @cached_property
+    def all_bills(self) -> dict[str, dict[str, Any]]:
+        found = self.db.query("SELECT * FROM finance_bills ORDER BY due DESC, account, id")
+        return {r["id"]: dict(r) for r in found}
+
+    @cached_property
+    def links(self) -> Book:
+        # sorted, so that nothing depends on the order the files were read in
+        linked = self.db.query(f"{END} WHERE t.link IS NOT NULL ORDER BY t.id")
+        targets = {}
+        if linked:
+            found = self.db.query(
+                f"{END} WHERE t.id IN (SELECT substr(link, instr(link, ':') + 1)"
+                " FROM finance_transactions WHERE link IS NOT NULL)"
+            )
+            targets = {r["id"]: r for r in found}
+        bills = self.all_bills if linked else {}
+        return Book(linked, targets, bills, self.accounts, self.space)
 
     @cached_property
     def parents(self) -> dict[str, Any]:

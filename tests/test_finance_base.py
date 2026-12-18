@@ -958,9 +958,9 @@ def test_upgrade_from_migration_008_needs_no_edit(settings, vault_dir, tmp_path,
 
     files = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
     svc = Services(upgraded, env)
-    assert [r["name"] for r in svc.db.query("SELECT name FROM schema_migrations")][-1].startswith(
-        "009_"
-    )
+    applied = sorted(r["name"] for r in svc.db.query("SELECT name FROM schema_migrations"))
+    assert applied == sorted(script.name for script in db_module.MIGRATIONS_DIR.glob("*.sql"))
+    assert any(name.startswith("009_") for name in applied)
     f = svc.finance
     for step in (lambda: None, svc.sync_once, svc.indexer.reindex_all):
         step()  # right after the migration, after the first sync, after a reindex

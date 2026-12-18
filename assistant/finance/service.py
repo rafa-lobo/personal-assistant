@@ -11,6 +11,7 @@ import json
 import re
 import threading
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterable
 from typing import Any
 
@@ -18,9 +19,9 @@ from ..storage.base import AlreadyExists, NotFound, VersionConflict
 from ..vault.frontmatter import Document, FrontmatterError, to_jsonable
 from ..vault.paths import finance_data
 from ..vault.service import Vault, safe_filename, unique_path
-from . import looks, money, notes
+from . import links, looks, money, notes
 from .convert import OWN_ACCOUNT
-from .derived import Derived, account_shown
+from .derived import LIVE, Derived, account_shown
 from .ledger import COLUMNS, Ledger, LedgerError, render, row_version
 from .model import (
     ACCOUNT_KINDS,
@@ -54,21 +55,10 @@ VIA = "usuario via ia:"
 APPROVAL_MAX = 200
 NOTE_MAX = 500
 LIST_MAX = 500
+LINKED = "este lançamento tem vínculo: desfaça o vínculo para mudar a categoria"
 SEARCHED = ("descricao_editada", "descricao", "contraparte", "nota")
 _KEY = re.compile(r"[a-z0-9]{8,32}")
 
-# A row replaced by its split. Parts of an undone split stay, as removed.
-IS_SPLIT = (
-    "EXISTS (SELECT 1 FROM finance_transactions c"
-    " WHERE c.parent = t.id AND COALESCE(c.bank_status, '') != 'removido')"
-)
-# A row that counts: not removed, not replaced by its split, not part of a removed row.
-LIVE = (
-    "COALESCE(t.bank_status, '') != 'removido'"
-    f" AND NOT {IS_SPLIT}"
-    " AND NOT EXISTS (SELECT 1 FROM finance_transactions p"
-    " WHERE p.id = t.parent AND p.bank_status = 'removido')"
-)
 _IS_CARD = "EXISTS (SELECT 1 FROM finance_accounts a WHERE a.id = t.account AND a.kind = 'cartao')"
 
 
@@ -92,6 +82,16 @@ def decider(who: str, approval: str | None) -> str:
     if who.startswith(VIA) and len(words) >= 2:
         return words
     raise FinanceError("só o dono decide: no app, ou aprovando na conversa com a IA")
+
+
+def check_counts(ledger: Ledger, row: dict[str, str]) -> None:
+    if row.get("status_banco") == REMOVED:
+        raise FinanceError("lançamento removido")
+    for other in ledger.rows:
+        if other.get("parte_de") == row["id"] and other.get("status_banco") != REMOVED:
+            raise FinanceError("lançamento dividido: decida as partes")
+        if row.get("parte_de") == other["id"] and other.get("status_banco") == REMOVED:
+            raise FinanceError("lançamento removido")
 
 
 def audit_actor(who: str) -> str:
@@ -368,6 +368,21 @@ class FinanceService:
         )
         return [dict(r) for r in rows]
 
+    def natures(self) -> dict[str, str]:
+        return {r["id"]: r["nature"] for r in self.categories()}
+
+    def bills(self, derived: Derived | None = None) -> list[dict[str, Any]]:
+        """Every bill, newest first, with the version to show and the rows linked to pay it."""
+        derived = derived or self._derived()
+        return [
+            {
+                **bill,
+                "version": links.bill_print(bill),
+                "payments": [f.row["id"] for f in derived.links.payments(bill["id"])],
+            }
+            for bill in derived.all_bills.values()
+        ]
+
     def check_category(self, category_id: str) -> str:
         if not self.db.query_one("SELECT 1 FROM finance_categories WHERE id = ?", (category_id,)):
             raise FinanceError(f"categoria não existe: {category_id}; veja a lista de categorias")
@@ -450,6 +465,7 @@ class FinanceService:
                     parse_date(closing)
                 except FinanceError:  # typed by hand, and nothing better is known
                     shown["fechamento"] = ""
+            shown.update(derived.links.shown(row))
             shown["espaco"] = derived.space(row)
             shown["espaco_conta"] = derived.account_space(row)
             shown["espaco_editado"] = row["space_override"] or ""
@@ -462,6 +478,12 @@ class FinanceService:
         """(closing, due) of each bill the bank ever gave for an account."""
         bills = self._derived().bills.items()
         return {bill: dates for (account, bill), dates in bills if account == account_id}
+
+    def rows_by_state(self) -> dict[str, int]:
+        """How many rows that count are in each state, links applied."""
+        book = self._derived().links
+        rows = self.db.query(f"SELECT t.* FROM finance_transactions t WHERE {LIVE}")
+        return dict(Counter(book.state(r) for r in rows))
 
     def spaces(self, derived: Derived | None = None) -> list[str]:
         """Every space some row is or may be in. The first is the default view: no total
@@ -539,16 +561,8 @@ class FinanceService:
             params.append(account)
         if account_kind:
             where.append(of_side(account_kind))
-        if category == "-":
-            where.append("t.category IS NULL")
-        elif category:
-            where.append("t.category = ?")
-            params.append(category)
-        if state:
-            if state not in STATES:
-                raise FinanceError("estado inválido: use " + ", ".join(STATES))
-            where.append("t.state = ?")
-            params.append(state)
+        if state and state not in STATES:
+            raise FinanceError("estado inválido: use " + ", ".join(STATES))
         matched = self.db.query(
             f"SELECT t.* FROM finance_transactions t WHERE {' AND '.join(where)}"
             " ORDER BY t.date DESC, t.id",
@@ -556,9 +570,15 @@ class FinanceService:
         )
         derived = self._derived()
         found, space, spaces = self._in_space(matched, space, derived)
+        book = derived.links  # a link may decide both, so they are filtered here
+        if category:
+            named = None if category == "-" else category
+            found = [r for r in found if (book.category(r) or None) == named]
+        if state:
+            found = [r for r in found if book.state(r) == state]
         if wanted := " ".join(fold(text).split()):
             # SQLite folds neither accents nor non-ASCII case, so the match happens here.
-            found = [r for r in found if wanted in _searchable(json.loads(r["data"]))]
+            found = [r for r in found if wanted in searchable(json.loads(r["data"]))]
         limit, offset = max(1, min(limit, LIST_MAX)), max(0, offset)
         return {
             "total": len(found),
@@ -587,27 +607,28 @@ class FinanceService:
         if account_kind:
             extra += f" AND {of_side(account_kind)}"
         every = self.db.query(
-            "SELECT t.*,"
-            " (SELECT c.nature FROM finance_categories c WHERE c.id = t.category LIMIT 1) AS nature"
-            f" FROM finance_transactions t WHERE {LIVE} AND t.competence = ?{extra}",
+            f"SELECT t.* FROM finance_transactions t WHERE {LIVE} AND t.competence = ?{extra}",
             tuple(params),
         )
-        rows, space, spaces = self._in_space(every, space, self._derived())
+        derived = self._derived()
+        rows, space, spaces = self._in_space(every, space, derived)
+        natures = self.natures()
+        judged = [(r, derived.links.category(r), derived.links.state(r)) for r in rows]
         out = dict.fromkeys((*NATURES, "sem_categoria_entradas", "sem_categoria_saidas"), 0)
-        for row in rows:
-            key = row["nature"] or (
+        for row, category, _ in judged:
+            key = natures.get(category) or (
                 "sem_categoria_entradas" if row["cents"] > 0 else "sem_categoria_saidas"
             )
             out[key] += row["cents"]
-        confirmed = sum(1 for r in rows if r["state"] == CONFIRMED)
+        confirmed = sum(1 for _, _, state in judged if state == CONFIRMED)
         return {
             "month": month,
             "space": space,
             "spaces": spaces,
             "cents": out,
             "count": len(rows),
-            "suggested": sum(1 for r in rows if r["state"] == SUGGESTED),
-            "uncategorized": sum(1 for r in rows if not r["category"]),
+            "suggested": sum(1 for _, _, state in judged if state == SUGGESTED),
+            "uncategorized": sum(1 for _, category, _ in judged if not category),
             "reviewed_percent": confirmed * 100 // len(rows) if rows else 100,
         }
 
@@ -724,6 +745,7 @@ class FinanceService:
                 raise FinanceError("lançamento manual: edite a própria descrição")
             if (facts or remove) and self.has_parts(transaction_id):
                 raise FinanceError("lançamento dividido: os valores não mudam depois da divisão")
+            settled = transaction_id in self._derived().links.settled
             changes: dict[str, str] = {}
             if date is not None:
                 day = parse_date(date)
@@ -746,7 +768,9 @@ class FinanceService:
             def change(ledger: Ledger) -> None:
                 current = self.fresh(ledger, transaction_id, version)
                 final = dict(changes)
-                confirmed = current.get("estado") == CONFIRMED
+                if category is not None and (settled or current.get("vinculo")):
+                    raise FinanceError(LINKED)
+                confirmed = settled or current.get("estado") == CONFIRMED
                 if display_description is not None:
                     shown = plain_text(display_description)
                     if shown == current.get("descricao", ""):
@@ -843,10 +867,12 @@ class FinanceService:
             if indexed["bank_status"] == REMOVED:
                 raise FinanceError("lançamento removido")
             ids = [new_id() for _ in parsed]
+            settled = transaction_id in self._derived().links.settled
 
             def change(ledger: Ledger) -> None:
                 current = self.fresh(ledger, transaction_id, version)
-                if current.get("estado") == CONFIRMED and not is_user(who):
+                confirmed = settled or current.get("estado") == CONFIRMED
+                if confirmed and not is_user(who):
                     raise FinanceError("lançamento confirmado: só o dono pode dividir")
                 total = money.parse_stored(current["valor"])
                 if sum(c for c, _, _ in parsed) != total:
@@ -856,6 +882,7 @@ class FinanceService:
                 for row_id, (cents, category, note) in zip(ids, parsed, strict=True):
                     row = {
                         **current,
+                        **{k: "" for k in links.CELLS if current.get(k)},
                         "id": row_id,
                         "origem": "divisao",
                         "id_externo": "",
@@ -977,7 +1004,7 @@ def title(cells: dict[str, str]) -> str:
     return cells.get("descricao") or ""
 
 
-def _searchable(cells: dict[str, str]) -> str:
+def searchable(cells: dict[str, str]) -> str:
     return "\n".join(" ".join(fold(cells.get(key)).split()) for key in SEARCHED)
 
 

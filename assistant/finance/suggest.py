@@ -15,7 +15,7 @@ OPTIONS_MAX = 3
 _GENERIC_WORDS = """a ao boleto cartao compra conta credito de debito deposito do doc efetivada
 efetuada efetuado em enviada enviado no o pagamento parcela pelo pix por realizada realizado
 recebida recebido saque ted transferencia via"""
-_GENERIC = frozenset(_GENERIC_WORDS.split())
+GENERIC = frozenset(_GENERIC_WORDS.split())
 
 
 class Judgment(NamedTuple):
@@ -35,7 +35,7 @@ def merchant(row: dict[str, Any]) -> tuple[str, str, bool] | None:
     party = str(row.get("contraparte") or "")
     # For own accounts the bank's number is what tells them apart, so it stays.
     party = party.casefold() if party.startswith(OWN_ACCOUNT) else words(party)
-    if not party and set(description.split()) <= _GENERIC:
+    if not party and set(description.split()) <= GENERIC:
         return None
     return description, party, row["centavos"] > 0
 

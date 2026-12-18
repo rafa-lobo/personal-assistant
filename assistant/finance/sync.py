@@ -114,7 +114,7 @@ class FinanceSync:
             " ORDER BY a.item, a.kind, a.name"
         )
         bills = self.db.query(
-            "SELECT account, due, cents, items FROM finance_bills ORDER BY due DESC, account"
+            "SELECT id, account, due, cents, items FROM finance_bills ORDER BY due DESC, account"
             " LIMIT 48"
         )
         items = self.db.query(

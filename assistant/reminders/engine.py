@@ -14,6 +14,7 @@ import logging
 from dataclasses import dataclass
 
 from ..checkin.service import CheckinService
+from ..finance.derived import Derived
 from ..finance.model import CONFIRMED, HISTORY
 from ..finance.purchases import purchases
 from ..finance.service import LIVE, view
@@ -162,7 +163,9 @@ class ReminderEngine:
             " AND t.state != ? AND COALESCE(t.batch, '') != ? AND t.date <= ?",
             (CONFIRMED, HISTORY, cutoff.isoformat()),
         )
-        n = len(purchases([view(r) for r in rows]))  # a purchase in installments is one
+        settled = Derived(self.db, self.runtime.holidays).links.settled
+        waiting = [view(r) for r in rows if r["id"] not in settled]
+        n = len(purchases(waiting))  # a purchase in installments is one
         if not n:
             return None
         return {

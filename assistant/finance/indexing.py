@@ -9,6 +9,7 @@ from ..runtime import Runtime
 from ..vault.paths import canonical, finance_data, within
 from . import looks, money
 from .ledger import Ledger, LedgerError, row_version
+from .links import parse as parse_link
 from .model import (
     ACCOUNT_KINDS,
     DEFAULT_SPACE,
@@ -159,13 +160,15 @@ def _transaction(conn, path: str, row: dict[str, str]) -> str | None:
         return "id também existe em outro arquivo"
     override = row.get("espaco_editado") or None
     warning = None
+    if row.get("vinculo") and not parse_link(row["vinculo"]):
+        warning = "vinculo inválido: desfaça em Revisar"
     if override and not SLUG.fullmatch(override):
         override, warning = None, "espaco_editado inválido: vale o espaço da conta"
     conn.execute(
         "INSERT INTO finance_transactions (path, id, account, source, external_id, batch, date,"
         " competence, cash_date, cents, description, category, state, bank_status, space, parent,"
-        " version, data, space_override)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " version, data, space_override, link, link_suggested)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             path,
             row["id"],
@@ -186,6 +189,8 @@ def _transaction(conn, path: str, row: dict[str, str]) -> str | None:
             row_version(row),
             json.dumps(row, ensure_ascii=False),
             override,
+            row.get("vinculo") or None,
+            row.get("vinculo_sugerido") or None,
         ),
     )
     return warning
