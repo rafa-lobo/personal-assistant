@@ -15,6 +15,9 @@ where a note belongs, put it in `0. Inbox`.
   The same approval is needed to change an account's kind, space or card cycle, a
   transaction's space, or to undo a split. Never add the totals of two spaces together.
   Rename a transaction (`display_description`) only when asked.
+- A link (transfer, bill payment, refund, reimbursement) and its category are one decision:
+  suggest with `link_transactions` without approval, and link or `unlink_transactions` with
+  it only for the exact pair approved in the current conversation. Several options: ask.
 - Never delete: `delete` moves files to `_sistema/lixeira/`.
 - Write notes and task titles in Portuguese (Brazil).
 - Prefer small edits (`edit_note`, `append`) over rewriting whole notes.

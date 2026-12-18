@@ -1,0 +1,2 @@
+id,conta,origem,id_externo,ids_anteriores,lote,data,competencia,fechamento,data_caixa,valor,moeda,valor_original,descricao,contraparte,tipo_banco,parcela,parcelas,fatura,status_banco,alerta,categoria,estado,decidido_por,decidido_em,pergunta,opcoes,nota,espaco,vinculo,recorrencia,parte_de,vinculo_base,vinculo_antes
+exemplo00006,banco-exemplo,manual,,,,2026-11-03,2026-11,,2026-11-03,89.90,BRL,,Estorno Restaurante Inventado,,,,,,efetivado,,comida.fora,confirmada,usuario,,,,,pessoal,estorno:exemplo00005,,,250ee189d009:e9fc541d17a8,"{""estado"":""pendente""}"

@@ -1,0 +1,2 @@
+id,conta,origem,id_externo,ids_anteriores,lote,data,competencia,fechamento,data_caixa,valor,moeda,valor_original,descricao,contraparte,tipo_banco,parcela,parcelas,fatura,status_banco,alerta,categoria,estado,decidido_por,decidido_em,pergunta,opcoes,nota,espaco,vinculo,recorrencia,parte_de
+exemplo00005,banco-exemplo,manual,,,,2026-10-28,2026-10,,2026-10-28,-89.90,BRL,,Restaurante Inventado,,,,,,efetivado,,comida.fora,confirmada,usuario,,,,,pessoal,,,

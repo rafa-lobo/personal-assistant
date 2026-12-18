@@ -130,6 +130,7 @@ Files live in `pastas.financas` (default `2. Areas/Finanças Pessoais`):
   the whole undo.
 - The statement switches between Tudo, Conta and Crédito (cards), and its totals follow.
   `list_transactions` takes the same filter as `account_kind` (`conta` or `credito`).
+- Totals change with a link only once it is confirmed. See *Links*.
 - With finance on, the Finanças tab replaces Hábitos, which moves to Mais.
 - Hoje shows the month's expenses (and what still has no category) and up to 3 purchases
   waiting for review, or the latest 3 when none is. It loads them from `/financas/resumo`
@@ -186,6 +187,8 @@ espacos:
   said them, hence the separate actor and the undo.
 - *Histórico* holds purchases from before a bank was connected, including installments of
   them still to come.
+- A suggested link is one item in *Vínculos*, at the top of Revisar, and one in the tab's
+  count, whatever rows it decides.
 - A purchase in installments is one item in Revisar, in the tab's count and in the reminder,
   when its rows agree (account, purchase date, description, similar amount, each number
   once). Anything ambiguous stays as separate rows. The MCP tools keep one item per row.
@@ -193,6 +196,36 @@ espacos:
 - Once a day at `financas.revisao.lembrar` (19:00), while something outside Histórico is
   unconfirmed `financas.revisao.dias` (3) days after its date, a notification shows how many.
   It respects quiet hours and the hourly limit.
+
+#### Links
+
+A link says that two rows are one fact. It is written in `vinculo` (`kind:id`), only on
+the row that points, so it is one write even across monthly files. Both rows show it.
+
+| Kind | Points from | To | Category |
+|---|---|---|---|
+| `transferencia` | money out | the same amount into another of the owner's accounts, in the same space | one of nature `movimentacao`, for both rows |
+| `pagamento_fatura` | money out of an account | a bill in `Dados/Faturas/` (several payments may point at one) | one of nature `movimentacao` |
+| `estorno`, `reembolso` | money in | the purchase (several, up to its value or that of all its installments) | the purchase's confirmed category |
+
+- A link and its category are one decision, refused whole if either side changed since it
+  was shown. While linked, the category changes only by undoing the link, which gives back
+  the category and state from before (`vinculo_antes`). A row is in one link as the one
+  that points, or is pointed at, never both.
+- The received side of a transfer is never written: it reads as confirmed while the link
+  holds. A refund follows its purchase's category while that is confirmed, and counts in
+  its own month.
+- The app suggests, and never picks between options. A transfer: exact amount, up to 3 days
+  apart, between own accounts. A payment: the exact amount left on a bill, from its closing
+  to 5 days after it is due. An `estorno`: exact amount, same account and merchant or
+  counterparty, up to 90 days later. A `reembolso` is only linked by hand or suggested by
+  an AI. Suggestions by rule are not stored. Anything else is linked on the row's page.
+- A removed, split or changed side shows in *Conferir vínculos*. A link that no longer
+  holds stops changing the other side, and the pointing row keeps the category that was
+  confirmed. One that only changed keeps its effect until the owner undoes or keeps it
+  (`vinculo_base` holds the facts it was confirmed on).
+- An AI suggests with `link_transactions` without approval. Linking, unlinking or turning
+  down a suggestion needs the owner's words and both versions, like a confirmation.
 
 #### Bank sync (Pluggy)
 
@@ -287,7 +320,8 @@ protected paths (see *How it works*) are never writable. Tools: `list_files`, `r
 `finance_guide`, `list_accounts`, `save_account`, `record_balance`, `list_categories`,
 `save_category`, `list_transactions`, `create_transaction`, `update_transaction`,
 `split_transaction`, `undo_split`, `set_transaction_space`, `finance_sync_status`, `sync_finance_now`, `map_account`, `review_queue`,
-`suggest_categories`, `flag_doubt`, `confirm_transactions`, `undo_confirmation`.
+`suggest_categories`, `flag_doubt`, `confirm_transactions`, `undo_confirmation`,
+`link_transactions`, `unlink_transactions`.
 
 - **Claude (web, desktop, mobile):** add a custom connector with the URL
   `<BASE_URL>/mcp`. The app is its own OAuth authorization server (dynamic client
