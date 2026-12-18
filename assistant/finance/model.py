@@ -113,7 +113,8 @@ def card_dates(
     business_day: Callable[[dt.date], dt.date] | None = None,
     closings: Closings | None = None,
 ) -> tuple[dt.date | None, dt.date | None]:
-    """(closing, due) of the bill a purchase falls on: the first closing from its day on.
+    """(closing, due) of the bill a purchase falls on: the first closing after its day:
+    what is bought on the day a bill closes is on the next one.
 
     Each month has the closing of the cycle in force in that month, so a change leaves no
     day between two bills or in both. `closing_day` and `due_day` apply before the first
@@ -124,7 +125,7 @@ def card_dates(
     first = f"{day:%Y-%m}"
     for month in (first, add_months(first, 1)):
         if given := (closings or {}).get(month):
-            if found := next(((c, due) for c, due in given if c >= day), None):
+            if found := next(((c, due) for c, due in given if c > day), None):
                 return found
             continue
         closes, pays = closing_day, due_day
@@ -134,7 +135,7 @@ def card_dates(
         if not closes:
             return None, None  # it can't be told whether this month's bill took the day
         closing = day_in_month(month, closes)
-        if closing < day:
+        if closing <= day:
             continue
         if not pays:
             return closing, None

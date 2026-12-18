@@ -140,14 +140,17 @@ def on_bill(ident, bill_id, date):
 @pytest.mark.parametrize(
     "cycles,bought,closing",
     [
-        ([("2027-03", 20, 2)], "2027-03-20", "2027-03-20"),  # earlier, in that month
+        ([("2027-03", 20, 2)], "2027-03-19", "2027-03-20"),  # earlier, in that month
+        ([("2027-03", 20, 2)], "2027-03-20", "2027-04-20"),  # the closing day itself
         ([("2027-03", 20, 2)], "2027-03-21", "2027-04-20"),
-        ([("2027-03", 20, 2)], "2027-02-28", "2027-02-28"),
+        ([("2027-03", 20, 2)], "2027-02-27", "2027-02-28"),
+        ([("2027-03", 20, 2)], "2027-02-28", "2027-03-20"),
         ([("2027-03", 20, 2)], "2027-03-01", "2027-03-20"),
         ([("2027-03", 31, 7)], "2027-03-29", "2027-03-31"),  # later, in that month
-        ([("2027-03", 31, 7)], "2027-04-30", "2027-04-30"),
+        ([("2027-03", 31, 7)], "2027-04-30", "2027-05-31"),
         ([("2027-01", 10, 20)], "2026-12-31", "2027-01-10"),  # across the year
-        ([("2027-01", 10, 20)], "2026-12-28", "2026-12-28"),
+        ([("2027-01", 10, 20)], "2026-12-27", "2026-12-28"),
+        ([("2027-01", 10, 20)], "2026-12-28", "2027-01-10"),
         ([("2027-01", 10, 20), ("2027-03", 25, 3)], "2027-03-11", "2027-03-25"),
     ],
 )
@@ -166,10 +169,10 @@ def test_no_purchase_falls_between_two_bills_or_in_both(before, after, month):
     end = bought + dt.timedelta(days=170)
     while bought <= end:
         closing = card_dates(bought, before, 10, cycles)[0]
-        assert closing >= bought
+        assert closing > bought
         if not bills or closing != bills[-1]:
-            if bills:  # the next bill starts the day after the last one closed
-                assert bought == bills[-1] + dt.timedelta(days=1) and closing > bills[-1]
+            if bills:  # the next bill starts on the day the last one closed
+                assert bought == bills[-1] and closing > bills[-1]
             bills.append(closing)
         bought += dt.timedelta(days=1)
     months = [c.year * 12 + c.month for c in bills]
@@ -239,7 +242,7 @@ def test_a_new_row_and_an_edited_date_use_the_cycle(fin, vault_dir):
     path = vault_dir / fin.ledger_path(day("2027-03-21"))
     stored = Ledger.parse(path.read_text()).get(row["id"])
     assert (stored["fechamento"], stored["data_caixa"]) == ("2027-04-20", "2027-05-03")
-    fin.update_transaction(row["id"], who=USER, date="2027-03-20")
+    fin.update_transaction(row["id"], who=USER, date="2027-03-19")
     stored = Ledger.parse(path.read_text()).get(row["id"])
     assert (stored["fechamento"], stored["data_caixa"]) == ("2027-03-20", "2027-04-02")
 
@@ -287,8 +290,8 @@ def test_the_banks_closing_day_places_the_rows_not_billed_yet(svc, fin, bank):
     link(svc, CARD)
     bank.bills[CARD] = [bill("b1", "2027-03-05", "2027-02-26")]
     pull(svc)
-    on_time = add(fin, CREDIT, "2027-02-26")
-    after = add(fin, CREDIT, "2027-02-27")
+    on_time = add(fin, CREDIT, "2027-02-25")
+    after = add(fin, CREDIT, "2027-02-26")  # the closing day
     assert dates(fin, on_time) == ("2027-02-26", "2027-03-05")
     assert dates(fin, after) == ("2027-03-28", "2027-04-05")
 
