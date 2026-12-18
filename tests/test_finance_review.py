@@ -286,12 +286,9 @@ def test_own_accounts_at_different_banks_are_told_apart():
 def test_own_bank_rule_comes_from_the_vault_and_only_for_the_owner(svc):
     path = svc.db.query_one("SELECT path FROM finance_categories LIMIT 1")["path"]
     line = "  - {id: casa.parcela, grupo: Casa, nome: Parcela, proprio_banco: '001'}"
-    svc.vault.update_text(
-        path,
-        lambda text: text.replace("categorias:\n", f"categorias:\n{line}\n", 1),
-        actor="app",
-        action="test",
-    )
+    note = svc.settings.local_vault_path / path  # by hand, as in Obsidian
+    note.write_text(note.read_text().replace("categorias:\n", f"categorias:\n{line}\n", 1))
+    svc.sync_once()
     own = "Mesma titularidade (banco 001)"
     sent = cells(svc, add(svc, "Pix enviado"), contraparte=own)
     received = cells(svc, add(svc, "Pix recebido", amount="50"), contraparte=own)

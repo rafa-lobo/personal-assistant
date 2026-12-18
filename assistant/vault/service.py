@@ -1,8 +1,8 @@
 """The single write path to the vault.
 
-Every write goes through `Vault`: it refuses protected paths (see `paths`),
-writes to storage with a version check, reindexes the file at once and records
-the operation in the audit log.
+Every write goes through `Vault`: it refuses protected paths and the properties
+of finance notes (see `paths`), writes to storage with a version check, reindexes
+the file at once and records the operation in the audit log.
 Nothing is ever deleted: "delete" moves the file to the trash folder.
 """
 
@@ -24,7 +24,14 @@ from ..storage.base import (
     normalize_path,
 )
 from .frontmatter import normalize_newlines
-from .paths import check_changeable, check_writable, in_trash
+from .paths import (
+    ProtectedPath,
+    check_changeable,
+    check_writable,
+    in_finance_notes,
+    in_trash,
+    locked_part,
+)
 
 log = logging.getLogger(__name__)
 
@@ -60,8 +67,16 @@ class Vault:
         summary: str = "",
         finance: bool = False,
     ) -> FileMeta:
-        check_writable(path, self.runtime.config, finance=finance)
+        rel = check_writable(path, self.runtime.config, finance=finance)
         data = normalize_newlines(text).encode("utf-8")
+        if not finance and in_finance_notes(rel, self.runtime.config):
+            current = None
+            if expected_version is not None:
+                current, found = self.storage.read(path)
+                if found.version != expected_version:
+                    raise VersionConflict(f"o arquivo mudou: {rel}")
+            if locked_part(current) != locked_part(data):
+                raise _finance_note(rel)
         meta = self.storage.write(path, data, expected_version)
         self.indexer.index(meta, data)
         self.audit(actor, action, meta.path, summary)
@@ -83,7 +98,8 @@ class Vault:
         `transform` is reapplied once on a version conflict (re-reading the file),
         so it must only change what the operation is about. `create` builds the
         initial text when the file does not exist. `finance` is only for the
-        finance service (see `paths.check_changeable`).
+        finance service: it opens the finance data and the properties of finance
+        notes (see `paths`).
         """
         check_writable(path, self.runtime.config, finance=finance)
         for attempt in range(2):
@@ -117,7 +133,8 @@ class Vault:
         source = normalize_path(source)  # resolve ".." before asking whether it is in the trash
         if not in_trash(source, self.runtime.config):  # moving out of the trash restores
             check_changeable(source, self.runtime.config)
-        check_writable(destination, self.runtime.config)
+        target = check_writable(destination, self.runtime.config)
+        self._check_movable(source, source, target)
         return self._move(source, destination, actor, action)
 
     def _move(self, source: str, destination: str, actor: str, action: str) -> FileMeta:
@@ -129,16 +146,34 @@ class Vault:
 
     def trash(self, path: str, *, actor: str) -> FileMeta:
         path = check_changeable(path, self.runtime.config)
+        self._check_movable(path, path)
         today = dt.datetime.now(self.runtime.tz).date().isoformat()
         base = f"{self.runtime.config.folder('lixeira')}/{today}/{path}"
         destination = unique_path(base, self.exists)
         return self._move(path, destination, actor, "delete")
+
+    def _check_movable(self, source: str, *places: str) -> None:
+        """A finance note is neither moved, trashed nor made by moving a file into the folder."""
+        config = self.runtime.config
+        if any(in_finance_notes(place, config) for place in places):
+            data, _ = self.storage.read(source)
+            if locked_part(data) is not None:
+                raise _finance_note(source)
 
     def audit(self, actor: str, action: str, path: str | None, summary: str = "") -> None:
         self.db.execute(
             "INSERT INTO audit_log (at, actor, action, path, summary) VALUES (?, ?, ?, ?, ?)",
             (dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), actor, action, path, summary),
         )
+
+
+def _finance_note(path: str) -> ProtectedPath:
+    return ProtectedPath(
+        f"protegido: as propriedades de contas e categorias ({path}) mudam só pelas"
+        " ferramentas de finanças (save_account, save_category) ou pelo dono, no app ou no"
+        " Obsidian. Essas notas também não são movidas nem apagadas. O texto abaixo das"
+        " propriedades pode ser editado"
+    )
 
 
 def unique_path(path: str, exists: Callable[[str], bool]) -> str:

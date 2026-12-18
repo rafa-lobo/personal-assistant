@@ -57,6 +57,11 @@ vault (local folder or OneDrive)
   `<pastas.financas>/Dados/` (default `2. Areas/Finanças Pessoais/Dados/`). The check
   ignores case, accent composition and stray dots or spaces, as OneDrive does. Edit
   the config and the instructions by hand in the vault.
+- **Finance notes keep their properties.** The frontmatter of account and category notes
+  decides totals and dates, so only the finance service changes it (with the approval
+  described under *Finance*). Everything else that writes to the vault, the note tools
+  included, may edit their text but can't change, create, move or delete such a note.
+  Obsidian edits them as before.
 
 ## The vault
 

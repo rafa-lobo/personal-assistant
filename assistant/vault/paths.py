@@ -7,6 +7,8 @@ paths are compared in a canonical form: "_Sistema./Lixeira" is the trash too.
 - The trash only receives what `Vault.trash` moves there; files can be moved out.
 - Protected paths are changed by hand in the vault, or by the service that owns
   them: the AI instructions, the vault configuration and the finance data.
+- In the finance folder, the properties of account and category notes decide totals and
+  dates: only the finance service changes them. The text of those notes is an ordinary note.
 """
 
 from __future__ import annotations
@@ -15,7 +17,11 @@ import unicodedata
 
 from ..storage.base import InvalidPath, is_ignored, normalize_path
 from .config import CONFIG_PATH, VaultConfig
+from .frontmatter import Document, FrontmatterError, frontmatter_hint, normalize_newlines
 
+# A note's `tipo` whose properties only the finance service changes. A new kind of note that
+# decides numbers (debts, for instance) goes here.
+FINANCE_NOTE_TYPES = ("conta", "categorias")
 INVALID_CHARS = set(':*?"<>|')  # not allowed in OneDrive names
 
 
@@ -90,3 +96,29 @@ def check_writable(path: str, config: VaultConfig, *, finance: bool = False) -> 
         if not part.strip(" .") or any(ord(c) < 32 or c in INVALID_CHARS for c in part):
             raise InvalidPath(f"nome inválido em {rel!r}")
     return rel
+
+
+def in_finance_notes(path: str, config: VaultConfig) -> bool:
+    """Whether a note here could be one of FINANCE_NOTE_TYPES."""
+    return within(path, config.folder("financas")) and canonical(path).endswith(".md")
+
+
+def locked_part(data: bytes | None) -> object:
+    """What only the finance service changes in a note of the finance folder. None: nothing.
+
+    It reads as the indexer does, or text that this takes for a plain note could be an
+    account there. What can't be read is locked too: it may be one fix away from being one."""
+    if data is None:
+        return None
+    try:
+        text = normalize_newlines(data.decode("utf-8"))
+    except UnicodeDecodeError:
+        return data
+    if frontmatter_hint(text):
+        return text  # properties that don't count yet: all of it
+    doc = Document.parse(text)
+    try:
+        kind = doc.data().get("tipo")
+    except FrontmatterError:
+        return tuple(doc.lines)
+    return tuple(doc.lines) if kind in FINANCE_NOTE_TYPES else None

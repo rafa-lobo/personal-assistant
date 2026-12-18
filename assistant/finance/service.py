@@ -313,7 +313,7 @@ class FinanceService:
                     return doc.render()
 
                 self.vault.update_text(
-                    path, transform, actor=audit_actor(who), action="finance_account"
+                    path, transform, actor=audit_actor(who), action="finance_account", finance=True
                 )
             else:
                 if not name or not kind:
@@ -329,7 +329,12 @@ class FinanceService:
                 wanted = f"{self.root}/Contas/{safe_filename(name)}.md"
                 path = unique_path(wanted, self.vault.exists)
                 self.vault.write_text(
-                    path, doc.render(), None, actor=audit_actor(who), action="finance_account"
+                    path,
+                    doc.render(),
+                    None,
+                    actor=audit_actor(who),
+                    action="finance_account",
+                    finance=True,
                 )
         return self.account(account_id)
 
@@ -424,6 +429,7 @@ class FinanceService:
                 actor=audit_actor(who),
                 action="finance_category",
                 create=(lambda: "---\ntipo: categorias\ncategorias:\n---\n") if adding else None,
+                finance=True,
             )
         return item
 
