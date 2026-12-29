@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .model import DONE, OPEN, RECURRING, WAITING
-from .planning import CATEGORIES, DEADLINE, PLAN_DONE, PLANNED, PLANS
+from .planning import CATEGORIES, DEADLINE, PLANNED, PLANS
 
 Row = dict[str, Any]
 _RANK = {name: n for n, name in enumerate(CATEGORIES)}
@@ -24,7 +24,7 @@ def is_active(task: Row) -> bool:
 
 def planned(task: Row) -> list[dict[str, Any]]:
     """Active plans, earliest first. A finished task has none, whatever its file says."""
-    if not is_active(task):
+    if not is_active(task) or task["mode"] == RECURRING:
         return []
     return sorted((p for p in task["plans"] if p["status"] == PLANNED), key=lambda p: p["day"])
 
@@ -54,7 +54,9 @@ def planned_on(task: Row, day: dt.date) -> bool:
 
 def can_replan(task: Row, today: dt.date) -> bool:
     """A past plan, or due by today with no day left to work on it."""
-    if not is_active(task) or invalid(task) & {PLANS, DEADLINE}:
+    if task["status"] != OPEN or task["mode"] == RECURRING or task["form"]:
+        return False
+    if invalid(task) & {PLANS, DEADLINE}:
         return False
     if late_plans(task, today):
         return True
@@ -62,16 +64,17 @@ def can_replan(task: Row, today: dt.date) -> bool:
 
 
 def finished_today(task: Row, today: dt.date) -> bool:
-    """Finished, with today's plan done."""
-    iso = today.isoformat()
-    if not any(p["day"] == iso and p["status"] == PLAN_DONE for p in task["plans"]):
-        return False
-    if task["status"] == DONE:
-        return True
-    # A recurring task stays active: today's plan stands for the occurrence that ended.
-    return (
-        is_active(task) and task["mode"] == RECURRING and str(task["last_done"] or "")[:10] == iso
-    )
+    return task["status"] == DONE and str(task.get("last_done") or "")[:10] == today.isoformat()
+
+
+def legacy_day(task: Row) -> str | None:
+    if task["status"] != OPEN or not task["due_at"]:
+        return None
+    if task["mode"] == RECURRING or (
+        not task.get("has_planning") and not task["plans"] and not task["deadline"]
+    ):
+        return task["due_at"][:10]
+    return None
 
 
 @dataclass
@@ -85,15 +88,27 @@ class Today:
 def today_board(tasks: Iterable[Row], today: dt.date) -> Today:
     """Each task once: broken, else planned today, else late, else finished today."""
     board = Today()
+    iso = today.isoformat()
     for task in sorted(tasks, key=order):
         if task["form"]:
             continue
-        wrong = invalid(task) if is_active(task) else set()
+        active = is_active(task)
+        wrong = invalid(task) if active else set()
+        legacy = legacy_day(task)
         if wrong & {PLANS, DEADLINE}:  # where it belongs can't be known
             board.broken.append(task)
-        elif planned_on(task, today):
+        elif planned_on(task, today) or legacy == iso:
             board.planned.append(task)
-        elif can_replan(task, today):
+        elif (
+            can_replan(task, today)
+            or (legacy and legacy < iso)
+            or (
+                active
+                and task["mode"] != RECURRING
+                and task["deadline"]
+                and task["deadline"] <= iso
+            )
+        ):
             board.late.append(task)
         elif wrong:
             board.broken.append(task)
@@ -106,7 +121,7 @@ def deadline_board(tasks: Iterable[Row]) -> list[tuple[dt.date | None, list[Row]
     """Every active task once, by deadline; those without one come last."""
     groups: dict[str, list[Row]] = {}
     for task in sorted(tasks, key=order):
-        if is_active(task):
+        if is_active(task) and task["mode"] != RECURRING:
             groups.setdefault(task["deadline"] or "", []).append(task)
     days = sorted(day for day in groups if day)
     out: list[tuple[dt.date | None, list[Row]]] = [

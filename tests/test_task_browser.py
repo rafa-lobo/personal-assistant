@@ -16,6 +16,8 @@ import pytest
 import uvicorn
 
 from assistant.app import create_app
+from assistant.mcp_server.tools import VaultTools
+from assistant.tasks.planning import CATEGORIES
 
 sync_api = pytest.importorskip("playwright.sync_api")
 
@@ -55,7 +57,7 @@ def screen(settings, clock):
             page.click("text=Entrar (modo desenvolvimento)")
             page.goto(f"{settings.base_url}/tarefas")
             page.wait_for_load_state("networkidle")
-            yield page, tasks, ids
+            yield page, tasks, ids, app.state.services
             browser.close()
     finally:
         server.should_exit = True
@@ -83,13 +85,13 @@ def open_task(page, task_id: str):
 
 @pytest.mark.parametrize("gap", [80, 200, 400])
 def test_a_double_click_finishes_one_task(screen, gap):
-    page, tasks, ids = screen
+    page, tasks, ids, _ = screen
     twice(page, page.locator(f'[data-row="{ids[0]}"] .circle'), gap)
     assert finished(tasks, ids) == [ids[0]]
 
 
 def test_a_double_enter_finishes_one_task(screen):
-    page, tasks, ids = screen
+    page, tasks, ids, _ = screen
     page.focus(f'[data-row="{ids[0]}"] .circle')
     page.keyboard.press("Enter")
     page.wait_for_timeout(200)
@@ -99,7 +101,7 @@ def test_a_double_enter_finishes_one_task(screen):
 
 
 def test_finishing_one_after_another_still_works(screen):
-    page, tasks, ids = screen
+    page, tasks, ids, _ = screen
     for task_id in ids[:3]:
         page.click(f'[data-row="{task_id}"] .circle')
         page.wait_for_timeout(750)
@@ -107,7 +109,7 @@ def test_finishing_one_after_another_still_works(screen):
 
 
 def test_a_double_click_on_a_title_keeps_the_panel_open(screen):
-    page, _, ids = screen
+    page, _, ids, _ = screen
     box = page.locator(f'[data-row="{ids[0]}"] .task-main').bounding_box()
     for _ in range(2):
         page.mouse.click(box["x"] + 30, box["y"] + box["height"] / 2)
@@ -117,13 +119,13 @@ def test_a_double_click_on_a_title_keeps_the_panel_open(screen):
 
 
 def test_a_double_click_on_concluir_opens_nothing_behind(screen):
-    page, tasks, ids = screen
+    page, tasks, ids, _ = screen
     twice(page, open_task(page, ids[0]).get_by_role("button", name="Concluir tarefa"), 150)
     assert finished(tasks, ids) == [ids[0]] and page.locator("dialog[open]").count() == 0
 
 
 def test_selecting_text_past_the_panel_keeps_it_open(screen):
-    page, _, ids = screen
+    page, _, ids, _ = screen
     box = open_task(page, ids[0]).locator("[name=titulo]").bounding_box()
     page.mouse.move(box["x"] + box["width"] - 8, box["y"] + 18)
     page.mouse.down()
@@ -141,7 +143,7 @@ def write_description(panel, text: str):
 
 
 def test_escape_never_drops_unsaved_text(screen):
-    page, _, ids = screen
+    page, _, ids, _ = screen
     box = write_description(open_task(page, ids[0]), "Ainda não salvo")
     page.on("dialog", lambda question: question.dismiss())
     for _ in range(5):
@@ -151,7 +153,7 @@ def test_escape_never_drops_unsaved_text(screen):
 
 
 def test_finishing_with_unsaved_text_still_offers_undo(screen):
-    page, tasks, ids = screen
+    page, tasks, ids, _ = screen
     panel = open_task(page, ids[0])
     write_description(panel, "Ainda não salvo")
     panel.get_by_role("button", name="Concluir tarefa").click()
@@ -162,7 +164,7 @@ def test_finishing_with_unsaved_text_still_offers_undo(screen):
 
 @pytest.mark.parametrize("leave", ["Tab", "Enter", "Escape", "fechar", "voltar", "categoria"])
 def test_the_title_saves_itself(screen, leave):
-    page, tasks, ids = screen
+    page, tasks, ids, _ = screen
     panel = open_task(page, ids[0])
     assert panel.get_by_role("button", name="Salvar", exact=True).count() == 0
     panel.locator("[name=titulo]").fill("Título novo")
@@ -180,3 +182,64 @@ def test_the_title_saves_itself(screen, leave):
     assert leave != "categoria" or row["category"] == "importante"
     if leave in ("Escape", "fechar", "voltar"):
         assert page.locator("dialog[open]").count() == 0
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+@pytest.mark.parametrize("theme", ["claro", "escuro"])
+def test_planning_in_both_themes_and_layouts(screen, width, theme, tmp_path):
+    page, tasks, ids, services = screen
+    today = "2027-01-05"
+    tomorrow = "2027-01-06"
+    deadline = "2027-01-08"
+    base = page.url.removesuffix("/tarefas")
+    page.set_viewport_size({"width": width, "height": 860})
+    page.request.post(f"{base}/configuracoes/tema", form={"tema": theme})
+    page.reload()
+    assert page.locator("html").get_attribute("data-theme") == (
+        "light" if theme == "claro" else "dark"
+    )
+    title = page.get_by_role("textbox", name="Título da nova tarefa")
+    title.fill("Estudar a seção 3 do curso")
+    title.press("Enter")
+    page.wait_for_selector(".task-title:text-is('Estudar a seção 3 do curso')")
+    ref = (
+        page.locator(".task-row")
+        .filter(has_text="Estudar a seção 3 do curso")
+        .get_attribute("data-row")
+    )
+    row = page.locator(f'[data-row="{ref}"]')
+    tasks.update(ref, {"prazo": deadline}, actor="t")
+    tasks.plan(ref, [tomorrow], actor="t")
+    for task_id, category in zip(
+        [ref, *ids, tasks.create("Rever notas", actor="t").task_id], CATEGORIES, strict=True
+    ):
+        tasks.update(task_id, {"categoria": category}, actor="t")
+    page.reload()
+    colors = []
+    for category, label in CATEGORIES.items():
+        button = page.get_by_role("button", name=f"({label})", exact=False).first
+        assert button.locator(f".cat-{category}").is_visible()
+        colors.append(button.locator(".cat").evaluate("el => getComputedStyle(el).color"))
+    assert len(set(colors)) == len(CATEGORIES)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert "em 3 dias" in row.inner_text()
+    page.screenshot(path=tmp_path / f"hoje-{width}-{theme}.png")
+    details = open_task(page, ref)
+    assert details.get_by_text("Prioritário", exact=True).first.is_visible()
+    page.keyboard.press("Escape")
+    page.goto(f"{base}/tarefas/prazos")
+    assert row.count() == 1 and "Amanhã" in row.inner_text()
+    page.screenshot(path=tmp_path / f"prazos-{width}-{theme}.png")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+    tools = VaultTools(services)
+    before = tools.get_task(ref)
+    assert [p["day"] for p in before["planned"]] == [today, tomorrow]
+    assert before["deadline"] == deadline and before["due_at"] is None
+    panel = open_task(page, ref)
+    plan_id = before["planned"][0]["id"]
+    move = panel.locator(f'details[data-key="move-{plan_id}"]')
+    move.locator("summary").click()
+    move.locator(f'button[value="{tomorrow}"]').click()
+    page.wait_for_selector(f'details[data-key="move-{plan_id}"]', state="detached")
+    assert tools.get_task(ref)["planned"] == before["planned"][1:]

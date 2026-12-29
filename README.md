@@ -308,7 +308,8 @@ another:
 
 `categoria` is the colored circle, which finishes the task with a tap: `prioritario`,
 `importante`, `desejavel`, `rotina_casa`, `obrigacao_pagamento` or `geral` (the default).
-Typing a title is enough to add a task: Geral, planned for today, no reminder.
+Typing a title is enough to add a one-off task: Geral, planned for today, no reminder.
+A quick capture can also use a selected day or explicitly remain unscheduled.
 The format, every rule, and how to migrate or roll back are in
 [`docs/tasks.md`](docs/tasks.md).
 
@@ -316,8 +317,8 @@ Modes: `unica` (one-off), `recorrente` (`repetir` as an RRULE, or
 `intervalo_apos_conclusao` such as `6 meses`) and `rotina` (check-in routines). Status
 `aguardando` tracks waiting-for items with `aguardando_desde` and `cobrar_em`. Reminders
 repeat every `insistir` (default `3 horas`) up to `insistir_max` times, never during quiet
-hours unless `ignorar_silencio: true`. Tasks and plans created in Obsidian without an `id`
-get one on the next sync.
+hours unless `ignorar_silencio: true`. Recurring tasks still use `quando`. Legacy task
+notes without an `id` get one on the next sync. New plan entries require their own ID.
 
 ## Push notifications
 

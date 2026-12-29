@@ -1,5 +1,5 @@
 {# A task's details, in the sheet or on its own page. Each section saves by itself. #}
-{% from "_tasks.html" import category_mark, pill with context %}
+{% from "_tasks.html" import category_mark, context_badge, pill with context %}
 {% set active = t.status in ('aberta', 'aguardando') %}
 {% set url = '/t/' ~ (t.id or '') | urlencode %}
 {% macro start(action, key=none, close=false) %}
@@ -32,9 +32,12 @@
       <noscript><button class="btn small title-save">Salvar</button></noscript>
     </form>
     <p class="task-labels">
-      <span class="place">{{ where }}</span>
+      {{ context_badge(t, where) }}
+      <span class="pill gray">{{ category_labels.get(t.category, 'Geral') }}</span>
       {% set due = deadline_badge(t, tasks_today) %}{% if due %}{{ pill(due) }}{% endif %}
-      {% if active %}{{ pill(plans_badge(t, tasks_today)) }}{% endif %}
+      {% if active and t.mode != 'recorrente' %}
+      {% for badge in plans_badges(t, tasks_today) %}{{ pill(badge) }}{% endfor %}
+      {% endif %}
       {% if t.status == 'aguardando' %}<span class="pill gray">{{ icon('clock', 's') }}Aguardando</span>{% endif %}
       {% if t.status == 'feita' %}<span class="pill gray">{{ icon('check', 's') }}Feita</span>{% endif %}
       {% if t.status == 'cancelada' %}<span class="pill gray">{{ icon('x', 's') }}Cancelada</span>{% endif %}
@@ -58,6 +61,7 @@
     {% if can_undo %}
     {{ start('undo') }}
       <input type="hidden" name="ocorrencia" value="{{ token }}">
+      <input type="hidden" name="versao" value="{{ t.version }}">
       <button class="btn">{{ icon('undo-2', 's') }}Desfazer a conclusão</button>
     </form>
     {% elif t.status == 'cancelada' %}
@@ -68,11 +72,14 @@
   {% if active and replannable %}
   <details class="block-section attention-section" id="replanejar" data-key="replanejar">
     <summary>{{ icon('calendar-clock', 's') }}Replanejar</summary>
-    {{ start('replan', close=true) }}{{ day_picker(reason=true) }}</form>
+    {{ start('replan', close=true) }}
+      {% if late_plan %}<input type="hidden" name="plano" value="{{ late_plan.id }}">{% endif %}
+      {{ day_picker(reason=true) }}
+    </form>
   </details>
   {% endif %}
 
-  {% if active and 'planejamentos' not in (t.invalid_fields or '') %}
+  {% if active and t.mode != 'recorrente' and 'planejamentos' not in (t.invalid_fields or '') %}
   <section class="block-section">
     <h3>Planejamento</h3>
     {% set taken = active_plans | map(attribute='day') | list %}
@@ -103,7 +110,7 @@
       {% endfor %}
     </ul>
     {% else %}
-    <p class="muted">Não planejada.</p>
+    <p class="muted">Sem dia.</p>
     {% endif %}
     <details data-key="plan">
       <summary>{{ icon('plus', 's') }}{{ 'Também planejar' if active_plans else 'Planejar' }}</summary>
@@ -123,6 +130,7 @@
     </form>
   </section>
 
+  {% if t.mode != 'recorrente' %}
   <section class="block-section">
     <h3>Prazo</h3>
     {{ start('prazo') }}
@@ -139,6 +147,7 @@
       </div>
     </form>
   </section>
+  {% endif %}
 
   <details class="block-section" data-key="onde">
     <summary>Projeto ou área <small>{{ where }}</small></summary>
@@ -210,7 +219,7 @@
           {% for code, label in weekdays %}<label class="option"><input type="checkbox" name="dias" value="{{ code }}" {% if code in form.dias %}checked{% endif %}>{{ label }}</label>{% endfor %}
         </div>
       </fieldset>
-      <label class="field rep rep-mensal_dia"><span>Dia do mês</span><input type="number" name="dia_mes" min="1" max="31" value="{{ form.dia_mes }}" placeholder="igual ao prazo"></label>
+      <label class="field rep rep-mensal_dia"><span>Dia do mês</span><input type="number" name="dia_mes" min="1" max="31" value="{{ form.dia_mes }}" placeholder="igual ao lembrete"></label>
       <fieldset class="rep rep-mensal_ultimo">
         <legend>Último(a)</legend>
         <div class="pick-days">
@@ -225,7 +234,7 @@
         </div>
       </fieldset>
       <label class="field rep rep-personalizada"><span>Regra RRULE</span><input type="text" name="rrule" value="{{ form.rrule }}" placeholder="FREQ=WEEKLY;BYDAY=MO,TH"></label>
-      {% if not (fm.prazo or fm.quando) %}<p class="muted small">Para repetir, defina antes um prazo ou um lembrete.</p>{% endif %}
+      {% if not fm.quando %}<p class="muted small">Para agendar a primeira execução da série, defina um lembrete.</p>{% endif %}
       <button class="btn">Salvar repetição</button>
     </form>
     </div>

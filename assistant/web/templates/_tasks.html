@@ -10,12 +10,20 @@
 {% endmacro %}
 
 {% macro quick_add() %}
+{% set selected_day = request.query_params.get('dia') %}
 <form class="quick-add" method="post" action="/tarefas/nova" data-quick-add>
   <input type="hidden" name="volta" value="{{ request.url.path }}">
-  <input type="text" name="titulo" maxlength="500" required autocomplete="off" enterkeyhint="done"
-         placeholder="Adicionar tarefa para hoje" aria-label="Título da nova tarefa"
+  {% if selected_day %}
+  <label for="quick-title">Planejar em {{ selected_day }}</label>
+  <input type="hidden" name="dia" value="{{ selected_day }}">
+  {% endif %}
+  <input type="text" name="titulo" id="quick-title" maxlength="500" required autocomplete="off" enterkeyhint="done"
+         placeholder="{{ 'Adicionar tarefa' if selected_day else 'Adicionar tarefa para hoje' }}" aria-label="Título da nova tarefa"
          {% if request.query_params.get('nova') %}autofocus{% endif %}>
   <button class="btn quick-add-go" type="submit" aria-label="Adicionar">{{ icon('plus') }}</button>
+  {% if request.url.path == '/tarefas/prazos' and not selected_day %}
+  <button class="btn small" type="submit" name="sem_dia" value="1">Sem dia</button>
+  {% endif %}
 </form>
 <ul class="add-failed" data-add-failed aria-live="polite"></ul>
 {% endmacro %}
@@ -42,10 +50,15 @@
 <span class="cat cat-{{ category }}" aria-hidden="true">{{ icon(category_icons.get(category, 'cat-minus')) }}</span>
 {%- endmacro %}
 
+{% macro context_badge(t, label) -%}
+{% set color = where_color_of(request, t) %}
+<span class="place{% if label == 'Inbox' %} inbox{% endif %}"{% if color %} style="--place-color: {{ color }}"{% endif %}>{{ label }}</span>
+{%- endmacro %}
+
 {% macro pill(badge) -%}
 <span class="pill {{ badge.tone }}"{% if badge.says %} title="{{ badge.says }}"{% endif %}>
   {%- if badge.icon %}{{ icon(badge.icon, 's') }}{% endif -%}
-  {{ badge.text }}{% if badge.more %}<span class="pill-more">{{ badge.more }}</span>{% endif %}
+  {{ badge.text }}
   {%- if badge.says %}<span class="sr-only"> ({{ badge.says }})</span>{% endif -%}
 </span>
 {%- endmacro %}
@@ -64,6 +77,7 @@
   {{ back_here() }}
   <input type="hidden" name="action" value="undo">
   <input type="hidden" name="ocorrencia" value="{{ occurrence_of(t) }}">
+  <input type="hidden" name="versao" value="{{ t.version }}">
   <button class="circle" type="submit" data-circle aria-label="Desfazer a conclusão: {{ t.title }} ({{ category }})" title="Desfazer a conclusão"><span class="cat cat-{{ t.category }} finished" aria-hidden="true">{{ icon('check') }}</span></button>
 </form>
 {% elif t.status == 'cancelada' %}
@@ -85,15 +99,19 @@
   {% endif %}
     <span class="task-title">{{ t.title }}</span>
     <span class="task-labels">
-      <span class="place">{{ where_of(request, t) }}</span>
+      {{ context_badge(t, where_of(request, t)) }}
       {% set repeats = describe_repeat(t) %}
       {% if repeats %}<span class="repeats" title="Repete: {{ repeats }}">{{ icon('repeat', 's', 'Repete: ' ~ repeats) }}</span>{% endif %}
       {% if kind == 'prazos' %}
-        {{ pill(plans_badge(t, today)) }}
+        {% for badge in plans_badges(t, today) %}{{ pill(badge) }}{% endfor %}
       {% elif kind == 'lembretes' %}
         <span class="pill plain">{{ icon('bell', 's') }}{{ reminder_label(t, today) }}</span>
-      {% elif kind != 'feita' %}
+      {% else %}
         {% set due = deadline_badge(t, today) %}{% if due %}{{ pill(due) }}{% endif %}
+        {% if can_replan(t, today) %}
+          {% set missed = late_plans(t, today)|first|default(none) %}
+          {% if missed %}<span class="pill red">{{ icon('clock', 's') }}Replanejar · {{ missed.day[8:10] }}/{{ missed.day[5:7] }}</span>{% endif %}
+        {% endif %}
       {% endif %}
       {% if t.status == 'aguardando' and kind != 'feita' %}<span class="pill gray">{{ icon('clock', 's') }}Aguardando</span>{% endif %}
       {% if t.invalid_fields %}<span class="pill red">{{ icon('triangle-alert', 's') }}Corrigir</span>{% endif %}

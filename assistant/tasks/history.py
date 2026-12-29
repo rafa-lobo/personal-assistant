@@ -22,6 +22,7 @@ ARROW = " → "
 NOTE = "; observação: "
 PREVIOUS_STATUS = "status anterior: "
 FINISHED_PLAN = "planejamento concluído: "
+CANCELLED_PLANS = "planejamentos cancelados: "
 
 # What a completion may change, and how the history calls it.
 LABELS = {
@@ -107,6 +108,7 @@ class Completion:
     previous: str | None = None  # None: written before the history said it
     changes: dict[str, tuple[str | None, str | None]] = field(default_factory=dict)
     plan_id: str | None = None
+    cancelled_plans: tuple[str, ...] = ()
 
 
 def completion_line(
@@ -116,6 +118,7 @@ def completion_line(
     ended: bool = False,
     changes: dict[str, tuple[str | None, str | None]] | None = None,
     plan_id: str | None = None,
+    cancelled_plans: tuple[str, ...] = (),
     note: str | None = None,
 ) -> str:
     parts = ["concluída (repetição encerrada)" if ended else "concluída"]
@@ -126,6 +129,8 @@ def completion_line(
         parts.append(f"{LABELS[name]}: {old or NONE}{ARROW}{new or NONE}")
     if plan_id:
         parts.append(FINISHED_PLAN + plan_id)
+    if cancelled_plans:
+        parts.append(CANCELLED_PLANS + ", ".join(cancelled_plans))
     text = "; ".join(parts)
     note = one_line(note)
     return f"{text}{NOTE}{note}" if note else text
@@ -148,6 +153,8 @@ def last_completion(body: str) -> Completion | None:
                 out.previous = part.removeprefix(PREVIOUS_STATUS)
             elif part.startswith(FINISHED_PLAN):
                 out.plan_id = part.removeprefix(FINISHED_PLAN)
+            elif part.startswith(CANCELLED_PLANS):
+                out.cancelled_plans = tuple(part.removeprefix(CANCELLED_PLANS).split(", "))
             else:
                 label, colon, values = part.partition(": ")
                 old, arrow, new = values.partition(ARROW)

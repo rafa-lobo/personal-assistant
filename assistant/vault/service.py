@@ -121,6 +121,7 @@ class Vault:
         summary: str = "",
         create: Callable[[], str] | None = None,
         finance: bool = False,
+        expected_version: str | None = None,
     ) -> FileMeta:
         """Read-modify-write with optimistic concurrency.
 
@@ -128,11 +129,13 @@ class Vault:
         so it must only change what the operation is about. `create` builds the
         initial text when the file does not exist. `finance` is only for the
         finance service: it opens the finance data and the properties of finance
-        notes (see `paths`).
+        notes (see `paths`). With `expected_version`, a stale edit is refused.
         """
         check_writable(path, self.runtime.config, finance=finance)
         with self._lock(path):
-            return self._update(path, transform, actor, action, summary, create, finance)
+            return self._update(
+                path, transform, actor, action, summary, create, finance, expected_version
+            )
 
     def _update(
         self,
@@ -143,6 +146,7 @@ class Vault:
         summary: str,
         create: Callable[[], str] | None,
         finance: bool,
+        expected_version: str | None,
     ) -> FileMeta:
         for attempt in range(2):
             try:
@@ -152,6 +156,8 @@ class Vault:
                 if create is None:
                     raise
                 text, version = create(), None
+            if expected_version is not None and version != expected_version:
+                raise VersionConflict(f"o arquivo mudou: {path}")
             new_text = transform(text)
             if version is not None and new_text == text:
                 return meta

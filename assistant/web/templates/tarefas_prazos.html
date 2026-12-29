@@ -11,7 +11,12 @@
   <div id="task-board" data-today="{{ tasks_today.isoformat() }}" data-tz="{{ tz_name }}">
     {% for day, items in groups %}
     <section data-group="{{ day.isoformat() if day else 'sem-prazo' }}">
-      <h3 class="task-group{% if day and day < tasks_today %} late{% endif %}">{{ deadline_heading(day, tasks_today) }} <small>{{ items|length }}</small></h3>
+      <h3 class="task-group{% if day and day < tasks_today %} late{% endif %}">
+        {{ deadline_heading(day, tasks_today) }} <small>{{ items|length }}</small>
+        {% if day and day >= tasks_today %}
+        <a class="icon-btn" href="/tarefas/nova?dia={{ day.isoformat() }}" aria-label="Planejar nova tarefa em {{ day.strftime('%d/%m/%Y') }}">{{ icon('plus', 's') }}</a>
+        {% endif %}
+      </h3>
       <ul class="task-list">
         {% for t in items %}
         {% call task_row(t, tasks_today, 'prazos') %}

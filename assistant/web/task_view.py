@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..tasks import board
-from ..tasks.model import WAITING
+from ..tasks.model import RECURRING, WAITING
 from ..tasks.planning import PLANS
 from ..tasks.service import parse_link
 from ..vault.config import VaultConfig
@@ -26,7 +26,6 @@ _ISO_DAY = re.compile(r"\b(\d{4})-(\d\d)-(\d\d)\b")
 class Badge:
     text: str
     tone: str  # red | orange | yellow | blue | gray | plain
-    more: str = ""  # left out where space is short
     icon: str = ""
     says: str = ""  # what the color and the icon mean, in words
 
@@ -48,7 +47,7 @@ def dated(day: dt.date, today: dt.date) -> str:
 
 
 def deadline_badge(task: dict[str, Any], today: dt.date) -> Badge | None:
-    if not task["deadline"] or not board.is_active(task):
+    if not task["deadline"] or task["mode"] == RECURRING:
         return None
     day = dt.date.fromisoformat(task["deadline"])
     left = (day - today).days
@@ -58,7 +57,7 @@ def deadline_badge(task: dict[str, Any], today: dt.date) -> Badge | None:
         return Badge("Vence amanhã", "yellow")
     if left < 0:
         return Badge(f"Venceu há {days_count(-left)}", "red")
-    return Badge(f"Até {dated(day, today)}", "plain", more=f" - em {days_count(left)}")
+    return Badge(f"Até {dated(day, today)} · em {days_count(left)}", "plain")
 
 
 def plan_day_name(day: dt.date, today: dt.date) -> str:
@@ -70,23 +69,26 @@ def plan_day_name(day: dt.date, today: dt.date) -> str:
     return capital(dated(day, today))
 
 
-def plans_badge(task: dict[str, Any], today: dt.date) -> Badge:
+def plans_badges(task: dict[str, Any], today: dt.date) -> list[Badge]:
     if PLANS in board.invalid(task):
-        return Badge("Planejamento inválido", "red", icon="triangle-alert")
+        return [Badge("Planejamento inválido", "red", icon="triangle-alert")]
     days = [dt.date.fromisoformat(plan["day"]) for plan in board.planned(task)]
     if not days:
-        return Badge("Não planejada", "gray")
-    text = plan_day_name(days[0], today)
-    if len(days) == 2:
-        text += f" / {plan_day_name(days[1], today)}"
-    elif len(days) > 2:
-        text += " / Mais dias"
-    every = "planejada para " + ", ".join(dated(day, today) for day in days)
-    if task["deadline"] and days[0].isoformat() > task["deadline"]:
-        return Badge(text, "orange", icon="triangle-alert", says=f"{every}, depois do prazo")
-    if days[0] < today:
-        return Badge(text, "red", icon="clock", says=f"{every}, atrasada")
-    return Badge(text, "blue", says=every)
+        return [Badge("Sem dia", "gray")]
+    deadline = task["deadline"]
+    upcoming = next((day for day in days if day >= today), None)
+    badges = []
+    if deadline and upcoming and upcoming.isoformat() > deadline:
+        badges.append(Badge("Planejada após o prazo", "orange", icon="triangle-alert"))
+    for day in days:
+        text = plan_day_name(day, today)
+        if deadline and day.isoformat() > deadline:
+            badges.append(Badge(f"{text} · após o prazo", "orange", icon="triangle-alert"))
+        elif day < today:
+            badges.append(Badge(text, "red", icon="clock", says=f"{dated(day, today)}, atrasado"))
+        else:
+            badges.append(Badge(text, "blue", says=dated(day, today)))
+    return badges
 
 
 def deadline_heading(day: dt.date | None, today: dt.date) -> str:
@@ -126,6 +128,27 @@ def where_label(task: dict[str, Any], config: VaultConfig) -> str:
             if slash and below:
                 return name
     return "Inbox"
+
+
+def where_color(task: dict[str, Any], db) -> str | None:
+    """Read an explicitly linked context's color from its indexed note."""
+    for key in ("project", "area"):
+        if link := parse_link(task.get(key)):
+            path = link[0]
+            row = db.query_one(
+                "SELECT coalesce(json_extract(frontmatter, '$.cor'),"
+                " json_extract(frontmatter, '$.color')) AS color FROM files WHERE path = ?",
+                (path if path.endswith(".md") else f"{path}.md",),
+            )
+            color = row["color"] if row else None
+            return (
+                color
+                if isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color)
+                else None
+            )
+        if task.get(key):
+            break
+    return None
 
 
 def day_choices(today: dt.date) -> list[tuple[str, str, str]]:

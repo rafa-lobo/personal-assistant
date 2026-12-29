@@ -52,7 +52,7 @@ def test_the_course_example_over_http(logged_client, clock, vault_dir):
     assert ref not in ids(tool("list_tasks", filter="reminders"))
 
     wednesday = today["planned"][1]["id"]
-    tool("move_task_plan", task=ref, plan=TUE, day=WED, reason="sem tempo")
+    tool("move_task_plan", task=ref, plan=today["planned"][0]["id"], day=WED, reason="sem tempo")
     got = tool("get_task", task=ref)
     assert got["planned"] == [{"id": wednesday, "day": WED}]
     assert "motivo: sem tempo" in got["history"][-1]
@@ -60,10 +60,10 @@ def test_the_course_example_over_http(logged_client, clock, vault_dir):
 
     clock.set(2027, 1, 6, 19, 0)
     assert ref in ids(tool("list_tasks"))
-    tool("complete_task", task=ref, occurrence=got["occurrence"])
+    finished = tool("complete_task", task=ref, occurrence=got["occurrence"])
     assert ids(tool("list_tasks", filter="finished_today")) == [ref]
     assert tool("get_task", task=ref)["can_undo"]
-    tool("undo_task_completion", task=ref)
+    tool("undo_task_completion", task=ref, version=finished["version"])
     assert ref in ids(tool("list_tasks"))
 
     fm = to_jsonable(Document.parse((vault_dir / made["path"]).read_text()).data())
@@ -96,7 +96,7 @@ def test_every_planning_tool(tools):
     plans = tools.get_task(ref)["planned"]
     assert [p["day"] for p in plans] == [TUE, THU, FRI]
     tools.move_task_plan(ref, plans[1]["id"], WED, actor=ACTOR)
-    tools.cancel_task_plan(ref, FRI, "folga", actor=ACTOR)
+    tools.cancel_task_plan(ref, plans[2]["id"], "folga", actor=ACTOR)
     assert [p["day"] for p in tools.get_task(ref)["planned"]] == [TUE, WED]
     tools.cancel_task(ref, actor=ACTOR)
     assert tools.get_task(ref)["planned"] == []
@@ -105,11 +105,11 @@ def test_every_planning_tool(tools):
 
 
 def test_replanning_a_late_task(tools):
-    ref = tools.create_task(title="Atrasada", due="2027-01-04", actor=ACTOR)["id"]
+    ref = tools.create_task(title="Atrasada", due="2027-01-04", planned_days=[], actor=ACTOR)["id"]
     assert ref in ids(tools.list_tasks("overdue"))
     assert tools.get_task(ref)["can_replan"]
     tools.replan_task(ref, WED, actor=ACTOR)
-    assert ref not in ids(tools.list_tasks("overdue"))
+    assert tools.get_task(ref)["planned"][0]["day"] == WED
     assert tools.get_task(ref)["deadline"] == "2027-01-04"
 
 
@@ -119,7 +119,7 @@ def test_still_waiting_has_a_tool(tools):
 
 
 def test_a_reminder_call_stays_a_pure_reminder(tools):
-    made = tools.create_task(title="Ligar", when=f"{TUE} 15:00", actor=ACTOR)["id"]
+    made = tools.create_task(title="Ligar", when=f"{TUE} 15:00", planned_days=[], actor=ACTOR)["id"]
     got = tools.get_task(made)
     assert got["planned"] == [] and got["deadline"] is None
     assert made in ids(tools.list_tasks("reminders"))
@@ -140,12 +140,13 @@ def test_every_filter_answers_and_pages_go_on(tools):
     assert len(seen) == len(set(seen)) == page["total"]
 
 
-def test_status_counts_the_three_kinds_apart(tools):
-    tools.create_task(title="Hoje", planned_days=[TUE], actor=ACTOR)
-    tools.create_task(title="Venceu", due="2027-01-04", actor=ACTOR)
-    counts = tools.status()["task_counts"]
-    assert (counts["today"], counts["overdue"], counts["waiting"]) == (1, 1, 1)
-    assert counts["reminders"] == 5  # the example's reminders and follow-up
+def test_title_only_and_explicit_no_day_are_distinct(tools):
+    today = tools.create_task(title="Hoje", actor=ACTOR)["id"]
+    someday = tools.create_task(title="Sem dia", planned_days=[], actor=ACTOR)["id"]
+    assert tools.get_task(today)["planned"][0]["day"] == TUE
+    assert tools.get_task(someday)["fields"]["planejamentos"] == []
+    assert today in ids(tools.list_tasks("today")) and someday not in ids(tools.list_tasks("today"))
+    assert today not in ids(tools.list_tasks("reminders"))
 
 
 @pytest.mark.parametrize(
@@ -202,6 +203,6 @@ def test_note_tools_may_edit_the_text_of_a_task_already_wrong(tools, services, v
 
 
 def test_instructions_explain_the_dates_and_what_to_do_when_in_doubt(vault_dir):
-    for word in ("prazo", "planejamentos", "quando", "planned_days=[today]", "ask the user"):
+    for word in ("prazo", "planejamentos", "quando", "planned_days=[]", "ask the user"):
         assert word in DEFAULT_INSTRUCTIONS
     assert "ask me right away" in (vault_dir / "_sistema/instrucoes-ia.md").read_text()

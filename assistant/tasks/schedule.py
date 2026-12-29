@@ -97,13 +97,8 @@ def routine_due(task: Task, cfg: VaultConfig, day: dt.date) -> dt.datetime | Non
     return at_time(day, remind_time(task, cfg))
 
 
-def next_occurrence(
-    task: Task, today: dt.date, finishing: dt.date | None = None
-) -> dt.date | dt.datetime | None:
-    """New `quando` after completing a recurring task today. None = rule exhausted.
-
-    `finishing` is the rule's day of the occurrence being finished (default: `quando`).
-    """
+def next_occurrence(task: Task, today: dt.date) -> dt.date | dt.datetime | None:
+    """New `quando` after completing a recurring task today. None = rule exhausted."""
     keep_time = task.when.time() if isinstance(task.when, dt.datetime) else None
     if task.interval is not None:
         if task.interval.is_subday:
@@ -115,10 +110,7 @@ def next_occurrence(
         start = task.when if task.when is not None else today
         dtstart = start if isinstance(start, dt.datetime) else dt.datetime.combine(start, dt.time())
         rule = parse_rrule(task.repeat, dtstart)
-        if finishing is None and task.when is not None:
-            finishing = as_date(task.when)
-        after = max(today, finishing) if finishing else today  # finished early: past that one
-        nxt = rule.after(dt.datetime.combine(after, dt.time.max))
+        nxt = rule.after(dt.datetime.combine(today, dt.time.max))
         if nxt is None:
             return None
         return nxt if keep_time else nxt.date()

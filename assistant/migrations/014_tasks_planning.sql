@@ -7,7 +7,7 @@ ALTER TABLE tasks ADD COLUMN invalid_fields TEXT;  -- planning fields that can't
 
 CREATE TABLE task_plans (
     path TEXT NOT NULL,
-    id TEXT,                 -- NULL until the app writes one
+    id TEXT,                 -- stable within the task
     day TEXT NOT NULL,       -- AAAA-MM-DD
     status TEXT NOT NULL     -- planejado | concluido | cancelado | trabalhado
 );

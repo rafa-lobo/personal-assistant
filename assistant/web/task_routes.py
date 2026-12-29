@@ -22,7 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from ..auth.microsoft import safe_next
 from ..storage.base import StorageError, VersionConflict
 from ..tasks import board
-from ..tasks.planning import CATEGORIES
+from ..tasks.planning import CATEGORIES, parse_day
 from ..tasks.service import TaskError, TaskService
 from ..tasks.transitions import row_token
 from .assets import STATIC, static_version
@@ -46,9 +46,10 @@ from .task_view import (
     deadline_badge,
     deadline_heading,
     plan_day_name,
-    plans_badge,
+    plans_badges,
     readable_history,
     reminder_label,
+    where_color,
     where_label,
 )
 
@@ -104,14 +105,16 @@ templates.env.globals.update(
     describe_repeat=describe_repeat,
     deadline_badge=deadline_badge,
     deadline_heading=deadline_heading,
-    plans_badge=plans_badge,
+    plans_badges=plans_badges,
     plan_day_name=plan_day_name,
     reminder_label=reminder_label,
     readable_history=readable_history,
     occurrence_of=row_token,
     can_replan=board.can_replan,
+    late_plans=board.late_plans,
     category_labels=CATEGORIES,
     where_of=lambda request, task: where_label(task, request.app.state.services.runtime.config),
+    where_color_of=lambda request, task: where_color(task, request.app.state.db),
 )
 
 
@@ -237,10 +240,13 @@ def other_tasks_page(request: Request, f: str = "aguardando"):
 
 
 @router.get("/tarefas/nova")
-def new_task_page(request: Request):
+def new_task_page(request: Request, dia: str | None = None):
     """Where "+" leads without script: the quick add, focused."""
     page_user(request)
-    return RedirectResponse("/tarefas?nova=1", status_code=303)
+    query = {"nova": "1"}
+    if dia is not None:
+        query["dia"] = dia
+    return RedirectResponse(f"/tarefas?{urlencode(query)}", status_code=303)
 
 
 def _back(request: Request, form, fallback: str, **said: str) -> RedirectResponse:
@@ -268,14 +274,38 @@ async def quick_add(request: Request):
     svc = _svc(request)
 
     def create():
-        today = svc.now().date()
-        return svc.create(str(form.get("titulo") or ""), actor="app", planned_days=[today])
+        title = str(form.get("titulo") or "")
+        if form.get("recorrente"):
+            repeat = str(form.get("repetir") or "").strip()
+            interval = str(form.get("intervalo_apos_conclusao") or "").strip()
+            if not (repeat or interval):
+                raise TaskError("informe uma regra de repetição ou um intervalo após concluir")
+            when = f"{form.get('quando') or ''} {form.get('hora') or ''}".strip()
+            result = svc.create(
+                title,
+                actor="app",
+                when=when or None,
+                repeat=repeat or None,
+                interval_after_done=interval or None,
+            )
+            return result, "Tarefa recorrente criada"
+        raw_day = str(form.get("dia") or "")
+        if form.get("sem_dia"):
+            planned, message = [], "Tarefa criada sem dia"
+        elif raw_day:
+            try:
+                day = parse_day(raw_day, "dia do planejamento")
+            except ValueError as exc:
+                raise TaskError(str(exc)) from None
+            planned, message = [day], f"Tarefa criada para {day:%d/%m/%Y}"
+        else:
+            planned, message = None, "Tarefa criada para hoje"
+        return svc.create(title, actor="app", planned_days=planned), message
 
     try:
-        made = await run_in_threadpool(create)
+        made, message = await run_in_threadpool(create)
     except WRITE_ERRORS as exc:
         return _refused(request, form, "/tarefas", exc)
-    message = "Tarefa criada para hoje"
     if request.headers.get(FROM_SCRIPT):
         return JSONResponse({"ok": True, "message": message, "id": made.task_id})
     return _back(request, form, "/tarefas", msg=message)
@@ -300,6 +330,7 @@ def _panel_context(request: Request, task_id: str) -> dict[str, Any]:
         **found,
         "t": found["task"],
         "replannable": found["can_replan"],
+        "late_plan": next(iter(board.late_plans(found["task"], today)), None),
         "fm": fm,
         "form": form,
         "places": places,
@@ -388,7 +419,7 @@ def _edit_section(svc: TaskService, task_id: str, action: str, form):
             rrule=text("rrule"),
         )
         if now.repeticao == "mensal_dia" and not now.dia_mes:
-            first = str(fm.get("prazo") or fm.get("quando") or "")
+            first = str(fm.get("quando") or "")
             if len(first) >= 10 and first[8:10].isdigit():
                 now.dia_mes = str(int(first[8:10]))
     fields, new_description = now.changes(fm, description)
@@ -424,12 +455,14 @@ def _act(svc: TaskService, task_id: str, action: str, form):
             raise TaskError("atualize a página antes de concluir")
         return svc.complete(task_id, value("note") or None, token=token, **known)
     if action == "undo":
-        return svc.undo_completion(task_id, token=token, **known)
+        return svc.undo_completion(task_id, token=token, version=value("versao") or None, **known)
     if action == "plan":
         return svc.plan(task_id, [day], **known)
     if action == "move":
         return svc.move_plan(task_id, value("plano"), day, value("motivo"), **known)
     if action == "replan":
+        if plan := value("plano"):
+            return svc.move_plan(task_id, plan, day, value("motivo"), **known)
         return svc.replan(task_id, day, value("motivo"), **known)
     if action == "cancel_plan":
         return svc.cancel_plan(task_id, value("plano"), value("motivo"), **known)
@@ -471,6 +504,7 @@ async def task_action(request: Request, task_id: str):
                 out["undo"] = {
                     "url": f"/t/{quote(task_id, safe='')}/acao",
                     "ocorrencia": row_token(row[0]),
+                    "versao": result.version,
                 }
         return out
 

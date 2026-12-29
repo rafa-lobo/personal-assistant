@@ -232,7 +232,8 @@ def test_transitions(services, vault_dir):
         "aguardando; cobrar em 5 dias (e-mail enviado)",
         "ainda esperando; contagem reiniciada",
         "retomada",
-        "concluída; status anterior: aberta; observação: pago no app",
+        f"concluída; status anterior: aberta; última conclusão: nenhum → {today}; "
+        "observação: pago no app",
     ]
     r2 = svc.create("Outra", actor="t")
     svc.cancel(r2.task_id, "não precisa mais", actor="t")

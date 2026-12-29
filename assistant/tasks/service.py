@@ -50,7 +50,7 @@ from .model import (
     preceding,
     yaml_when,
 )
-from .planning import DEFAULT_CATEGORY, PLAN_DONE, PLANNED, PLANNING_FIELDS, PLANS
+from .planning import DEFAULT_CATEGORY, PLANNED, PLANNING_FIELDS, PLANS
 from .schedule import (
     follow_up,
     occurrence_key,
@@ -94,6 +94,8 @@ class ActionResult:
     task_id: str | None
     path: str
     message: str
+    version: str | None = None
+    plans: list[dict[str, Any]] | None = None
 
 
 def _next_date(task: dict[str, Any]) -> tuple:
@@ -223,7 +225,9 @@ class TaskService:
     def rows(self, where: str = "1 = 1", params: tuple | dict = ()) -> list[dict[str, Any]]:
         """Indexed tasks, each with all its plans. No limit: the screens show every task."""
         found = self.db.query(
-            f"SELECT t.*, f.modified_at FROM tasks t JOIN files f ON f.path = t.path WHERE {where}",
+            "SELECT t.*, f.modified_at, f.version,"
+            " json_type(f.frontmatter, '$.planejamentos') IS NOT NULL AS has_planning"
+            f" FROM tasks t JOIN files f ON f.path = t.path WHERE {where}",
             params,
         )
         tasks = {r["path"]: {**dict(r), "plans": []} for r in found}
@@ -244,9 +248,9 @@ class TaskService:
     def today_board(self) -> board.Today:
         today = self.now().date()
         found = self.rows(
-            "t.form IS NULL AND (t.status IN ('aberta', 'aguardando') OR t.path IN"
-            " (SELECT path FROM task_plans WHERE day = :day AND status = :done))",
-            {"day": today.isoformat(), "done": PLAN_DONE},
+            "t.form IS NULL AND (t.status IN ('aberta', 'aguardando')"
+            " OR (t.status = 'feita' AND substr(t.last_done, 1, 10) = :day))",
+            {"day": today.isoformat()},
         )
         return board.today_board(found, today)
 
@@ -280,6 +284,7 @@ class TaskService:
         resolution: str | None = None,
         always_resolves: bool = False,
         expect: str | None = None,
+        version: str | None = None,
     ) -> ActionResult:
         """One read-modify-write of a task.
 
@@ -326,14 +331,21 @@ class TaskService:
             return new_text
 
         try:
-            self.vault.update_text(path, transform, actor=actor, action=action, summary=action)
+            meta = self.vault.update_text(
+                path,
+                transform,
+                actor=actor,
+                action=action,
+                summary=action,
+                expected_version=version,
+            )
         except NotFound:
             raise TaskError(f"arquivo da tarefa não encontrado: {path}") from None
         except InvalidPath as exc:
             raise TaskError(str(exc)) from None
         if resolution and row["id"] and done.get("resolves"):
             self.resolve_occurrences(row["id"], resolution)
-        return ActionResult(row["id"], path, done.get("message", "sem alterações"))
+        return ActionResult(row["id"], path, done.get("message", "sem alterações"), meta.version)
 
     def resolve_occurrences(self, task_id: str, resolution: str) -> None:
         self.db.execute(
@@ -375,11 +387,17 @@ class TaskService:
             expect=expect,
         )
 
-    def undo_completion(self, ref: str, *, actor: str, token: str | None = None) -> ActionResult:
+    def undo_completion(
+        self, ref: str, *, actor: str, token: str | None = None, version: str | None = None
+    ) -> ActionResult:
         def change(task: Task, doc: TaskDocument, now: dt.datetime) -> list[str]:
             return transitions.undo(task, doc, now.date(), token)
 
-        return self._edit(ref, actor, "undo_task_completion", change, resolution="alterada")
+        if version is None:
+            version = self.rows("t.path = ?", (self.resolve(ref)["path"],))[0]["version"]
+        return self._edit(
+            ref, actor, "undo_task_completion", change, resolution="alterada", version=version
+        )
 
     def can_undo(self, ref: str) -> bool:
         try:
@@ -397,7 +415,11 @@ class TaskService:
         def change(task: Task, doc: TaskDocument, now: dt.datetime) -> list[str]:
             return transitions.plan_days(task, doc, wanted, now.date())
 
-        return self._edit(ref, actor, "plan_task", change)
+        result = self._edit(ref, actor, "plan_task", change)
+        applied = {transitions.parse_plan_day(day).isoformat() for day in wanted}
+        row = self.rows("t.path = ?", (result.path,))[0]
+        result.plans = [p for p in board.planned(row) if p["day"] in applied]
+        return result
 
     def move_plan(
         self, ref: str, plan: str, day: Any, reason: str | None = None, *, actor: str
@@ -575,11 +597,15 @@ class TaskService:
             if history_start(description) >= 0:
                 raise TaskError(f"a descrição não pode ter uma linha '{HISTORY_HEADING}'")
 
-        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> str | None:
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> list[str] | None:
             changed = []
             was = to_jsonable(doc.data())
             for key, value in fields.items():
-                if value is None or value == "":
+                if key == "titulo" and isinstance(value, str):
+                    value = value.strip()
+                if key == "prazo" and value is None and key in was:
+                    edited = doc.set(key, None)
+                elif value is None or value == "":
                     edited = doc.delete(key)
                 else:
                     if key in DATE_FIELDS:
@@ -602,17 +628,14 @@ class TaskService:
                 changed.append("descrição")
             if not changed:
                 return None
+            history = []
             if fields and not task.is_routine:
                 after = self._validate(task.path, TaskDocument.parse(doc.render()))
-                dated = after.when is not None or after.deadline is not None
-                if after.active and after.recurring and not dated:
-                    had_dates = task.when is not None or task.deadline is not None
-                    if had_dates or not task.recurring:
-                        raise TaskError(
-                            "tarefa recorrente precisa de prazo ou lembrete (quando):"
-                            " defina um deles antes"
-                        )
-            return f"editada ({', '.join(changed)})"
+                if after.recurring and "prazo" in fields and after.deadline is not None:
+                    raise TaskError("o prazo é para tarefas únicas; use 'quando' para recorrências")
+                if after.recurring and not task.recurring:
+                    history = transitions.close_plans(task, doc, "tarefa virou recorrente")
+            return [*history, f"editada ({', '.join(changed)})"]
 
         return self._edit(ref, actor, "update_task", change, resolution="alterada")
 
@@ -670,7 +693,7 @@ class TaskService:
         planned_days: Any = None,
     ) -> ActionResult:
         """`when` reminds, `due` is the deadline, `planned_days` are days to work on it."""
-        title = one_line(title)
+        title = (title or "").strip()
         if not title:
             raise TaskError("informe o título da tarefa")
         if repeat and interval_after_done:
@@ -682,10 +705,12 @@ class TaskService:
         if isinstance(planned_days, str | dt.date):
             planned_days = [planned_days]
         today = self.now().date()
-        days = sorted({day_to_plan(day, today) for day in planned_days or []})
         recurring = bool(repeat or interval_after_done)
-        if recurring and days and not (when or due):
-            raise TaskError("tarefa recorrente planejada precisa de 'due' (prazo) ou 'when'")
+        if recurring and (planned_days or due):
+            raise TaskError("tarefas recorrentes usam 'when', sem prazo ou planejamentos")
+        if not recurring and planned_days is None and not when:
+            planned_days = [today]
+        days = sorted({day_to_plan(day, today) for day in planned_days or []})
         fm: dict[str, Any] = {
             "tipo": "tarefa",
             "id": self._unique_id(),
@@ -706,14 +731,12 @@ class TaskService:
             "criada_em": self.stamp(),
             "criada_por": actor,
         }
-        if recurring and not fm["quando"] and not fm["prazo"]:
-            fm["quando"] = today.isoformat()  # nothing else says which occurrence is the first
         fm = {k: v for k, v in fm.items() if v is not None}
         plans: list[dict[str, Any]] = []
         for day in days:
             plan_id = new_plan_id(fm["id"], str(plans))
             plans.append({"id": plan_id, "dia": day, "status": PLANNED})
-        if plans:
+        if not recurring:
             fm[PLANS] = to_jsonable(plans)
         task, errors = self.runtime.task_validator.validate("(nova)", fm)
         if not errors and (problem := schedule_error(task, self.runtime.config)):
@@ -732,6 +755,8 @@ class TaskService:
         doc = TaskDocument(has_frontmatter=True)
         for key in FIELD_ORDER:
             if key == PLANS:
+                if not recurring and not plans:
+                    doc.lines.append(f"{PLANS}: []")
                 for plan in plans:
                     doc.add_item(PLANS, plan, after=preceding(PLANS))
             elif key in fm:
@@ -757,7 +782,7 @@ class TaskService:
                     if len(taken) >= 20:
                         raise
                     taken.add(path)
-        return ActionResult(fm["id"], meta.path, "criada")
+        return ActionResult(fm["id"], meta.path, "criada", meta.version)
 
     def _unique_id(self) -> str:
         while True:
@@ -766,29 +791,19 @@ class TaskService:
                 return candidate
 
     def ensure_ids(self) -> int:
-        """Write the ids that tasks and plans lack (hand-made or copied files)."""
-        rows = self.db.query(
-            "SELECT path, id FROM tasks WHERE id IS NULL"
-            " OR path IN (SELECT path FROM task_plans WHERE id IS NULL)"
-        )
+        """Keep assigning task IDs to hand-made and copied notes as before."""
+        rows = self.db.query("SELECT path FROM tasks WHERE id IS NULL")
         for row in rows:
-            new = self._unique_id() if row["id"] is None else None
+            new = self._unique_id()
 
             def transform(text: str, new=new) -> str:
                 doc = TaskDocument.parse(text)
-                if new:
-                    doc.set("id", new, after=["tipo"])
-                    data = doc.data()
-                    if not data.get("criada_por"):
-                        doc.set("criada_por", "obsidian")
-                    if not data.get("criada_em"):
-                        doc.set("criada_em", self.stamp(), before=["criada_por"])
-                task, errors = self.runtime.task_validator.validate("", to_jsonable(doc.data()))
-                if task and not errors and task.id and PLANS not in task.field_errors:
-                    for index, plan in enumerate(task.plans):
-                        if plan.id is None:
-                            plan_id = new_plan_id(task.id, doc.render())
-                            doc.set_item(PLANS, index, "id", plan_id)
+                doc.set("id", new, after=["tipo"])
+                data = doc.data()
+                if not data.get("criada_por"):
+                    doc.set("criada_por", "obsidian")
+                if not data.get("criada_em"):
+                    doc.set("criada_em", self.stamp(), before=["criada_por"])
                 return doc.render()
 
             try:
@@ -797,7 +812,7 @@ class TaskService:
                     transform,
                     actor="app",
                     action="assign_id",
-                    summary=new or "planejamentos",
+                    summary=new,
                 )
             except NotFound:
                 continue

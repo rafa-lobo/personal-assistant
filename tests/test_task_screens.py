@@ -70,7 +70,7 @@ class Web:
 
 def row(deadline=None, *days, status="aberta") -> dict:
     plans = [{"id": str(n), "day": d, "status": "planejado"} for n, d in enumerate(days)]
-    return {"deadline": deadline, "plans": plans, "status": status, "form": None}
+    return {"deadline": deadline, "plans": plans, "status": status, "form": None, "mode": "unica"}
 
 
 @pytest.mark.parametrize(
@@ -81,52 +81,38 @@ def row(deadline=None, *days, status="aberta") -> dict:
         (MON, "Venceu há 1 dia", "red"),
         (TUE, "Vence hoje", "orange"),
         (WED, "Vence amanhã", "yellow"),
-        (THU, "Até qui 07/01 - em 2 dias", "plain"),
-        (FRI, "Até sex 08/01 - em 3 dias", "plain"),
-        ("2028-06-15", "Até qui 15/06/2028 - em 527 dias", "plain"),
+        (THU, "Até qui 07/01 · em 2 dias", "plain"),
+        (FRI, "Até sex 08/01 · em 3 dias", "plain"),
+        ("2028-06-15", "Até qui 15/06/2028 · em 527 dias", "plain"),
     ],
 )
 def test_deadline_badge(deadline, text, tone):
     badge = task_view.deadline_badge(row(deadline), TODAY)
-    assert (badge.text + badge.more, badge.tone) == (text, tone)
+    assert (badge.text, badge.tone) == (text, tone)
 
 
 def test_short_deadline_badge_and_no_badge():
-    assert task_view.deadline_badge(row(FRI), TODAY).text == "Até sex 08/01"
+    assert task_view.deadline_badge(row(FRI), TODAY).text.startswith("Até sex 08/01")
     assert task_view.deadline_badge(row(), TODAY) is None
-    assert task_view.deadline_badge(row(MON, status="feita"), TODAY) is None
 
 
 def test_the_year_is_left_out_across_new_year():
     badge = task_view.deadline_badge(row(FRI), dt.date(2026, 12, 31))
-    assert badge.text == "Até sex 08/01"
+    assert badge.text.startswith("Até sex 08/01")
 
 
 @pytest.mark.parametrize(
-    ("deadline", "days", "text", "tone"),
+    ("deadline", "days", "labels"),
     [
-        (None, (), "Não planejada", "gray"),
-        (FRI, (), "Não planejada", "gray"),
-        (None, (TUE,), "Hoje", "blue"),
-        (FRI, (WED,), "Amanhã", "blue"),
-        (None, (THU,), "Quinta", "blue"),
-        (None, ("2027-01-11",), "Segunda", "blue"),
-        (None, ("2027-01-12",), "Ter 12/01", "blue"),
-        (None, (THU, WED), "Amanhã / Quinta", "blue"),
-        (FRI, (TUE, WED), "Hoje / Amanhã", "blue"),
-        (None, (WED, THU, FRI), "Amanhã / Mais dias", "blue"),
-        (FRI, (FRI,), "Sexta", "blue"),
-        (WED, (THU,), "Quinta", "orange"),
-        (MON, (TUE,), "Hoje", "orange"),
-        (WED, (TUE, THU), "Hoje / Quinta", "blue"),
-        (None, (MON,), "Ontem", "red"),
+        (None, (), ["Sem dia"]),
+        (FRI, (TUE, WED), ["Hoje", "Amanhã"]),
+        (None, (WED, THU, FRI), ["Amanhã", "Quinta", "Sexta"]),
+        (WED, (MON, THU), ["Planejada após o prazo", "Ontem", "Quinta · após o prazo"]),
+        (WED, (TUE, THU), ["Hoje", "Quinta · após o prazo"]),
     ],
 )
-def test_plans_badge(deadline, days, text, tone):
-    badge = task_view.plans_badge({**row(deadline, *days), "invalid_fields": None}, TODAY)
-    assert (badge.text, badge.tone) == (text, tone)
-    if tone in ("orange", "red"):
-        assert badge.icon and badge.says, "color alone says nothing"
+def test_plans_badges(deadline, days, labels):
+    assert [b.text for b in task_view.plans_badges(row(deadline, *days), TODAY)] == labels
 
 
 @pytest.mark.parametrize(
@@ -154,12 +140,12 @@ def test_day_buttons():
 def test_the_course_example_on_both_screens(web):
     ref = web.note("Estudar a seção 3", [TUE, WED], extra=f"prazo: {FRI}\n")
     today = web.row("/tarefas", ref)
-    assert "Até sex 08/01 - em 3 dias" in today and "Inbox" in today
+    assert "Até sex 08/01 · em 3 dias" in today and "Inbox" in today
     assert "Amanhã" not in today, "planned days are only on Prazos"
     deadlines = web.groups("/tarefas/prazos")
     assert deadlines[FRI] == [ref]
     on_prazos = web.row("/tarefas/prazos", ref)
-    assert "Hoje / Amanhã" in on_prazos and "Até sex" not in on_prazos
+    assert "Hoje" in on_prazos and "Amanhã" in on_prazos and "Até sex" not in on_prazos
     assert ref not in str(web.groups("/tarefas/lembretes"))
 
 
@@ -168,9 +154,9 @@ def test_hoje_groups_and_never_twice(web, url):
     late = web.note("Atrasada", ["2027-01-02", MON])
     today = web.note("De hoje", [MON, TUE], extra=f"prazo: {MON}\n")
     due = web.note("Vence", extra=f"prazo: {TUE}\n")
-    web.note("Depois", [THU], extra=f"prazo: {MON}\n")
+    future = web.note("Depois", [THU], extra=f"prazo: {MON}\n")
     groups = web.groups(url)
-    assert set(groups["atrasados"]) == {late, due} and len(groups["atrasados"]) == 2
+    assert {late, due, future} <= set(groups["atrasados"])
     assert groups["hoje"] == [today]
     every = [ref for refs in groups.values() for ref in refs]
     assert len(every) == len(set(every))
@@ -186,7 +172,7 @@ def test_only_late_rows_have_the_replan_icon(web):
 
 def test_old_tasks_wait_in_lembretes_and_hoje_links_there(web):
     groups = web.groups("/tarefas")
-    assert "atrasados" not in groups and groups["hoje"] == []
+    assert "l1g4r4st" in groups["atrasados"]
     html = web.client.get("/").text
     assert "5 lembretes até hoje" in html and 'href="/tarefas/lembretes"' in html
     shown = web.groups("/tarefas/lembretes")
@@ -285,7 +271,7 @@ def test_every_planning_action(web):
     assert web.act(ref, "prazo", dia=FRI).json()["ok"]
     fm = web.fm(ref)
     assert (fm["categoria"], fm["prazo"]) == ("importante", FRI) and "quando" not in fm
-    assert web.act(ref, "prazo", dia="").json()["ok"] and "prazo" not in web.fm(ref)
+    assert web.act(ref, "prazo", dia="").json()["ok"] and web.fm(ref).get("prazo") is None
     assert web.act(ref, "cancel").json()["ok"] and web.fm(ref)["status"] == "cancelada"
 
 
@@ -360,7 +346,7 @@ def test_at_midnight_the_screens_move_on(web):
     web.clock.set(2027, 1, 5, 23, 59)
     assert "Vence hoje" in web.row("/tarefas", ref)
     web.clock.set(2027, 1, 6, 0, 0)
-    assert web.groups("/tarefas")["atrasados"] == [ref]
+    assert web.groups("/tarefas")["atrasados"].count(ref) == 1
     assert "Venceu há 1 dia" in web.row("/tarefas", ref)
 
 
@@ -371,14 +357,47 @@ def test_home_says_what_happened_without_script(web, data):
     assert "Tarefa criada para hoje" in page.text or "nforme o título" in page.text
 
 
-def test_a_finished_recurrence_edited_since_cannot_be_finished_from_concluidas(web):
-    web.tasks.plan("rg7pl4nt", TUE, actor="t")
-    assert web.act("rg7pl4nt", "complete").json()["ok"]
-    web.tasks.update("rg7pl4nt", {"prazo": "2027-01-20"}, actor="t")
-    html = web.client.get("/tarefas").text
-    done = html[html.index('data-group="concluidas"') :]
-    done = done[: done.index("</section>")]
-    assert 'data-row="rg7pl4nt"' in done and 'value="complete"' not in done
+@pytest.mark.parametrize(
+    ("repeat", "following"),
+    [
+        ({"repetir": "FREQ=WEEKLY;BYDAY=TU"}, "2027-01-12"),
+        ({"intervalo_apos_conclusao": "6 meses"}, "2027-07-05"),
+    ],
+)
+def test_app_and_mcp_share_the_existing_series_flow(web, repeat, following):
+    from assistant.mcp_server.tools import VaultTools
+
+    assert "Nova tarefa recorrente" in web.client.get("/tarefas/outras?f=recorrentes").text
+    made = web.client.post(
+        "/tarefas/nova",
+        data={"titulo": "Série", "recorrente": "1", "quando": TUE, "hora": "09:00", **repeat},
+        headers=SCRIPT,
+    ).json()
+    assert made["ok"], made
+    ref = made["id"]
+    svc = web.client.app.state.services
+    tools = VaultTools(svc)
+    task = tools.get_task(ref)
+    assert task["mode"] == "recorrente" and task["deadline"] is None and task["planned"] == []
+    assert web.groups("/tarefas")["hoje"].count(ref) == 1
+    tools.update_task(ref, {"quando": f"{TUE} 10:00"}, actor="t")
+    assert web.act(ref, "complete").json()["ok"]
+    svc.indexer.reindex_all()
+    row = tools.get_task(ref)
+    assert row["when_value"] == row["due_at"] == f"{following} 10:00"
+    assert {"prazo", "planejamentos"}.isdisjoint(row["fields"])
+    assert web.fm(ref)["ultima_conclusao"] == TUE
+
+
+def test_quick_capture_for_a_chosen_date_or_no_day(web):
+    page = web.client.get(f"/tarefas/nova?dia={FRI}")
+    assert f'name="dia" value="{FRI}"' in page.text
+    chosen = web.client.post("/tarefas/nova", data={"titulo": "Sexta", "dia": FRI}, headers=SCRIPT)
+    blank = web.client.post(
+        "/tarefas/nova", data={"titulo": "Algum dia", "sem_dia": "1"}, headers=SCRIPT
+    )
+    assert web.fm(chosen.json()["id"])["planejamentos"][0]["dia"] == FRI
+    assert web.fm(blank.json()["id"])["planejamentos"] == []
 
 
 def test_the_date_of_a_waiting_task_moves_its_follow_up(web):

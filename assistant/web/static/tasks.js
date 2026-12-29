@@ -376,6 +376,7 @@
     const body = new FormData();
     body.set("action", "undo");
     body.set("ocorrencia", info.ocorrencia);
+    if (info.versao) body.set("versao", info.versao);
     const out = await post(info.url, body);
     say(out.message, { error: !out.ok });
     await Promise.all([refreshBoard(), refreshPanel()]);
@@ -405,7 +406,7 @@
 
   // ---- quick add ----------------------------------------------------------------
 
-  function addFailed(title, message) {
+  function addFailed(title, message, day, unscheduled) {
     const list = document.querySelector("[data-add-failed]");
     if (!list) return say(message, { error: true });
     const item = document.createElement("li");
@@ -417,7 +418,7 @@
     retry.textContent = "Tentar de novo";
     retry.addEventListener("click", () => {
       item.remove();
-      add(title);
+      add(title, day, unscheduled);
     });
     const drop = document.createElement("button");
     drop.type = "button";
@@ -428,14 +429,16 @@
     list.append(item);
   }
 
-  function add(title) {
+  function add(title, day, unscheduled) {
     // One after the other, so several typed in a row keep their order.
     addQueue = addQueue
       .then(async () => {
         const body = new FormData();
         body.set("titulo", title);
+        if (day) body.set("dia", day);
+        if (unscheduled) body.set("sem_dia", "1");
         const out = await post("/tarefas/nova", body);
-        if (!out.ok) return addFailed(title, out.message);
+        if (!out.ok) return addFailed(title, out.message, day, unscheduled);
         newest = out.id;
         await refreshBoard();
         say(out.message, {
@@ -445,7 +448,7 @@
           },
         });
       })
-      .catch(() => addFailed(title, "Tente de novo."));
+      .catch(() => addFailed(title, "Tente de novo.", day, unscheduled));
   }
 
   document.addEventListener("submit", (event) => {
@@ -456,7 +459,7 @@
       const title = input.value.trim();
       input.value = "";
       input.focus();
-      if (title) add(title);
+      if (title) add(title, form.elements.namedItem("dia")?.value, event.submitter?.name === "sem_dia");
     } else if (form.querySelector("[data-one-line]")) {
       event.preventDefault();
       saveTitle();

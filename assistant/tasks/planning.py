@@ -40,7 +40,7 @@ _PLAN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}")
 
 @dataclass(frozen=True)
 class Plan:
-    id: str | None  # None until the app writes one (a plan typed in Obsidian)
+    id: str
     day: dt.date
     status: str
 
@@ -107,13 +107,12 @@ def _read_plans(value: Any) -> tuple[tuple[Plan, ...], list[str]]:
             continue
         found: list[str] = []
         plan_id, day, status = item.get("id"), None, None
-        if plan_id is not None:
-            if not isinstance(plan_id, str) or not _PLAN_ID.fullmatch(plan_id):
-                found.append(f"{where}: id {plan_id!r} inválido (letras, números, '-', '_', '.')")
-            elif plan_id in ids:
-                found.append(f"{where}: id repetido ({plan_id})")
-            else:
-                ids.add(plan_id)
+        if not isinstance(plan_id, str) or not _PLAN_ID.fullmatch(plan_id):
+            found.append(f"{where}: id {plan_id!r} inválido (letras, números, '-', '_', '.')")
+        elif plan_id in ids:
+            found.append(f"{where}: id repetido ({plan_id})")
+        else:
+            ids.add(plan_id)
         try:
             day = parse_day(item.get("dia"), f"{where}, dia")
         except ValueError as exc:

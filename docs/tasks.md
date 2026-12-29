@@ -11,9 +11,10 @@ data, and what is still missing. Update it when the behavior changes.
 | When is it due? | `prazo` | Prazos (badges on Hoje) | no |
 | When should I be told? | `quando`, `lembrar`, `cobrar_em` | Lembretes | yes |
 
-One never stands in for another. An old task with only `quando` has no deadline: it is
-in *Prazos > Sem prazo* and in *Lembretes*. Hoje links to Lembretes while any is due by
-today. `tasks.due_at` in SQLite is the next reminder and nothing else.
+Plans and deadlines apply to one-off tasks. Existing notes without a planning list
+and recurring tasks keep their previous schedule in Hoje through `quando`. An old
+one-off with only `quando` has no deadline and also appears in *Prazos > Sem prazo*.
+`tasks.due_at` in SQLite stores the next reminder.
 
 ## Format
 
@@ -33,9 +34,11 @@ planejamentos:            # absent = not planned
 
 - Categories, in the order lists use: `prioritario`, `importante`, `desejavel`,
   `rotina_casa`, `obrigacao_pagamento`, `geral`. Within a category, older first.
-- Plan ids are unique in the task. Generated ones end in a random suffix: a merge deletes
-  a plan, so a sequence would give its id to another. A plan typed without an id gets one
-  on the next sync.
+- Plan IDs are required and unique within the task. Generated IDs never reuse an ID
+  removed by a merge. If a hand-edited plan lacks an ID, the index reports the problem
+  and leaves the file alone. Older task notes can still receive a missing task ID.
+- A new one-off explicitly captured without a day writes `planejamentos: []`. A note
+  with no planning property can still use the legacy schedule.
 - At most one `planejado` per day. Days must exist. Statuses must be known.
 - `tasks/planning.py` checks all this as well as the schema, since a vault's
   `_sistema/tipos/tarefa.json` replaces the bundled one and may be an older copy.
@@ -52,31 +55,33 @@ planejamentos:            # absent = not planned
 
 The first rule that fits decides, so a task shows once:
 
-1. Unreadable `prazo` or `planejamentos`: *Precisam de correção*.
-2. An active plan today: *Planejadas para hoje*, even if also late.
-3. A past active plan, or due by today with no active plan: *Atrasados*.
+1. Unreadable `prazo` or `planejamentos` on an active task: *Precisam de correção*.
+2. An active plan today, or a legacy execution scheduled for today: *Planejadas para hoje*.
+3. A past active plan on an open task, a legacy execution pending from a past day,
+   or a deadline due by today: *Para revisar*.
 4. An unreadable `categoria`: *Precisam de correção*.
-5. Finished, with today's plan done: *Concluídas*.
+5. A task completed today: *Concluídas*.
 
-A task overdue but replanned to a later day waits for that day, red on Prazos. Tasks
-`aguardando` take part like open ones. Check-in routines take part in neither screen.
-The home tab shows this same component.
+When a task has both today's plan and an older open plan, its single row also shows
+the oldest pending day. Prazos displays all active planning dates and flags any
+after the deadline. Waiting tasks keep their follow-up flow. The home tab shows the
+same task section alongside habits and finance.
 
 ## Actions
 
 | Action | Effect |
 |---|---|
-| Quick add | `geral`, planned for today, no deadline, no reminder |
+| Quick add | `geral`, planned for today or the selected day, with no deadline or reminder. Sem dia saves an empty list |
 | Também planejar | Adds a day. A day already planned is a no-op |
 | Mover | A free day keeps the plan's id. A planned day keeps its own plan and the moved one is removed |
-| Replanejar | The oldest late plan moves, the other late ones are cancelled. With none, adds a plan |
+| Replanejar | The oldest late plan moves. With no plan and a deadline due, adds a plan |
 | Cancelar planejamento | That plan becomes `cancelado` |
-| Concluir | Today's plan is `concluido`, else the latest late one. The other active ones are `cancelado` |
+| Concluir | Today's plan becomes `concluido` if it exists. The other active plans are `cancelado` |
 | Cancelar tarefa | `cancelada` and its active plans cancelled. Closed plans stay. The reason is optional |
-| Desfazer a conclusão | The previous status is back, with one active plan today. Other days don't return |
+| Desfazer a conclusão | Restores the previous status and the IDs and states of the plans closed by that completion |
 
-- Undo turns the plan that completion finished back to `planejado` when it is today's.
-  A past one becomes `cancelado` ("conclusão desfeita"): that day wasn't what finished it.
+- Undo checks the note's version. It preserves previously worked or voluntarily
+  cancelled days, and notifications already handled stay resolved.
 - Every change is a line in `## Histórico`. A completion's line holds what undo needs
   (`tasks/history.py`). Free text is one line and comes last, so it can't forge facts.
 - Actions on screen carry the occurrence they were shown for and notifications the one
@@ -91,21 +96,10 @@ The home tab shows this same component.
 
 ## Recurrence
 
-- Finishing early advances past the occurrence being finished.
-- In a rule of weekdays (`BYDAY`, daily or weekly) `prazo` lands on the chosen days. In
-  other rules it keeps its distance to the rule's day (on the 1st, due on the 5th).
-  Finished late, it goes to the next deadline still to come.
-- A monthly day from 29 to 31 is the last day of a shorter month. `BYMONTHDAY=31` is read
-  that way, and a plain `FREQ=MONTHLY` gets `BYMONTHDAY` written when first finished, so
-  that the 31st comes back after February. Other calendar apps read that rule as skipping
-  those months.
-- `quando` follows the rule. A task with a deadline and no reminder never gains one. A
-  recurring task needs one of the two.
-- An old recurring note with neither still gets `quando` when finished, as it always did.
-- `intervalo_apos_conclusao` counts from the completion.
-- `COUNT` is how many occurrences remain: each completion rewrites it one or more lower
-  (skipped occurrences count too). A rule with its own `DTSTART` is left alone.
-- Only the last completion can be undone, on the same day, before its dates are edited.
+Recurring tasks use the existing schedule. Their execution and reminders follow
+`quando`. Completing one updates `ultima_conclusao` and advances `quando` through
+the existing RRULE or interval-after-completion calculation. Progress, plans and
+deadlines for individual occurrences are outside this version.
 
 ## Migrating and rolling back
 
@@ -118,7 +112,7 @@ Each start re-indexes typed notes, because OneDrive only reports changed files.
   and keeps the new fields, but doesn't close plans when finishing. Tasks without
   `quando` are in its *Próximas* only.
 - **Roll forward again:** the start rebuilds the index. Plans left active on finished
-  tasks are never shown, and undoing cancels them.
+  tasks are excluded from the active views.
 
 ## MCP
 
@@ -149,11 +143,15 @@ http://localhost:8000/tarefas and choose "Entrar (modo desenvolvimento)". Then, 
 3. *Prazos* has it once, under the deadline, with "Hoje / Amanhã".
 4. *Mover* today to tomorrow: one plan is left, with tomorrow's id, and the history says so.
 5. *Também planejar* today, tap the circle: it is in *Concluídas*, tomorrow is cancelled.
-6. Tap the circle again: open, planned for today only.
+6. Tap the circle again: both original plan IDs and days are active again.
 7. In the task's note (`0. Inbox/Tarefas/` in the printed vault) change the `dia` of the
    active plan to yesterday, wait up to 35 seconds for the sync and reload the page:
-   *Atrasados* with *Replanejar*.
+   *Para revisar* or *Planejadas para hoje*, with *Replanejar*.
 8. *Lembretes* lists only tasks with `quando` or a follow-up.
+
+Run `uv run pytest` and `uv run ruff check .` from the repository root. With a
+Chromium browser available, `uv run --with playwright pytest tests/test_task_browser.py`
+checks the task screens at 390 px and on desktop in light and dark mode.
 
 Check on real devices, as automated tests can't:
 
@@ -167,11 +165,6 @@ Check on real devices, as automated tests can't:
 
 - Not built yet: partial progress (`trabalhado`), checklists, a weekly screen, new
   reminder features. Lembretes is a simple list.
-- **For later:** a monthly rule on an early day with the deadline at the end of the month
-  drifts. Repeating on the 1st and due on 31/01 is next due on 03/03, then 03/04: the
-  distance in days doesn't fit February, and the note doesn't store the intended due day.
-  A fix needs that day in the format. Until then, repeat on the due day itself (31 is the
-  last day of shorter months).
 - Changing a title or project doesn't move or rename the file, so links keep working.
 - The first 7 days are buttons. Other days use the device's date picker, which follows
   the device's language.

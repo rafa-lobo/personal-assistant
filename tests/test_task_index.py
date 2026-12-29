@@ -12,7 +12,6 @@ from assistant.app import Services
 from assistant.db import Database
 from assistant.reminders.engine import ReminderEngine
 from assistant.tasks import board
-from assistant.vault.frontmatter import Document
 
 from .test_onedrive_app import OWNER, FakeMsal, make_client, sign_in
 from .test_onedrive_app import drive as drive  # fixture
@@ -137,23 +136,14 @@ def test_a_restart_on_onedrive_fills_what_an_older_app_left(tmp_path, drive, mon
         assert not again.db.query_one("SELECT 1 FROM task_plans WHERE path = 'sumiu.md'")
 
 
-def test_a_plan_typed_without_an_id_gets_one_and_nothing_else_changes(services, vault_dir):
-    text = NOTE.replace("  - id: curso123-plano001\n    dia:", "  - dia:").replace(
-        "status: concluido", "status: concluido # ontem"
-    )
+@pytest.mark.parametrize("item", ["dia: 2027-01-05", "id: null\n    dia: 2027-01-05"])
+def test_reindex_reports_a_missing_plan_id_without_rewriting(services, vault_dir, item):
+    text = NOTE.replace("id: curso123-plano001\n    dia: 2027-01-05", item)
     path = write(vault_dir, text)
     services.sync_once()
-    after = (vault_dir / path).read_text()
-    new = Document.parse(after).data()["planejamentos"][0]["id"]
-    assert new.startswith("curso123-plano-")
-    assert after.replace(f"    id: {new}\n", "") == text
-
-
-@pytest.mark.parametrize("empty", ["id:", "id: null", "id: # depois"])
-def test_an_empty_plan_id_is_filled(services, vault_dir, empty):
-    path = write(vault_dir, NOTE.replace("id: curso123-plano001", empty))
-    services.sync_once()
-    assert Document.parse((vault_dir / path).read_text()).data()["planejamentos"][0]["id"]
+    assert (vault_dir / path).read_text() == text
+    row = services.tasks.resolve("curso123")
+    assert "planejamentos" in row["invalid_fields"]
 
 
 def test_a_copy_gets_its_own_task_id_and_keeps_its_plans(services, vault_dir):
@@ -221,8 +211,8 @@ NOW = TODAY.isoformat()
         ([], NOW, "late"),
         ([], YESTERDAY, "late"),
         ([], TOMORROW, None),
-        ([(TOMORROW, P)], YESTERDAY, None),
-        ([(TOMORROW, P)], NOW, None),
+        ([(TOMORROW, P)], YESTERDAY, "late"),
+        ([(TOMORROW, P)], NOW, "late"),
         ([(TOMORROW, P)], None, None),
         ([(NOW, X)], None, None),
         ([(NOW, X)], NOW, "late"),
@@ -233,21 +223,22 @@ NOW = TODAY.isoformat()
 )
 @pytest.mark.parametrize("status", ["aberta", "aguardando"])
 def test_where_a_task_shows_in_hoje(status, plans, deadline, group):
+    if status == "aguardando" and group == "late" and deadline is None:
+        group = None
     assert group_of(task("T", *plans, deadline=deadline, status=status)) == group
 
 
-def test_finished_shows_only_with_todays_plan_done():
-    assert group_of(task("T", (NOW, C), status="feita")) == "done"
-    assert group_of(task("T", (YESTERDAY, C), status="feita")) is None
-    assert group_of(task("T", (NOW, P), status="feita")) is None
+def test_finished_shows_on_the_day_it_was_completed():
+    assert group_of(task("T", status="feita", last_done=NOW)) == "done"
+    assert group_of(task("T", (NOW, P), status="feita", last_done=YESTERDAY)) is None
     assert group_of(task("T", (NOW, C), status="cancelada")) is None
 
 
-def test_a_recurrence_finished_today_shows_as_done():
-    done = {"mode": "recorrente", "last_done": NOW}
-    assert group_of(task("T", (NOW, C), **done)) == "done"
-    assert group_of(task("T", (NOW, C), (NOW, P), **done)) == "planned"
-    assert group_of(task("T", (NOW, C), mode="recorrente", last_done=YESTERDAY)) is None
+def test_a_recurrence_still_uses_the_legacy_date():
+    recurring = task("R", mode="recorrente", due_at=NOW + " 09:00")
+    assert group_of(recurring) == "planned"
+    assert board.deadline_board([recurring]) == []
+    assert group_of(task("Unscheduled", has_planning=True, due_at=NOW + " 09:00")) is None
 
 
 def test_wrong_by_hand_is_shown_apart():

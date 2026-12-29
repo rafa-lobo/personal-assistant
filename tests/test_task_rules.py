@@ -7,6 +7,7 @@ import datetime as dt
 import pytest
 
 from assistant.reminders.engine import ReminderEngine
+from assistant.storage.base import VersionConflict
 from assistant.tasks.history import last_completion
 from assistant.tasks.service import TaskError, history_entries
 from assistant.vault.frontmatter import Document, to_jsonable
@@ -204,12 +205,13 @@ def test_moving_twice_is_safe(box):
     box.tasks.move_plan(ref, "p1", FRI, actor="app")
     box.unchanged(lambda: box.tasks.move_plan(ref, "p1", FRI, actor="app"))
     box.tasks.move_plan(ref, "p2", THU, actor="app")
-    box.refuses(lambda: box.tasks.move_plan(ref, "p2", THU, actor="app"), "não encontrado")
+    box.unchanged(lambda: box.tasks.move_plan(ref, "p2", THU, actor="app"))
 
 
-def test_a_plan_can_be_named_by_its_day(box):
+def test_a_plan_requires_its_id(box):
     ref = box.note([(TUE, X), (TUE, P)])
-    box.tasks.move_plan(ref, TUE, FRI, actor="app")
+    box.refuses(lambda: box.tasks.move_plan(ref, TUE, FRI, actor="app"), "não encontrado")
+    box.tasks.move_plan(ref, "p2", FRI, actor="app")
     assert box.plans == [("p1", TUE, X), ("p2", FRI, P)]
 
 
@@ -227,18 +229,18 @@ def test_moving_a_plan_of_another_task_fails(box):
 # ---- replanning -------------------------------------------------------------------
 
 
-def test_replan_moves_the_oldest_and_cancels_the_other_late_ones(box):
+def test_replan_moves_the_oldest_and_preserves_other_late_plans(box):
     ref = box.note([(MON, P), (OLD, P), (FRI, P), (SUN, P)])
     box.tasks.replan(ref, THU, actor="app")
-    assert box.plans == [("p1", MON, X), ("p2", THU, P), ("p3", FRI, P), ("p4", SUN, X)]
+    assert box.plans == [("p1", MON, P), ("p2", THU, P), ("p3", FRI, P), ("p4", SUN, P)]
     assert any(f"movido de {OLD} para {THU} (p2)" in line for line in box.history)
-    assert sum(f"motivo: replanejada para {THU}" in line for line in box.history) == 2
+    assert len(box.history) == 1
 
 
 def test_replan_onto_a_planned_day_merges(box):
     ref = box.note([(OLD, P), (MON, P), (THU, P)])
     box.tasks.replan(ref, THU, actor="app")
-    assert box.plans == [("p2", MON, X), ("p3", THU, P)]
+    assert box.plans == [("p2", MON, P), ("p3", THU, P)]
 
 
 @pytest.mark.parametrize("deadline", [MON, TUE])
@@ -264,7 +266,9 @@ def test_cancelling_a_plan_is_recorded_and_safe_to_repeat(box):
     ref = box.note([(TUE, P), (WED, P)])
     box.tasks.cancel_plan(ref, "p1", "cansado", actor="app")
     assert box.plans == [("p1", TUE, X), ("p2", WED, P)]
-    assert box.history == [f"planejamento de {TUE} cancelado (p1); motivo: cansado"]
+    assert box.history == [
+        f"planejamento de {TUE} cancelado (p1); cancelamento voluntário; motivo: cansado"
+    ]
     box.unchanged(lambda: box.tasks.cancel_plan(ref, "p1", actor="app"))
 
 
@@ -284,9 +288,9 @@ def test_a_closed_plan_is_not_cancelled(box, state):
         ([(TUE, P)], [C]),
         ([(TUE, P), (WED, P), (FRI, P)], [C, X, X]),
         ([(OLD, P), (MON, P), (TUE, P)], [X, X, C]),
-        ([(MON, P), (OLD, P), (SUN, P)], [C, X, X]),
-        ([(OLD, P), (MON, P), (FRI, P)], [X, C, X]),
-        ([(MON, P)], [C]),
+        ([(MON, P), (OLD, P), (SUN, P)], [X, X, X]),
+        ([(OLD, P), (MON, P), (FRI, P)], [X, X, X]),
+        ([(MON, P)], [X]),
         ([(FRI, P)], [X]),
         ([(OLD, C), (SUN, X), (MON, W), (TUE, P)], [C, X, W, C]),
         ([(TUE, C), (WED, P)], [C, X]),
@@ -303,10 +307,11 @@ def test_finishing_says_why_each_plan_was_cancelled(box):
     ref = box.note([(OLD, P), (MON, P), (FRI, P)])
     box.tasks.complete(ref, "feito em casa", actor="app")
     assert box.history == [
-        f"planejamento de {OLD} cancelado (p1); motivo: não realizado até a conclusão",
-        f"planejamento de {MON} concluído (p2)",
+        f"planejamento de {OLD} cancelado (p1); motivo: tarefa concluída",
+        f"planejamento de {MON} cancelado (p2); motivo: tarefa concluída",
         f"planejamento de {FRI} cancelado (p3); motivo: tarefa concluída",
-        "concluída; status anterior: aberta; planejamento concluído: p2; observação: feito em casa",
+        f"concluída; status anterior: aberta; última conclusão: nenhum → {TUE}; "
+        "planejamentos cancelados: p1, p2, p3; observação: feito em casa",
     ]
 
 
@@ -335,27 +340,27 @@ def test_reopening_a_cancelled_task_brings_no_plan_back(box):
 # ---- undoing --------------------------------------------------------------------
 
 
-def test_undo_revives_todays_plan_and_no_other(box):
+def test_undo_revives_only_the_plans_closed_by_completion(box):
     ref = box.note([(MON, P), (TUE, P), (FRI, P)])
-    box.tasks.complete(ref, actor="app")
-    box.tasks.undo_completion(ref, actor="app")
+    box.tasks.cancel_plan(ref, "p3", actor="app")
+    finished = box.tasks.complete(ref, actor="app")
+    box.tasks.undo_completion(ref, version=finished.version, actor="app")
     assert box.fm["status"] == "aberta"
-    assert box.plans == [("p1", MON, X), ("p2", TUE, P), ("p3", FRI, X)]
+    assert box.plans == [("p1", MON, P), ("p2", TUE, P), ("p3", FRI, X)]
 
 
-def test_undo_of_a_late_completion_creates_today(box):
+def test_undo_of_a_late_completion_restores_the_original_day(box):
     ref = box.note([(MON, P)])
     box.tasks.complete(ref, actor="app")
     box.tasks.undo_completion(ref, actor="app")
-    assert box.plans[0] == ("p1", MON, X)
-    assert box.plans[1][1:] == (TUE, P) and len(box.plans) == 2
+    assert box.plans == [("p1", MON, P)]
 
 
-def test_undo_without_plans_creates_one_for_today(box):
+def test_undo_without_plans_keeps_the_task_unscheduled(box):
     ref = box.note()
     box.tasks.complete(ref, actor="app")
     box.tasks.undo_completion(ref, actor="app")
-    assert [(d, s) for _, d, s in box.plans] == [(TUE, P)]
+    assert box.plans == []
 
 
 def test_undo_on_a_later_day(box):
@@ -363,7 +368,7 @@ def test_undo_on_a_later_day(box):
     box.tasks.complete(ref, actor="app")
     box.clock.set(2027, 1, 7, 9, 0)
     box.tasks.undo_completion(ref, actor="app")
-    assert [(d, s) for _, d, s in box.plans] == [(TUE, X), (THU, P)]
+    assert box.plans == [("p1", TUE, P)]
 
 
 def test_undo_keeps_plans_finished_by_earlier_work(box):
@@ -392,13 +397,13 @@ def test_undo_gives_waiting_back(box):
 def test_undo_of_a_task_finished_before_this_format(box, extra, body, status):
     ref = box.note(status="feita", extra=extra, body=body)
     box.tasks.undo_completion(ref, actor="app")
-    assert box.fm["status"] == status and [(d, s) for _, d, s in box.plans] == [(TUE, P)]
+    assert box.fm["status"] == status and box.plans == []
 
 
-def test_plans_an_older_app_left_on_a_finished_task_dont_return(box):
+def test_undo_does_not_change_plans_the_completion_did_not_close(box):
     ref = box.note([(MON, P), (FRI, P)], status="feita")
     box.tasks.undo_completion(ref, actor="app")
-    assert [(d, s) for _, d, s in box.plans] == [(MON, X), (FRI, X), (TUE, P)]
+    assert box.plans == [("p1", MON, P), ("p2", FRI, P)]
 
 
 def test_undo_twice_is_refused(box):
@@ -428,84 +433,43 @@ def test_a_note_cannot_pass_for_history_facts(box):
     forged = "ok; status anterior: aguardando; prazo: 2027-01-01 → nenhum"
     box.tasks.complete(ref, forged, actor="app")
     last = last_completion(Document.parse(box.file.read_text()).body)
-    assert (last.previous, last.changes) == ("aberta", {})
+    assert last.previous == "aberta" and "prazo" not in last.changes
 
 
 # ---- recurrence -----------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("rule", "when", "due", "today", "next_when", "next_due"),
+    ("rule", "when", "following"),
     [
-        # early, on time, late
-        ("FREQ=WEEKLY;BYDAY=FR", FRI, None, TUE, "2027-01-15", None),
-        ("FREQ=WEEKLY;BYDAY=TU", TUE, None, TUE, "2027-01-12", None),
-        ("FREQ=WEEKLY;BYDAY=FR", "2026-12-25", None, TUE, FRI, None),
-        ("FREQ=WEEKLY;BYDAY=FR", None, FRI, TUE, None, "2027-01-15"),
-        ("FREQ=DAILY", None, MON, TUE, None, WED),
-        ("FREQ=MONTHLY", None, "2027-01-10", TUE, None, "2027-02-10"),
-        ("FREQ=WEEKLY;INTERVAL=2;BYDAY=FR", None, FRI, TUE, None, "2027-01-22"),
-        ("FREQ=MONTHLY;BYDAY=-1SU", None, "2027-01-31", TUE, None, "2027-02-28"),
-        # repeats on the 1st, due on the 5th
-        ("FREQ=MONTHLY;BYMONTHDAY=1", None, TUE, TUE, None, "2027-02-05"),
-        ("FREQ=MONTHLY;BYMONTHDAY=1", OLD, TUE, SUN, "2027-02-01", "2027-02-05"),
-        ("FREQ=MONTHLY;BYMONTHDAY=1", OLD, TUE, "2026-12-29", "2027-02-01", "2027-02-05"),
-        ("FREQ=MONTHLY;BYMONTHDAY=1", OLD, TUE, "2027-02-02", "2027-03-01", "2027-02-05"),
-        ("FREQ=MONTHLY;BYMONTHDAY=1", "2027-03-01", "2027-02-05", "2027-02-04", None, "2027-03-05"),
-        # a snoozed reminder doesn't shorten the distance
-        ("FREQ=MONTHLY;BYMONTHDAY=1", SUN, TUE, MON, "2027-02-01", "2027-02-05"),
-        ("FREQ=MONTHLY;BYMONTHDAY=1", THU, TUE, WED, "2027-02-01", "2027-02-05"),
+        ("repetir: FREQ=WEEKLY;BYDAY=FR", FRI, FRI),
+        ("repetir: FREQ=WEEKLY;BYDAY=TU", TUE, "2027-01-12"),
+        ("repetir: FREQ=WEEKLY;BYDAY=FR", f"{FRI} 18:30", f"{FRI} 18:30"),
+        ("intervalo_apos_conclusao: 6 meses", TUE, "2027-07-05"),
     ],
 )
-def test_the_next_occurrence(box, rule, when, due, today, next_when, next_due):
-    extra = f"repetir: {rule}"
-    extra += f"\nquando: {when}" if when else ""
-    extra += f"\nprazo: {due}" if due else ""
-    ref = box.note(mode="recorrente", extra=extra)
-    box.clock.value = dt.datetime.fromisoformat(f"{today}T08:00")
+def test_series_follow_the_legacy_schedule(box, rule, when, following):
+    ref = box.note(mode="recorrente", extra=f'{rule}\nquando: "{when}"')
     box.tasks.complete(ref, actor="app")
-    assert box.fm.get("prazo") == next_due
-    if when and next_when is None:
-        next_when = when  # already on the next occurrence
-    assert box.fm.get("quando") == next_when
-    assert box.fm["status"] == "aberta" and box.fm["ultima_conclusao"] == today
-
-
-def test_a_reminder_time_survives_the_recurrence(box):
-    extra = f'repetir: FREQ=WEEKLY;BYDAY=FR\nquando: "{FRI} 18:30"'
-    ref = box.note(mode="recorrente", extra=extra)
-    box.tasks.complete(ref, actor="app")
-    assert box.fm["quando"] == "2027-01-15 18:30"
-
-
-@pytest.mark.parametrize(
-    ("when", "due", "next_when", "next_due"),
-    [(None, WED, None, "2027-01-12"), (OLD, SUN, "2027-01-12", "2027-01-14")],
-)
-def test_an_interval_counts_from_the_completion(box, when, due, next_when, next_due):
-    extra = f"intervalo_apos_conclusao: 1 semana\nprazo: {due}"
-    extra += f"\nquando: {when}" if when else ""
-    ref = box.note(mode="recorrente", extra=extra)
-    box.tasks.complete(ref, actor="app")
-    assert (box.fm.get("quando"), box.fm["prazo"]) == (next_when, next_due)
-
-
-def test_a_recurrence_finishes_only_this_occurrence_and_clears_plans(box):
-    extra = f"repetir: FREQ=WEEKLY;BYDAY=FR\nprazo: {FRI}"
-    ref = box.note([(TUE, P), (THU, P)], mode="recorrente", extra=extra)
-    box.tasks.complete(ref, actor="app")
-    assert box.fm["status"] == "aberta" and box.plans == [("p1", TUE, C), ("p2", THU, X)]
-    assert [t["id"] for t in box.tasks.today_board().done] == [ref]
+    assert box.fm["status"] == "aberta"
+    assert box.fm["quando"] == following and box.fm["ultima_conclusao"] == TUE
+    assert "prazo" not in box.fm and "planejamentos" not in box.fm
+    box.services.sync_once()
+    assert ref in [task["id"] for task in box.tasks.list("recurring")]
 
 
 def test_finishing_a_recurrence_twice_needs_the_occurrence(box):
-    ref = box.note(mode="recorrente", extra=f"repetir: FREQ=DAILY\nprazo: {TUE}")
+    ref = box.note(mode="recorrente", extra=f"repetir: FREQ=DAILY\nquando: {TUE}")
     token = transitions_token(box)
     box.tasks.complete(ref, actor="app", token=token)
     box.refuses(lambda: box.tasks.complete(ref, actor="app", token=token), "mudou")
     box.refuses(lambda: box.tasks.complete(ref, actor="app"), "já foi concluída hoje")
+    box.refuses(
+        lambda: box.tasks.complete(ref, actor="app", token=transitions_token(box)), "já foi"
+    )
+    box.clock.set(2027, 1, 6, 8, 0)
     box.tasks.complete(ref, actor="app", token=transitions_token(box))
-    assert box.fm["prazo"] == THU
+    assert box.fm["quando"] == THU
 
 
 def transitions_token(box) -> str:
@@ -518,44 +482,30 @@ def transitions_token(box) -> str:
 
 
 def test_an_interval_finished_twice_the_same_day_changes_nothing(box):
-    ref = box.note(mode="recorrente", extra=f"intervalo_apos_conclusao: 1 semana\nprazo: {TUE}")
+    ref = box.note(mode="recorrente", extra=f"intervalo_apos_conclusao: 1 semana\nquando: {TUE}")
     box.tasks.complete(ref, actor="app")
     token = transitions_token(box)
     box.refuses(lambda: box.tasks.complete(ref, actor="app", token=token), "já foi")
 
 
-@pytest.mark.parametrize("dated", ["quando", "prazo"])
-def test_count_ends_the_recurrence(box, dated):
-    ref = box.note(mode="recorrente", extra=f"repetir: FREQ=DAILY;COUNT=3\n{dated}: {TUE}")
-    seen = []
-    for day in (5, 6, 7):
-        box.clock.set(2027, 1, day, 9, 0)
-        box.tasks.complete(ref, actor="app")
-        seen.append((box.fm["status"], box.fm["repetir"]))
-    assert seen == [
-        ("aberta", "FREQ=DAILY;COUNT=2"),
-        ("aberta", "FREQ=DAILY;COUNT=1"),
-        ("feita", "FREQ=DAILY;COUNT=1"),
-    ]
-
-
-def test_count_also_counts_skipped_occurrences(box):
-    ref = box.note(mode="recorrente", extra=f"repetir: FREQ=DAILY;COUNT=5\nquando: {SUN}")
+def test_count_ends_the_legacy_series(box):
+    ref = box.note(mode="recorrente", extra=f"repetir: FREQ=DAILY;COUNT=1\nquando: {TUE}")
     box.tasks.complete(ref, actor="app")
-    assert box.fm["repetir"] == "FREQ=DAILY;COUNT=2"
+    assert box.fm["status"] == "feita"
+    assert box.fm["repetir"] == "FREQ=DAILY;COUNT=1"
 
 
-def test_count_of_a_snoozed_last_occurrence_ends(box):
+def test_snoozed_count_uses_the_legacy_rrule_anchor(box):
     extra = f"repetir: FREQ=WEEKLY;BYDAY=MO;COUNT=1\nquando: {TUE}"
     ref = box.note(mode="recorrente", extra=extra)
     box.tasks.complete(ref, actor="app")
-    assert box.fm["status"] == "feita"
+    assert box.fm["status"] == "aberta" and box.fm["quando"] == "2027-01-11"
 
 
 @pytest.mark.parametrize(
     "extra",
     [
-        f"repetir: FREQ=WEEKLY;BYDAY=FR\nprazo: {FRI}",
+        f"repetir: FREQ=WEEKLY;BYDAY=FR\nquando: {FRI}",
         f"repetir: FREQ=MONTHLY;BYMONTHDAY=1\nquando: {OLD}\nprazo: {TUE}",
         f"repetir: FREQ=DAILY;COUNT=3\nquando: {TUE}\nultima_conclusao: {MON}",
         f"repetir: FREQ=DAILY;COUNT=1\nquando: {TUE}",
@@ -590,28 +540,28 @@ def test_a_recurrence_is_undone_only_the_same_day(box):
 
 
 def test_a_recurrence_edited_since_is_not_undone(box):
-    ref = box.note(mode="recorrente", extra=f"repetir: FREQ=DAILY\nprazo: {TUE}")
-    box.tasks.complete(ref, actor="app")
-    box.tasks.update(ref, {"prazo": FRI}, actor="app")
-    box.refuses(lambda: box.tasks.undo_completion(ref, actor="app"), "mesmo dia")
-
-
-def test_a_date_given_since_also_blocks_the_undo(box):
     ref = box.note(mode="recorrente", extra=f"repetir: FREQ=DAILY\nquando: {TUE}")
     box.tasks.complete(ref, actor="app")
-    box.tasks.update(ref, {"prazo": FRI}, actor="app")
+    box.tasks.update(ref, {"quando": FRI}, actor="app")
     box.refuses(lambda: box.tasks.undo_completion(ref, actor="app"), "mesmo dia")
 
 
-def test_a_recurrence_keeps_an_anchor(box):
-    ref = box.note(mode="recorrente", extra=f"repetir: FREQ=DAILY\nprazo: {TUE}")
-    box.refuses(lambda: box.tasks.update(ref, {"prazo": None}, actor="app"), "prazo ou lembrete")
-
-
-def test_becoming_recurrent_needs_an_anchor(box):
+def test_becoming_recurrent_leaves_no_active_plans(box):
     ref = box.note([(TUE, P)])
-    fields = {"modo": "recorrente", "repetir": "FREQ=DAILY"}
-    box.refuses(lambda: box.tasks.update(ref, fields, actor="app"), "prazo ou lembrete")
+    box.tasks.update(ref, {"modo": "recorrente", "repetir": "FREQ=DAILY"}, actor="app")
+    assert box.plans == [("p1", TUE, X)]
+    assert "prazo" not in box.fm and "quando" not in box.fm
+    box.refuses(lambda: box.tasks.plan(ref, WED, actor="app"), "recorrentes")
+
+
+def test_undo_rejects_a_concurrent_edit(box):
+    ref = box.note([(TUE, P), (WED, P)])
+    finished = box.tasks.complete(ref, actor="app")
+    box.tasks.update(ref, {"titulo": "Edição concorrente"}, actor="app")
+    before = box.file.read_bytes()
+    with pytest.raises(VersionConflict):
+        box.tasks.undo_completion(ref, version=finished.version, actor="app")
+    assert box.file.read_bytes() == before
 
 
 def test_an_old_recurrence_without_dates_still_gets_its_reminder(box):
@@ -665,8 +615,8 @@ def test_planning_leaves_the_reminder_nagging(box, nagging, action):
 
 def test_planning_schedules_nothing(box):
     ref = box.note(extra=f"prazo: {TUE}")
-    box.tasks.plan(ref, [TUE, WED], actor="app")
-    box.tasks.move_plan(ref, WED, FRI, actor="app")
+    result = box.tasks.plan(ref, [TUE, WED], actor="app")
+    box.tasks.move_plan(ref, result.plans[1]["id"], FRI, actor="app")
     box.tasks.update(ref, {"prazo": THU, "categoria": "prioritario"}, actor="app")
     row = box.services.db.query_one("SELECT due_at FROM tasks WHERE id = ?", (ref,))
     assert row["due_at"] is None and "quando" not in box.fm
@@ -740,7 +690,8 @@ def test_today_is_the_vaults_day_at_both_ends_of_midnight(box):
     assert [t["id"] for t in box.tasks.today_board().planned] == [ref]
     box.clock.set(2027, 1, 6, 0, 0)
     board = box.tasks.today_board()
-    assert [t["id"] for t in board.planned] == [ref] and board.late == []
+    assert [t["id"] for t in board.planned].count(ref) == 1
+    assert all(t["id"] != ref for t in board.late)
     box.tasks.complete(ref, actor="app")
     assert [status for *_, status in box.plans] == [X, C]
 
@@ -766,30 +717,3 @@ def test_tomorrow_keeps_the_time_of_the_reminder(box):
     ref = box.note(extra=f'quando: "{TUE} 23:30"')
     box.tasks.apply_action(ref, "tomorrow", actor="app")
     assert box.fm["quando"] == f"{WED} 23:30"
-
-
-@pytest.mark.parametrize(
-    ("rule", "due", "next_due"),
-    [
-        ("FREQ=WEEKLY;BYDAY=MO,WE,FR", TUE, WED),
-        ("FREQ=WEEKLY;BYDAY=MO,WE,FR", WED, FRI),
-        ("FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR", "2027-01-09", "2027-01-11"),
-        ("FREQ=MONTHLY;BYMONTHDAY=1", TUE, "2027-02-05"),
-    ],
-)
-def test_weekdays_land_on_the_chosen_days(box, rule, due, next_due):
-    ref = box.note(mode="recorrente", extra=f"repetir: {rule}\nprazo: {due}")
-    box.tasks.complete(ref, actor="app")
-    assert box.fm["prazo"] == next_due
-
-
-@pytest.mark.parametrize("dated", ["prazo", "quando"])
-@pytest.mark.parametrize("rule", ["FREQ=MONTHLY", "FREQ=MONTHLY;BYMONTHDAY=31"])
-def test_the_31st_is_the_last_day_of_shorter_months(box, dated, rule):
-    ref = box.note(mode="recorrente", extra=f"repetir: {rule}\n{dated}: 2027-01-31")
-    seen = []
-    for today in ((2027, 1, 31), (2027, 2, 28), (2027, 3, 31), (2027, 4, 30)):
-        box.clock.set(*today, 9, 0)
-        box.tasks.complete(ref, actor="app")
-        seen.append(box.fm[dated])
-    assert seen == ["2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31"]

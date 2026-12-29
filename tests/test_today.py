@@ -51,15 +51,16 @@ def test_checkins_are_compact_rows_with_their_state(logged_client, svc):
 
 
 def test_hoje_uses_sprite_icons_instead_of_emoji(logged_client, svc):
-    svc.tasks.plan("rg7pl4nt", svc.tasks.now().date(), actor="t")
+    svc.tasks.update("rg7pl4nt", {"quando": svc.tasks.now().date()}, actor="t")
+    one_off = svc.tasks.create("Revisar tarefa", actor="t").task_id
     html = logged_client.get("/?salvo=matinal").text
     for emoji in ("⚠", "✨", "⏳", "🔁", "✓"):
         assert emoji not in html
     for name in ("triangle-alert", "check", "clock", "repeat", "plus"):
         assert f'#{name}"' in html
-    token = svc.tasks.details("rg7pl4nt")["token"]
+    token = svc.tasks.details(one_off)["token"]
     done = logged_client.post(
-        "/t/rg7pl4nt/acao",
+        f"/t/{one_off}/acao",
         data={"action": "complete", "ocorrencia": token},
         headers={"X-Task-Request": "1"},
     ).json()

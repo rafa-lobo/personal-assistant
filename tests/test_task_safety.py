@@ -167,7 +167,7 @@ def test_the_api_refuses_an_action_without_an_occurrence(logged_client, vault_di
 
 
 def test_a_note_cannot_add_lines_to_the_history(svc, vault_dir):
-    task = svc.tasks.create("Histórico", actor="t")
+    task = svc.tasks.create("Histórico", actor="t", planned_days=[])
     svc.tasks.complete(task.task_id, "ok\n## Outra\n- 2026-01-01 00:00: falsa", actor="t")
     body = Document.parse((vault_dir / task.path).read_text()).body
     assert "\n## Outra" not in body and len(history_entries(body)) == 2

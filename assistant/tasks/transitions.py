@@ -15,7 +15,14 @@ from collections.abc import Iterable
 from typing import Any
 
 from .document import TaskDocument
-from .history import Completion, completion_line, last_completion, one_line, with_reason
+from .history import (
+    Completion,
+    completion_line,
+    history_entries,
+    last_completion,
+    one_line,
+    with_reason,
+)
 from .model import (
     CANCELLED,
     DONE,
@@ -29,9 +36,7 @@ from .model import (
     yaml_when,
 )
 from .planning import DEADLINE, PLAN_CANCELLED, PLAN_DONE, PLANNED, PLANS, Plan, parse_day
-from .recurrence import advance, compact_rule
-
-NOT_DONE_IN_TIME = "não realizado até a conclusão"
+from .schedule import next_occurrence
 
 
 def new_plan_id(task_id: str, text: str) -> str:
@@ -90,28 +95,30 @@ def _plans_readable(task: Task) -> None:
 def _plannable(task: Task) -> None:
     if task.is_routine:
         raise TaskError("rotinas de check-in não são planejadas")
+    if task.recurring:
+        raise TaskError("tarefas recorrentes continuam sendo agendadas pelo campo 'quando'")
     if not task.active:
         raise TaskError(f"a tarefa está '{task.status}'; reabra antes de planejar")
     _plans_readable(task)
 
 
-def day_to_plan(value: Any, today: dt.date) -> dt.date:
+def parse_plan_day(value: Any) -> dt.date:
     try:
-        day = parse_day(value, "dia do planejamento")
+        return parse_day(value, "dia do planejamento")
     except ValueError as exc:
         raise TaskError(str(exc)) from None
+
+
+def day_to_plan(value: Any, today: dt.date) -> dt.date:
+    day = parse_plan_day(value)
     if day < today:
         raise TaskError("o dia do planejamento não pode estar no passado")
     return day
 
 
 def _active_plan(task: Task, ref: str) -> tuple[int, Plan]:
-    """By id, or by the day of an active plan."""
     for index, plan in enumerate(task.plans):
         if plan.id == ref:
-            return index, plan
-    for index, plan in enumerate(task.plans):
-        if plan.status == PLANNED and plan.day.isoformat() == ref:
             return index, plan
     raise TaskError(f"planejamento não encontrado nesta tarefa: {ref}")
 
@@ -161,34 +168,41 @@ def _move(
 
 def plan_days(task: Task, doc: TaskDocument, days: Iterable[Any], today: dt.date) -> list[str]:
     _plannable(task)
-    wanted = sorted({day_to_plan(day, today) for day in days})
+    wanted = {parse_plan_day(day) for day in days}
     if not wanted:
         raise TaskError("informe ao menos um dia (AAAA-MM-DD)")
     taken = {p.day for p in task.planned}
-    return [
-        f"planejada para {day.isoformat()} ({_add(task, doc, day)})"
-        for day in wanted
-        if day not in taken
-    ]
+    new_days = [day_to_plan(day, today) for day in sorted(wanted - taken)]
+    return [f"planejada para {day.isoformat()} ({_add(task, doc, day)})" for day in new_days]
 
 
 def move_plan(
     task: Task, doc: TaskDocument, ref: str, value: Any, today: dt.date, reason: str | None
 ) -> list[str]:
     _plannable(task)
-    index, plan = _active_plan(task, ref)
+    try:
+        index, plan = _active_plan(task, ref)
+    except TaskError:
+        day = parse_plan_day(value)
+        target = next((p for p in task.planned if p.day == day), None)
+        if target is not None and any(
+            f" para {day}; unido a {target.id} (removido {ref})" in entry.partition("; motivo: ")[0]
+            for entry in history_entries(doc.body)
+            if ": planejamento movido de " in entry
+        ):
+            return []
+        raise
     if plan.status != PLANNED:
         raise TaskError(f"esse planejamento já está '{plan.status}'")
-    day = day_to_plan(value, today)
-    if day == plan.day:
+    if parse_plan_day(value) == plan.day:
         return []
-    return [_move(task, doc, index, plan, day, reason)]
+    return [_move(task, doc, index, plan, day_to_plan(value, today), reason)]
 
 
 def replan(
     task: Task, doc: TaskDocument, value: Any, today: dt.date, reason: str | None
 ) -> list[str]:
-    """The oldest late plan moves and the other late ones are cancelled."""
+    """Move the oldest late plan, keeping the other days."""
     _plannable(task)
     day = day_to_plan(value, today)
     late = sorted(
@@ -196,9 +210,7 @@ def replan(
         key=lambda pair: pair[1].day,
     )
     if late:
-        why = f"replanejada para {day.isoformat()}"
-        lines = [_close(doc, i, p, PLAN_CANCELLED, why) for i, p in late[1:]]
-        return [*lines, _move(task, doc, *late[0], day, reason)]
+        return [_move(task, doc, *late[0], day, reason)]
     if any(p.day == day for p in task.planned):
         return []
     if found := task.field_errors.get(DEADLINE):
@@ -216,7 +228,9 @@ def cancel_plan(task: Task, doc: TaskDocument, ref: str, reason: str | None) -> 
         return []
     if plan.status != PLANNED:
         raise TaskError(f"esse planejamento já está '{plan.status}'")
-    return [_close(doc, index, plan, PLAN_CANCELLED, reason)]
+    return [
+        with_reason(_close(doc, index, plan, PLAN_CANCELLED) + "; cancelamento voluntário", reason)
+    ]
 
 
 # ---- finishing ------------------------------------------------------------------
@@ -224,22 +238,21 @@ def cancel_plan(task: Task, doc: TaskDocument, ref: str, reason: str | None) -> 
 
 def _plans_of_completion(
     task: Task, doc: TaskDocument, today: dt.date
-) -> tuple[list[str], str | None]:
-    """Today's plan is the one done, else the latest late one. The others are cancelled."""
-    active = task.planned
-    done = next((p for p in active if p.day == today), None)
-    if done is None:
-        done = next((p for p in reversed(active) if p.day < today), None)
+) -> tuple[list[str], str | None, tuple[str, ...]]:
+    """Finish today's plan and record every other active plan closed by completion."""
+    finished = None
+    cancelled = []
     lines = []
     for index, plan in enumerate(task.plans):
         if plan.status != PLANNED:
             continue
-        if plan is done:
+        if plan.day == today:
             lines.append(_close(doc, index, plan, PLAN_DONE))
+            finished = plan.id
         else:
-            why = NOT_DONE_IN_TIME if plan.day < today else "tarefa concluída"
-            lines.append(_close(doc, index, plan, PLAN_CANCELLED, why))
-    return lines, done.id if done else None
+            lines.append(_close(doc, index, plan, PLAN_CANCELLED, "tarefa concluída"))
+            cancelled.append(plan.id)
+    return lines, finished, tuple(cancelled)
 
 
 def complete(
@@ -255,70 +268,65 @@ def complete(
     if not task.active:
         raise TaskError(f"a tarefa já está '{task.status}'")
     check_token(task, token)
-    if not task.is_routine:
-        _plans_readable(task)
-        if task.recurring:
-            if found := task.field_errors.get(DEADLINE):
-                raise TaskError(f"corrija 'prazo' antes: {'; '.join(found)}")
-            done_today = format_when(task.last_done) or ""
-            if not (named or token) and done_today[:10] == today.isoformat():
-                raise TaskError(
-                    "já foi concluída hoje; para concluir a próxima ocorrência,"
-                    f" informe occurrence={task_token(task)}"
-                )
     if not task.recurring:
-        lines, plan_id = _plans_of_completion(task, doc, today)
+        _plans_readable(task)
+        lines, plan_id, cancelled = _plans_of_completion(task, doc, today)
         doc.set("status", DONE)
-        return [*lines, completion_line(task.status, plan_id=plan_id, note=note)]
+        doc.set("ultima_conclusao", today, after=preceding("ultima_conclusao"))
+        return [
+            *lines,
+            completion_line(
+                task.status,
+                changes={"ultima_conclusao": (format_when(task.last_done), today.isoformat())},
+                plan_id=plan_id,
+                cancelled_plans=cancelled,
+                note=note,
+            ),
+        ]
 
-    result = advance(task, today)
+    done_today = format_when(task.last_done) or ""
+    if not task.is_routine and not (named or token) and done_today[:10] == today.isoformat():
+        raise TaskError(
+            "já foi concluída hoje; para concluir a próxima ocorrência,"
+            f" informe occurrence={task_token(task)}"
+        )
+    following = next_occurrence(task, today)
     changes: dict[str, tuple[str | None, str | None]] = {}
-    if result.ended:
+    if task.status == WAITING:
+        doc.set("status", OPEN)
+        doc.delete("aguardando_desde")
+        changes["aguardando_desde"] = (format_when(task.waiting_since), None)
+    if following is None:
         doc.set("status", DONE)
     else:
-        if result.when != task.when:
-            doc.set("quando", yaml_when(result.when), after=preceding("quando"))
-        if result.deadline != task.deadline:
-            doc.set("prazo", result.deadline, after=preceding("prazo"))
-        # Both dates are written down even when they stay: undo refuses once either was
-        # edited, and one that isn't in the line was empty.
-        for name, old, new in (
-            ("quando", task.when, result.when),
-            ("prazo", task.deadline, result.deadline),
-        ):
-            if old is not None or new is not None:
-                changes[name] = (format_when(old), format_when(new))
-        if result.repeat != task.repeat:
-            doc.set("repetir", result.repeat)
-            changes["repetir"] = (compact_rule(task.repeat), compact_rule(result.repeat))
-        if task.status == WAITING:
-            doc.set("status", OPEN)
-            doc.delete("aguardando_desde")
-            changes["aguardando_desde"] = (format_when(task.waiting_since), None)
+        doc.set("quando", yaml_when(following), after=preceding("quando"))
+    if task.when is not None or following is not None:
+        changes["quando"] = (format_when(task.when), format_when(following or task.when))
+    if task.deadline is not None:
+        deadline = task.deadline.isoformat()
+        changes["prazo"] = (deadline, deadline)
     if task.last_done != today:
         doc.set("ultima_conclusao", today, after=["intervalo_apos_conclusao", "repetir"])
         changes["ultima_conclusao"] = (format_when(task.last_done), today.isoformat())
     moved = any(old != new for old, new in changes.values())
-    if not moved and not result.ended and not task.planned:
+    if not moved and following is not None:
         raise TaskError("já foi concluída hoje")
-    lines, plan_id = ([], None) if task.is_routine else _plans_of_completion(task, doc, today)
-    following = None if result.ended else format_when(result.deadline or result.when)
-    line = completion_line(
-        task.status,
-        following=following,
-        ended=result.ended,
-        changes=changes,
-        plan_id=plan_id,
-        note=note,
-    )
-    return [*lines, line]
+    return [
+        completion_line(
+            task.status,
+            following=format_when(following),
+            ended=following is None,
+            changes=changes,
+            note=note,
+        )
+    ]
 
 
 def _now_holds(task: Task) -> dict[str, str | None]:
     return {
         "quando": format_when(task.when),
         "prazo": format_when(task.deadline),
-        "repetir": compact_rule(task.repeat),
+        "repetir": task.repeat,
         "ultima_conclusao": format_when(task.last_done),
         "aguardando_desde": format_when(task.waiting_since),
     }
@@ -376,38 +384,31 @@ def undo(task: Task, doc: TaskDocument, today: dt.date, token: str | None = None
     doc.set("status", status)
 
     lines: list[str] = []
-    revived = False
-    has_today = any(p.day == today for p in task.planned)
+    restore = {}
+    if last and not task.recurring:
+        restore.update(dict.fromkeys(last.cancelled_plans, PLAN_CANCELLED))
+        if last.plan_id:
+            restore[last.plan_id] = PLAN_DONE
     for index, plan in enumerate(task.plans):
-        if plan.status == PLANNED:
-            if task.status == DONE and plan.day != today:  # left by hand or by an older app
-                lines.append(_close(doc, index, plan, PLAN_CANCELLED, "tarefa estava concluída"))
-        elif plan.status == PLAN_DONE:
-            finished = plan.id == last.plan_id if last and last.plan_id else False
-            if last is None and plan.day == today:
-                finished = True  # finished by hand, today
-            if not finished:
-                continue
-            if plan.day == today and not has_today and not revived:
-                doc.set_item(PLANS, index, "status", PLANNED)
-                lines.append(f"planejamento de {plan.day.isoformat()} retomado{_named(plan)}")
-                revived = True
-            else:
-                lines.append(_close(doc, index, plan, PLAN_CANCELLED, "conclusão desfeita"))
-    if not revived and not has_today:
-        lines.append(f"planejada para {today.isoformat()} ({_add(task, doc, today)})")
+        if restore.get(plan.id) == plan.status:
+            doc.set_item(PLANS, index, "status", PLANNED)
+            lines.append(f"planejamento de {plan.day.isoformat()} retomado{_named(plan)}")
     return [*lines, f"conclusão desfeita; status: {status}"]
+
+
+def close_plans(task: Task, doc: TaskDocument, reason: str) -> list[str]:
+    _plans_readable(task)
+    return [
+        _close(doc, index, plan, PLAN_CANCELLED, reason)
+        for index, plan in enumerate(task.plans)
+        if plan.status == PLANNED
+    ]
 
 
 def cancel(task: Task, doc: TaskDocument, reason: str | None) -> list[str]:
     if task.status == CANCELLED:
         raise TaskError("a tarefa já está cancelada")
-    lines = []
-    if not task.is_routine:
-        _plans_readable(task)
-        for index, plan in enumerate(task.plans):
-            if plan.status == PLANNED:
-                lines.append(_close(doc, index, plan, PLAN_CANCELLED, "tarefa cancelada"))
+    lines = [] if task.is_routine else close_plans(task, doc, "tarefa cancelada")
     doc.set("status", CANCELLED)
     reason = one_line(reason)
     return [*lines, f"cancelada: {reason}" if reason else "cancelada"]

@@ -12,6 +12,21 @@
     <a class="chip" href="/tarefas/outras?f={{ key }}" {% if key == current %}aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
+  {% if current == 'recorrentes' %}
+  <details class="block-section">
+    <summary>Nova tarefa recorrente</summary>
+    <form method="post" action="/tarefas/nova">
+      <input type="hidden" name="volta" value="/tarefas/outras?f=recorrentes">
+      <input type="hidden" name="recorrente" value="1">
+      <label class="field"><span>Título</span><input type="text" name="titulo" maxlength="500" required></label>
+      <label class="field"><span>Primeira execução</span><input type="date" name="quando"></label>
+      <label class="field"><span>Horário do aviso</span><input type="time" name="hora"></label>
+      <label class="field"><span>Regra de repetição (RRULE)</span><input type="text" name="repetir" placeholder="FREQ=WEEKLY;BYDAY=MO"></label>
+      <label class="field"><span>Ou intervalo após concluir</span><input type="text" name="intervalo_apos_conclusao" placeholder="6 meses"></label>
+      <button class="btn primary">Salvar</button>
+    </form>
+  </details>
+  {% endif %}
   <div id="task-board" data-today="{{ tasks_today.isoformat() }}" data-tz="{{ tz_name }}">
     {% if found %}
     <ul class="task-list">

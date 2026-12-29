@@ -829,7 +829,11 @@ li:has(select option[value=""]:checked) .pick input[data-needs-pick],
 .task-labels .place {
   min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   padding: 0 7px; border: 1px solid var(--border); border-radius: 10px;
-  color: var(--text-2); font-size: 0.75rem; line-height: 16px;
+  color: var(--text); font-size: 0.75rem; line-height: 16px;
+  border-color: var(--place-color, var(--border));
+}
+.task-labels .place.inbox {
+  background: var(--gray-bg); color: var(--gray-fg);
 }
 .repeats { display: inline-flex; color: var(--text-2); }
 .pill {
@@ -848,9 +852,6 @@ li:has(select option[value=""]:checked) .pick input[data-needs-pick],
 .row-buttons { display: flex; gap: 6px; padding: 0 6px 4px 46px; flex-basis: 100%; }
 .row-buttons form { margin: 0; }
 .row-buttons .btn { min-height: 44px; }
-@container (max-width: 420px) {
-  .pill-more { display: none; }
-}
 @container (min-width: 600px) {
   .task-main { flex-direction: row; align-items: center; justify-content: space-between; gap: 14px; }
   .task-title { flex: 1 1 0; min-width: 0; }

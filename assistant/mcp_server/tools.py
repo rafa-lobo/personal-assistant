@@ -563,7 +563,12 @@ class VaultTools:
 
     @staticmethod
     def _result(result: ActionResult) -> dict[str, Any]:
-        return {"id": result.task_id, "path": result.path, "result": result.message}
+        out = {"id": result.task_id, "path": result.path, "result": result.message}
+        if result.version is not None:
+            out["version"] = result.version
+        if result.plans is not None:
+            out["plans"] = result.plans
+        return out
 
     def _task_call(self, fn, *args, **kwargs) -> dict[str, Any]:
         try:
@@ -585,8 +590,11 @@ class VaultTools:
             "area", "project",
         )  # fmt: skip
         out = {key: row.get(key) for key in keys}
+        if row["mode"] == "recorrente":
+            out["deadline"] = None
         out["planned"] = [{"id": p["id"], "day": p["day"]} for p in board.planned(row)]
         out["occurrence"] = row_token(row)
+        out["version"] = row["version"]
         out["can_replan"] = board.can_replan(row, self.tasks.now().date())
         if wrong := board.invalid(row):
             out["invalid_fields"] = sorted(wrong)
@@ -643,8 +651,12 @@ class VaultTools:
     ):
         return self._task_call(self.tasks.complete, task, note, token=occurrence, actor=actor)
 
-    def undo_task_completion(self, task: str, occurrence: str | None = None, *, actor: str):
-        return self._task_call(self.tasks.undo_completion, task, token=occurrence, actor=actor)
+    def undo_task_completion(
+        self, task: str, occurrence: str | None = None, version: str | None = None, *, actor: str
+    ):
+        return self._task_call(
+            self.tasks.undo_completion, task, token=occurrence, version=version, actor=actor
+        )
 
     def snooze_task(self, task: str, until: str, *, actor: str):
         return self._task_call(self.tasks.snooze, task, until, actor=actor)
