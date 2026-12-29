@@ -18,9 +18,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..storage.base import AlreadyExists, InvalidPath, NotFound
-from ..vault.frontmatter import Document, FrontmatterError, normalize_newlines, to_jsonable
+from ..vault.frontmatter import FrontmatterError, normalize_newlines, to_jsonable
 from ..vault.paths import check_writable
 from ..vault.service import Vault, safe_filename, unique_path
+from .document import TaskDocument
 from .durations import Duration, DurationError
 from .model import (
     CANCELLED,
@@ -35,6 +36,7 @@ from .model import (
     new_id,
     parse_when,
 )
+from .planning import PLANNING_FIELDS
 from .schedule import (
     follow_up,
     next_occurrence,
@@ -53,6 +55,9 @@ FIELD_ORDER = [
     "titulo",
     "status",
     "modo",
+    "categoria",
+    "prazo",
+    "planejamentos",
     "quando",
     "lembrar",
     "repetir",
@@ -76,7 +81,7 @@ class TaskError(ValueError):
     pass
 
 
-DATE_FIELDS = ("quando", "aguardando_desde", "ultima_conclusao")
+DATE_FIELDS = ("prazo", "quando", "aguardando_desde", "ultima_conclusao")
 
 
 def one_line(text: object) -> str:
@@ -194,13 +199,13 @@ class TaskService:
             raise TaskError(f"tarefa não encontrada: {ref}")
         return row
 
-    def load(self, ref: str) -> tuple[Task, Document]:
+    def load(self, ref: str) -> tuple[Task, TaskDocument]:
         row = self.resolve(ref)
         text, _ = self.vault.read_text(row["path"])
-        doc = Document.parse(text)
+        doc = TaskDocument.parse(text)
         return self._validate(row["path"], doc), doc
 
-    def _validate(self, path: str, doc: Document) -> Task:
+    def _validate(self, path: str, doc: TaskDocument) -> Task:
         try:
             fm = to_jsonable(doc.data())
         except FrontmatterError as exc:
@@ -250,7 +255,7 @@ class TaskService:
         ref: str,
         actor: str,
         action: str,
-        change: Callable[[Task, Document, dt.datetime], str | None],
+        change: Callable[[Task, TaskDocument, dt.datetime], str | None],
         *,
         resolution: str | None = None,
         expect: str | None = None,
@@ -266,8 +271,9 @@ class TaskService:
 
         def transform(text: str) -> str:
             done.clear()
-            doc = Document.parse(text)
+            doc = TaskDocument.parse(text)
             task = self._validate(path, doc)
+            raw = to_jsonable(doc.data())
             if expect is not None and occurrence_key(task, self.runtime.config) != expect:
                 raise TaskError("este aviso é de outra ocorrência ou já foi resolvido")
             now = self.now()
@@ -278,7 +284,13 @@ class TaskService:
             if not task.is_routine:
                 doc.body = append_history(doc.body, now.strftime("%Y-%m-%d %H:%M"), one_line(note))
             new_text = doc.render()
-            after = self._validate(path, Document.parse(new_text))  # never write an invalid task
+            written = TaskDocument.parse(new_text)
+            after = self._validate(path, written)  # never write an invalid task
+            new_raw = to_jsonable(written.data())
+            for name in PLANNING_FIELDS:
+                # What was typed wrong by hand may stay; the app doesn't write more of it.
+                if name in after.field_errors and raw.get(name) != new_raw.get(name):
+                    raise TaskError("tarefa inválida: " + "; ".join(after.field_errors[name]))
             cfg = self.runtime.config
             done["moved"] = reminder_basis(task, cfg) != reminder_basis(after, cfg)
             return new_text
@@ -309,7 +321,7 @@ class TaskService:
     def complete(
         self, ref: str, note: str | None = None, *, actor: str, expect: str | None = None
     ) -> ActionResult:
-        def change(task: Task, doc: Document, now: dt.datetime) -> str | None:
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> str | None:
             if not task.active:
                 raise TaskError(f"a tarefa já está '{task.status}'")
             if not task.recurring:
@@ -345,7 +357,7 @@ class TaskService:
         if as_date(target) < self.now().date():
             raise TaskError("a nova data não pode estar no passado")
 
-        def change(task: Task, doc: Document, now: dt.datetime) -> str | None:
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> str | None:
             if not task.active:
                 raise TaskError(f"a tarefa está '{task.status}'")
             if task.status == WAITING:
@@ -386,7 +398,7 @@ class TaskService:
             except DurationError as exc:
                 raise TaskError(str(exc)) from None
 
-        def change(task: Task, doc: Document, now: dt.datetime) -> str | None:
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> str | None:
             if task.status in (DONE, CANCELLED):
                 raise TaskError(f"a tarefa está '{task.status}'")
             doc.set("status", WAITING)
@@ -398,7 +410,7 @@ class TaskService:
         return self._edit(ref, actor, "mark_waiting", change, resolution="alterada")
 
     def still_waiting(self, ref: str, *, actor: str, expect: str | None = None) -> ActionResult:
-        def change(task: Task, doc: Document, now: dt.datetime) -> str | None:
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> str | None:
             if task.status != WAITING:
                 raise TaskError("a tarefa não está aguardando")
             doc.set("aguardando_desde", now.date())
@@ -409,7 +421,7 @@ class TaskService:
     def resume(
         self, ref: str, note: str | None = None, *, actor: str, expect: str | None = None
     ) -> ActionResult:
-        def change(task: Task, doc: Document, now: dt.datetime) -> str | None:
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> str | None:
             if task.status == OPEN:
                 raise TaskError("a tarefa já está aberta")
             doc.set("status", OPEN)
@@ -422,7 +434,7 @@ class TaskService:
         if not reason or not str(reason).strip():
             raise TaskError("informe o motivo do cancelamento")
 
-        def change(task: Task, doc: Document, now: dt.datetime) -> str | None:
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> str | None:
             if task.status == CANCELLED:
                 raise TaskError("a tarefa já está cancelada")
             doc.set("status", CANCELLED)
@@ -450,7 +462,7 @@ class TaskService:
             if history_start(description) >= 0:
                 raise TaskError(f"a descrição não pode ter uma linha '{HISTORY_HEADING}'")
 
-        def change(task: Task, doc: Document, now: dt.datetime) -> str | None:
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> str | None:
             changed = []
             for key, value in fields.items():
                 if value is None or value == "":
@@ -553,6 +565,8 @@ class TaskService:
         task, errors = self.runtime.task_validator.validate("(nova)", fm)
         if not errors and (problem := schedule_error(task, self.runtime.config)):
             errors = [problem]
+        if not errors:
+            errors = [m for found in task.field_errors.values() for m in found]
         if errors:
             raise TaskError("tarefa inválida: " + "; ".join(errors))
 
@@ -562,7 +576,7 @@ class TaskService:
             wanted = check_writable(f"{base}/{safe_filename(title)}.md", self.runtime.config)
         except InvalidPath as exc:
             raise TaskError(str(exc)) from None
-        doc = Document(has_frontmatter=True)
+        doc = TaskDocument(has_frontmatter=True)
         for key in FIELD_ORDER:
             if key in fm:
                 doc.set(key, yaml_when(fm[key]) if key in DATE_FIELDS else fm[key])
@@ -596,7 +610,7 @@ class TaskService:
             new = self._unique_id()
 
             def transform(text: str, new=new) -> str:
-                doc = Document.parse(text)
+                doc = TaskDocument.parse(text)
                 doc.set("id", new, after=["tipo"])
                 data = doc.data()
                 if not data.get("criada_por"):

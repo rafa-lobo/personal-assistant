@@ -16,6 +16,7 @@ from collections.abc import Callable
 from ..checkin.daily import daily_path_regex, normalize_status
 from ..runtime import Runtime
 from ..storage.base import Change, FileMeta, NotFound, Storage, is_ignored
+from ..tasks.document import TaskDocument
 from ..vault.frontmatter import (
     Document,
     FrontmatterError,
@@ -54,6 +55,14 @@ RemoveHook = Callable[[sqlite3.Connection, str], None]
 
 def _now() -> str:
     return dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _task_with_impossible_date(doc: Document) -> dict | None:
+    try:
+        found = to_jsonable(TaskDocument(doc.lines, doc.body, doc.has_frontmatter).data())
+    except FrontmatterError:
+        return None
+    return found if found.get("tipo") == "tarefa" else None
 
 
 class Indexer:
@@ -176,7 +185,12 @@ class Indexer:
             try:
                 fm = to_jsonable(doc.data())
             except FrontmatterError as exc:
-                problems.append(("leitura", str(exc)))
+                if (task_fm := _task_with_impossible_date(doc)) is None:
+                    problems.append(("leitura", str(exc)))
+                else:  # still a task, and still reminds: validation names the field
+                    fm = task_fm
+                    message = "há uma data que não existe no frontmatter; corrija na nota"
+                    problems.append(("validacao", message))
             for key in doc.duplicate_keys():
                 problems.append(("validacao", f"chave repetida no frontmatter: {key}"))
 

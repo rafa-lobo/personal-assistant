@@ -29,7 +29,7 @@ def make_task_handler(runtime: Runtime):
             return errors
         if problem := schedule_error(task, runtime.config):
             return [problem]
-        warnings: list[str] = []
+        warnings = [message for found in task.field_errors.values() for message in found]
         task_id = task.id
         if task_id:
             other = conn.execute(

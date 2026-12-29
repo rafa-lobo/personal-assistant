@@ -10,7 +10,7 @@ import json
 import re
 import secrets
 import string
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +18,7 @@ from dateutil.rrule import rrulestr
 from jsonschema import Draft202012Validator
 
 from .durations import Duration, DurationError
+from .planning import DEFAULT_CATEGORY, PLANNED, PLANNING_FIELDS, Plan, read_planning
 
 DEFAULT_SCHEMA = json.loads((Path(__file__).parent / "tarefa.schema.json").read_text("utf-8"))
 OPEN, WAITING, DONE, CANCELLED = "aberta", "aguardando", "feita", "cancelada"
@@ -106,6 +107,16 @@ class Task:
     ignore_silence: bool = False
     created_at: str | None = None
     created_by: str | None = None
+    category: str = DEFAULT_CATEGORY
+    deadline: dt.date | None = None
+    plans: tuple[Plan, ...] = ()
+    # Planning fields that can't be read. The task still exists and still reminds.
+    field_errors: dict[str, list[str]] = field(default_factory=dict)
+
+    @property
+    def planned(self) -> list[Plan]:
+        """The active plans, earliest first."""
+        return sorted((p for p in self.plans if p.status == PLANNED), key=lambda p: p.day)
 
     @property
     def recurring(self) -> bool:
@@ -124,12 +135,12 @@ class Task:
 
 
 def _schema_message(err) -> str:
-    field = ".".join(str(p) for p in err.absolute_path) or None
+    where = ".".join(str(p) for p in err.absolute_path) or None
     v = err.validator
     if v == "required":
         missing = err.message.split("'")[1] if "'" in err.message else err.message
         return f"campo obrigatório ausente: '{missing}'"
-    label = f"campo '{field}'" if field else "frontmatter"
+    label = f"campo '{where}'" if where else "frontmatter"
     if v == "enum":
         opts = ", ".join("null" if o is None else str(o) for o in err.validator_value)
         return f"{label}: valor {err.instance!r} inválido; esperado um de: {opts}"
@@ -142,7 +153,8 @@ def _schema_message(err) -> str:
             "ultima_conclusao": "AAAA-MM-DD",
             "lembrar": "HH:MM",
             "id": "8 caracteres [a-z0-9]",
-        }.get(field or "", err.validator_value)
+            "prazo": "AAAA-MM-DD",
+        }.get(where or "", err.validator_value)
         return f"{label}: valor {err.instance!r} fora do formato ({hint})"
     if v == "type":
         found = type(err.instance).__name__
@@ -159,11 +171,21 @@ class TaskValidator:
         self._validator = Draft202012Validator(self.schema)
 
     def validate(self, path: str, fm: dict[str, Any]) -> tuple[Task | None, list[str]]:
-        """Validate JSON-safe frontmatter (dates as text). Returns (task, errors)."""
-        errors = [
-            _schema_message(e)
-            for e in sorted(self._validator.iter_errors(fm), key=lambda e: list(e.absolute_path))
-        ]
+        """Validate JSON-safe frontmatter (dates as text). Returns (task, errors).
+
+        Errors in the planning fields don't undo the task: they are in `task.field_errors`.
+        """
+        errors: list[str] = []
+        planning = read_planning(fm)
+        from_schema: dict[str, list[str]] = {}
+        for err in sorted(self._validator.iter_errors(fm), key=lambda e: list(map(str, e.path))):
+            top = err.absolute_path[0] if err.absolute_path else None
+            if top in PLANNING_FIELDS:
+                from_schema.setdefault(top, []).append(_schema_message(err))
+            else:
+                errors.append(_schema_message(err))
+        # A vault's schema may be stricter; where both object, the code says it better.
+        field_errors = {**from_schema, **planning.errors}
         if errors:
             return None, errors
         task = Task(
@@ -179,6 +201,10 @@ class TaskValidator:
             created_at=fm.get("criada_em"),
             created_by=fm.get("criada_por"),
             nag_max=fm.get("insistir_max"),
+            category=planning.category,
+            deadline=planning.deadline,
+            plans=planning.plans,
+            field_errors=field_errors,
         )
 
         def guard(fn):

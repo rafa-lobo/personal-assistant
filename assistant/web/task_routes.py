@@ -17,8 +17,9 @@ from fastapi.responses import (
 from pydantic import BaseModel
 
 from ..storage.base import StorageError, VersionConflict
+from ..tasks.document import TaskDocument
 from ..tasks.service import TaskError, description_of, history_entries
-from ..vault.frontmatter import Document, to_jsonable
+from ..vault.frontmatter import to_jsonable
 from .assets import STATIC, static_version
 from .formatting import due_label
 from .routes import api_user, page_user, render, templates
@@ -200,7 +201,7 @@ def _load(request: Request, task_id: str):
     svc = _svc(request)
     row = svc.resolve(task_id)
     text, _ = svc.vault.read_text(row["path"])
-    doc = Document.parse(text)
+    doc = TaskDocument.parse(text)
     return dict(row), to_jsonable(doc.data()), doc.body
 
 

@@ -10,6 +10,28 @@
     "titulo": { "type": "string", "minLength": 1 },
     "status": { "enum": ["aberta", "aguardando", "feita", "cancelada"] },
     "modo": { "enum": ["unica", "recorrente"] },
+    "categoria": {
+      "$comment": "Absent or null means 'geral'.",
+      "enum": ["prioritario", "importante", "desejavel", "rotina_casa", "obrigacao_pagamento", "geral", null]
+    },
+    "prazo": {
+      "$comment": "The day the task is due, without a time. It never schedules a reminder: that is 'quando'.",
+      "type": ["string", "null"],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "planejamentos": {
+      "$comment": "Days to work on the task. The app also checks what a schema can't: unique ids, days that exist, one 'planejado' per day. An id is added when missing. 'trabalhado' is reserved for partial progress.",
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "required": ["dia", "status"],
+        "properties": {
+          "id": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$" },
+          "dia": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "status": { "enum": ["planejado", "concluido", "cancelado", "trabalhado"] }
+        }
+      }
+    },
     "quando": {
       "type": ["string", "null"],
       "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{1,2}:\\d{2})?$"

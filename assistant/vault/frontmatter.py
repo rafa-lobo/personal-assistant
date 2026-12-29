@@ -21,24 +21,42 @@ from io import StringIO
 from typing import Any
 
 from ruamel.yaml import YAML
+from ruamel.yaml.constructor import SafeConstructor
 from ruamel.yaml.error import YAMLError
 
 _parsers = threading.local()
 
 
-def _parser() -> YAML:
+class _ImpossibleDatesAsText(SafeConstructor):
+    def construct_yaml_timestamp(self, node, values=None):
+        try:
+            return super().construct_yaml_timestamp(node, values)
+        except ValueError:  # 2027-02-30
+            return node.value
+
+
+_ImpossibleDatesAsText.add_constructor(
+    "tag:yaml.org,2002:timestamp", _ImpossibleDatesAsText.construct_yaml_timestamp
+)
+
+
+def _parser(impossible_dates: bool = False) -> YAML:
     """A YAML instance keeps the state of the document it is reading: one per thread."""
-    yaml = getattr(_parsers, "safe", None)
+    name = "lenient" if impossible_dates else "safe"
+    yaml = getattr(_parsers, name, None)
     if yaml is None:
         yaml = YAML(typ="safe", pure=True)
+        if impossible_dates:
+            yaml.Constructor = _ImpossibleDatesAsText
         # Hand-edited files sometimes repeat a key. Read them anyway (the first value
         # wins, as in ruamel); the indexer reports duplicates as problems and writes
         # collapse them.
         yaml.allow_duplicate_keys = True
-        _parsers.safe = yaml
+        setattr(_parsers, name, yaml)
     return yaml
 
 
+_BLOCK_SCALAR = re.compile(r"^(?:[&!]\S*\s+)*[|>]")
 _KEY_LINE = re.compile(r"^(?![\s#-])([^:\n]+?):(?:[ \t]|$)")
 
 
@@ -52,9 +70,10 @@ def normalize_newlines(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def parse_yaml(source: str) -> Any:
+def parse_yaml(source: str, *, impossible_dates: bool = False) -> Any:
+    """`impossible_dates`: a date that doesn't exist is kept as text instead of refused."""
     try:
-        return _parser().load(StringIO(source))
+        return _parser(impossible_dates).load(StringIO(source))
     except YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
         where = f" (linha {mark.line + 1})" if mark is not None else ""
@@ -77,6 +96,7 @@ class Document:
     body: str = ""
     has_frontmatter: bool = False
     closing: str = "---\n"  # the closing delimiter line as found (may lack \n at EOF)
+    keeps_impossible_dates = False  # not a field: see tasks/document.py
 
     @classmethod
     def parse(cls, text: str) -> Document:
@@ -112,7 +132,7 @@ class Document:
         """Parsed frontmatter. Raises FrontmatterError when the YAML is broken."""
         if not self.has_frontmatter or not any(line.strip() for line in self.lines):
             return {}
-        value = parse_yaml("\n".join(self.lines))
+        value = parse_yaml("\n".join(self.lines), impossible_dates=self.keeps_impossible_dates)
         if value is None:
             return {}
         if not isinstance(value, dict):
@@ -134,8 +154,9 @@ class Document:
     def _spans(self) -> list[tuple[str, int, int]]:
         """(key, first line index, end index exclusive) for each top-level key.
 
-        A key owns its own line plus following indented / list continuation lines.
-        Comments and blank lines between keys belong to nobody.
+        A key owns its own line plus the indented and list lines after it, also past
+        blank lines and comments when its value goes on below them. Comments and blank
+        lines between keys belong to nobody.
         """
         spans: list[tuple[str, int, int]] = []
         i, n = 0, len(self.lines)
@@ -145,11 +166,21 @@ class Document:
                 i += 1
                 continue
             key = m.group(1).strip().strip("'\"")
-            j = i + 1
-            while j < n and self.lines[j][:1] in (" ", "\t", "-") and self.lines[j].strip():
-                j += 1
-            spans.append((key, i, j))
-            i = j
+            block_text = bool(_BLOCK_SCALAR.match(self.lines[i][m.end() :].strip()))
+            end = i + 1
+            for at in range(i + 1, n):
+                line = self.lines[at]
+                text = line.strip()
+                if not text:
+                    continue
+                if line[0] in " \t-":
+                    # A comment after a gap is between keys, unless it is a block's text.
+                    if at == end or block_text or not text.startswith("#"):
+                        end = at + 1
+                elif not text.startswith("#"):
+                    break
+            spans.append((key, i, end))
+            i = end
         return spans
 
     # ---- editing -------------------------------------------------------
