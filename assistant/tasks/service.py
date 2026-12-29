@@ -429,8 +429,10 @@ class TaskService:
         until: str | dt.date | dt.datetime,
         *,
         actor: str,
+        keep_time: bool = False,
         expect: str | None = None,
     ) -> ActionResult:
+        """`keep_time`: a day alone keeps the time the reminder had."""
         try:
             target = parse_when(until) if not isinstance(until, dt.date) else until
         except ValueError as exc:
@@ -452,8 +454,12 @@ class TaskService:
                 if isinstance(target, dt.datetime):
                     doc.set("lembrar", target.strftime("%H:%M"), after=preceding("lembrar"))
                 return f"cobrança adiada para {format_when(target)}"
-            doc.set("quando", yaml_when(target), after=preceding("quando"))
-            return f"adiada para {format_when(target)}"
+            new = target
+            timed = isinstance(task.when, dt.datetime) and not isinstance(target, dt.datetime)
+            if keep_time and timed:
+                new = dt.datetime.combine(target, task.when.time())
+            doc.set("quando", yaml_when(new), after=preceding("quando"))
+            return f"adiada para {format_when(new)}"
 
         return self._edit(
             ref,
@@ -473,7 +479,7 @@ class TaskService:
         except DurationError as exc:
             raise TaskError(str(exc)) from None
         target = d.add(self.now()) if d.is_subday else d.add(self.now().date())
-        return self.snooze(ref, target, actor=actor, expect=expect)
+        return self.snooze(ref, target, actor=actor, keep_time=True, expect=expect)
 
     def mark_waiting(
         self,

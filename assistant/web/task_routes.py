@@ -35,6 +35,7 @@ from .task_form import (
     WEEKDAYS,
     FormError,
     TaskForm,
+    clock_text,
     describe_repeat,
     place_choices,
     with_current,
@@ -287,6 +288,9 @@ def _panel_context(request: Request, task_id: str) -> dict[str, Any]:
     form = TaskForm.from_task(fm, found["description"])
     cfg = svc.runtime.config
     places = place_choices(request.app.state.db, cfg.folder("areas"), cfg.folder("projetos"))
+    if fm.get("status") == "aguardando":  # its reminder is the follow-up
+        due = found["task"]["due_at"] or ""
+        form = replace(form, data=due[:10], hora=clock_text(fm.get("lembrar")))
     known = {value for _, options in places for value, _ in options}
     if form.onde and form.onde not in known:
         current = (form.onde, where_label(found["task"], cfg))
@@ -355,6 +359,8 @@ def _edit_section(svc: TaskService, task_id: str, action: str, form):
         value = form.get(name)
         return default if value is None else str(value).strip()
 
+    if action == "lembrete" and fm.get("status") == "aguardando":
+        return _move_follow_up(svc, task_id, found, text("data"), text("hora"))
     if action == "titulo":
         title = " ".join(text("titulo").split())  # it wraps on screen, it is one line in the note
         now = replace(was, titulo=title if title != " ".join(was.titulo.split()) else was.titulo)
@@ -387,6 +393,19 @@ def _edit_section(svc: TaskService, task_id: str, action: str, form):
                 now.dia_mes = str(int(first[8:10]))
     fields, new_description = now.changes(fm, description)
     return svc.update(task_id, fields, new_description, actor="app")
+
+
+def _move_follow_up(svc: TaskService, task_id: str, found: dict, day: str, hour: str):
+    """The reminder of a waiting task is when to follow up."""
+    if not day:
+        raise TaskError("informe o dia da cobrança; para não cobrar mais, retome a tarefa")
+    had_hour = clock_text(found["fields"].get("lembrar"))
+    if day != (found["task"]["due_at"] or "")[:10]:
+        result = svc.snooze(task_id, f"{day} {hour}".strip(), actor="app")
+        if hour or not had_hour:
+            return result
+    fields = {"lembrar": hour or None} if hour != had_hour else {}
+    return svc.update(task_id, fields, actor="app")
 
 
 def _act(svc: TaskService, task_id: str, action: str, form):

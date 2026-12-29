@@ -2,9 +2,12 @@
 
 - `quando` (the reminder) follows the rule, past the occurrence being finished, so
   finishing early doesn't land on the same day again.
-- `prazo` keeps its distance to the rule's day: repeats on the 1st and due on the 5th
-  is due on the 5th of the next month, however late or early it was finished and
+- In a rule of weekdays `prazo` lands on the chosen days.
+- Otherwise it keeps its distance to the rule's day: repeats on the 1st and due on the
+  5th is due on the 5th of the next month, however late or early it was finished and
   wherever the reminder was snoozed to.
+- A monthly day from 29 to 31 is the last day of a shorter month. A rule that took its
+  day from the date gets it written, so that February doesn't turn a 31 into a 28.
 - A task with a deadline and no reminder never gains a reminder.
 - `COUNT` says how many occurrences remain, since the rule restarts from the current
   one: each completion counts it down.
@@ -14,7 +17,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .model import Task, TaskError, as_date, parse_rrule
 from .schedule import next_occurrence
@@ -60,30 +63,54 @@ def _after_interval(task: Task, today: dt.date) -> Advance:
 
 def _by_rule(task: Task, today: dt.date) -> Advance:
     time = task.when.time() if isinstance(task.when, dt.datetime) else dt.time()
+    # The reminder's own day, kept through short months.
+    by_when = task
+    if task.when is not None:
+        by_when = replace(task, repeat=_with_day(task.repeat, as_date(task.when)))
     if task.deadline is None:
+        rule = by_when.repeat
         start = dt.datetime.combine(as_date(task.when) if task.when else today, time)
-        when = next_occurrence(task, today)
+        when = next_occurrence(by_when, today)
         if when is None:
             return Advance(task.when, None, task.repeat, ended=True)
         reached = when if isinstance(when, dt.datetime) else dt.datetime.combine(when, time)
         deadline = None
     else:
         base = _rule_day(task)
-        distance = task.deadline - base
+        rule = _with_day(task.repeat, base)
+        if _on_weekdays(rule):
+            distance, finishing = dt.timedelta(0), task.deadline
+        else:
+            distance, finishing = task.deadline - base, base
         # The next one still to come, not the next month's when this one was finished late.
-        after = max(base, today - distance)
+        after = max(finishing, today - distance)
         start = dt.datetime.combine(base, time)
-        reached = parse_rrule(task.repeat, start).after(dt.datetime.combine(after, dt.time.max))
+        reached = parse_rrule(rule, start).after(dt.datetime.combine(after, dt.time.max))
         if reached is None:
             return Advance(task.when, task.deadline, task.repeat, ended=True)
         deadline = reached.date() + distance
         when = None
         if task.when is not None:
-            when = next_occurrence(task, today, finishing=base) or task.when
-    repeat = _count_down(task.repeat, start, reached)
+            when = next_occurrence(by_when, today, finishing=finishing) or task.when
+    repeat = _count_down(rule, start, reached)
     if repeat is None:
         return Advance(task.when, task.deadline, task.repeat, ended=True)
     return Advance(when, deadline, repeat)
+
+
+def _on_weekdays(rule: str) -> bool:
+    parts = dict(_parts(rule))
+    return parts.get("FREQ", "").upper() in ("WEEKLY", "DAILY") and "BYDAY" in parts
+
+
+def _with_day(rule: str, day: dt.date) -> str:
+    """A monthly rule that takes its day from the date, with the day written if 29 to 31."""
+    parts = dict(_parts(rule))
+    if day.day < 29 or "\n" in rule or "DTSTART" in rule.upper():
+        return rule
+    if parts.get("FREQ", "").upper() != "MONTHLY" or (_DAY_PARTS | {"BYSETPOS"}) & set(parts):
+        return rule
+    return f"{rule.strip().rstrip(';')};BYMONTHDAY={day.day}"
 
 
 def _parts(rule: str) -> list[tuple[str, str]]:

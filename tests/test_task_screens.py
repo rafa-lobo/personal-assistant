@@ -379,3 +379,12 @@ def test_a_finished_recurrence_edited_since_cannot_be_finished_from_concluidas(w
     done = html[html.index('data-group="concluidas"') :]
     done = done[: done.index("</section>")]
     assert 'data-row="rg7pl4nt"' in done and 'value="complete"' not in done
+
+
+def test_the_date_of_a_waiting_task_moves_its_follow_up(web):
+    ref = web.note("Espera", status="aguardando", extra=f"aguardando_desde: {MON}\n")
+    assert web.act(ref, "lembrete", data=FRI, hora="15:00").json()["ok"]
+    fm = web.fm(ref)
+    assert (fm["cobrar_em"], fm["lembrar"]) == ("4 dias", "15:00") and "quando" not in fm
+    assert web.tasks.resolve(ref)["due_at"] == f"{FRI} 15:00"
+    assert f'name="data" value="{FRI}"' in web.client.get(f"/t/{ref}/painel").text

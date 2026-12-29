@@ -289,6 +289,8 @@ def describe_repeat(task: dict[str, Any]) -> str | None:
         text = "toda " + ", ".join(names[d] for d in parsed["days"])
     elif parsed["kind"] == "mensal_dia":
         text = f"todo dia {parsed['monthday']}"
+        if int(parsed["monthday"]) > 28:
+            text += " (ou no último do mês)"
     else:
         text = f"último(a) {WEEKDAY_NAMES[parsed['lastday']]} do mês"
     return text + left

@@ -81,14 +81,24 @@ The home tab shows this same component.
   (`tasks/history.py`). Free text is one line and comes last, so it can't forge facts.
 - Actions on screen carry the occurrence they were shown for and notifications the one
   they announced, so a repeated tap or an old notification can't act on the next one.
+- The title saves itself on leaving the field, Enter or closing the panel.
+- A second click on the same spot within a moment is ignored, so that a double click
+  can't act on the row that moved there. Selecting text or Esc never drops unsaved text.
+- *Amanhã* keeps the reminder's time. On a waiting task the reminder's date is the
+  follow-up's: changing it rewrites `cobrar_em`.
 - Planning, categories and deadlines never touch a reminder or its nagging. An edit closes
   an open reminder only if it moved it.
 
 ## Recurrence
 
 - Finishing early advances past the occurrence being finished.
-- `prazo` keeps its distance to the rule's day (on the 1st, due on the 5th). Finished late,
-  it goes to the next deadline still to come.
+- In a rule of weekdays (`BYDAY`, daily or weekly) `prazo` lands on the chosen days. In
+  other rules it keeps its distance to the rule's day (on the 1st, due on the 5th).
+  Finished late, it goes to the next deadline still to come.
+- A monthly day from 29 to 31 is the last day of a shorter month. `BYMONTHDAY=31` is read
+  that way, and a plain `FREQ=MONTHLY` gets `BYMONTHDAY` written when first finished, so
+  that the 31st comes back after February. Other calendar apps read that rule as skipping
+  those months.
 - `quando` follows the rule. A task with a deadline and no reminder never gains one. A
   recurring task needs one of the two.
 - An old recurring note with neither still gets `quando` when finished, as it always did.
@@ -157,6 +167,11 @@ Check on real devices, as automated tests can't:
 
 - Not built yet: partial progress (`trabalhado`), checklists, a weekly screen, new
   reminder features. Lembretes is a simple list.
+- **For later:** a monthly rule on an early day with the deadline at the end of the month
+  drifts. Repeating on the 1st and due on 31/01 is next due on 03/03, then 03/04: the
+  distance in days doesn't fit February, and the note doesn't store the intended due day.
+  A fix needs that day in the format. Until then, repeat on the due day itself (31 is the
+  last day of shorter months).
 - Changing a title or project doesn't move or rename the file, so links keep working.
 - The first 7 days are buttons. Other days use the device's date picker, which follows
   the device's language.

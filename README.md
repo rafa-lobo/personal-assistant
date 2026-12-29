@@ -459,6 +459,7 @@ read/write round trip byte for byte (after LF normalization), and with
 
 ```bash
 uv run pytest
+uv run --with playwright pytest tests/test_task_browser.py   # clicks and keys, needs Chromium
 uv run ruff check . && uv run ruff format --check .
 pre-commit install            # gitleaks + ruff on every commit
 ```

@@ -760,3 +760,36 @@ def test_today_follows_the_configured_time_zone(services, monkeypatch, zone, day
     services.runtime.config.tz = __import__("zoneinfo").ZoneInfo(zone)
     monkeypatch.setattr(dt, "datetime", Now)
     assert services.tasks.now().date().isoformat() == day
+
+
+def test_tomorrow_keeps_the_time_of_the_reminder(box):
+    ref = box.note(extra=f'quando: "{TUE} 23:30"')
+    box.tasks.apply_action(ref, "tomorrow", actor="app")
+    assert box.fm["quando"] == f"{WED} 23:30"
+
+
+@pytest.mark.parametrize(
+    ("rule", "due", "next_due"),
+    [
+        ("FREQ=WEEKLY;BYDAY=MO,WE,FR", TUE, WED),
+        ("FREQ=WEEKLY;BYDAY=MO,WE,FR", WED, FRI),
+        ("FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR", "2027-01-09", "2027-01-11"),
+        ("FREQ=MONTHLY;BYMONTHDAY=1", TUE, "2027-02-05"),
+    ],
+)
+def test_weekdays_land_on_the_chosen_days(box, rule, due, next_due):
+    ref = box.note(mode="recorrente", extra=f"repetir: {rule}\nprazo: {due}")
+    box.tasks.complete(ref, actor="app")
+    assert box.fm["prazo"] == next_due
+
+
+@pytest.mark.parametrize("dated", ["prazo", "quando"])
+@pytest.mark.parametrize("rule", ["FREQ=MONTHLY", "FREQ=MONTHLY;BYMONTHDAY=31"])
+def test_the_31st_is_the_last_day_of_shorter_months(box, dated, rule):
+    ref = box.note(mode="recorrente", extra=f"repetir: {rule}\n{dated}: 2027-01-31")
+    seen = []
+    for today in ((2027, 1, 31), (2027, 2, 28), (2027, 3, 31), (2027, 4, 30)):
+        box.clock.set(*today, 9, 0)
+        box.tasks.complete(ref, actor="app")
+        seen.append(box.fm[dated])
+    assert seen == ["2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31"]

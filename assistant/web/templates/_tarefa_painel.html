@@ -29,7 +29,7 @@
     {{ start('titulo') }}
       {{ category_mark(t.category) }}
       <textarea name="titulo" rows="1" aria-label="Título" required maxlength="500" autocomplete="off" enterkeyhint="done" data-one-line>{{ form.titulo }}</textarea>
-      <button class="btn small title-save">Salvar</button>
+      <noscript><button class="btn small title-save">Salvar</button></noscript>
     </form>
     <p class="task-labels">
       <span class="place">{{ where }}</span>
@@ -168,7 +168,7 @@
       <small>{% if t.due_at %}{{ reminder_label(t, tasks_today) }}{% else %}sem lembrete{% endif %}{% if describe_repeat(t) %} · {{ describe_repeat(t) }}{% endif %}</small>
     </summary>
 
-    <h4>Avisar em</h4>
+    <h4>{{ 'Cobrar em' if t.status == 'aguardando' else 'Avisar em' }}</h4>
     {{ start('lembrete') }}
       <div class="field-row">
         <label class="field"><span>Data</span><input type="date" name="data" value="{{ form.data }}"></label>
@@ -176,7 +176,7 @@
       </div>
       <button class="btn">Salvar lembrete</button>
     </form>
-    {% if fm.quando %}
+    {% if fm.quando and t.status != 'aguardando' %}
     {{ start('lembrete', 'sem-lembrete') }}<input type="hidden" name="data" value=""><input type="hidden" name="hora" value=""><button class="btn">Remover lembrete</button></form>
     {% endif %}
     {% if active and t.due_at %}
@@ -190,7 +190,7 @@
     {{ start('snooze_to') }}
       <div class="inline-form">
         <input type="date" name="until_date" required min="{{ tasks_today.isoformat() }}" aria-label="Adiar para o dia">
-        <input type="time" name="until_time" aria-label="Hora">
+        <input type="time" name="until_time" value="{{ form.hora }}" aria-label="Hora">
         <button class="btn">Adiar</button>
       </div>
     </form>

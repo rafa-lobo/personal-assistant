@@ -15,12 +15,56 @@
   let toastTimer = 0;
   let addQueue = Promise.resolve();
 
+  // A double click must not reach what moved under the pointer: the next row, or what is
+  // behind a sheet that just opened or closed. The same goes for a double Enter on a circle,
+  // as the focus moves to the next one.
+  const TOO_SOON = 600; // ms
+  const JUST_CHANGED = 400; // ms
+  const SAME_SPOT = 24; // px
+  let lastClick = null;
+  let lastKeyed = -TOO_SOON;
+  let changedAt = -TOO_SOON;
+  const screenChanged = () => (changedAt = performance.now());
+
+  function repeated(event) {
+    const at = event.target;
+    const now = performance.now();
+    if (event.detail === 0) {
+      if (!at.closest("[data-circle]")) return false;
+      const again = now - lastKeyed < TOO_SOON;
+      lastKeyed = now;
+      return again;
+    }
+    if (at.closest("input, textarea, select, [data-quick-add]")) return false;
+    const before = lastClick;
+    lastClick = { x: event.clientX, y: event.clientY, at: now };
+    if (!before || Math.hypot(lastClick.x - before.x, lastClick.y - before.y) > SAME_SPOT) return false;
+    // The second part is for slow storage: the screen moved just before the second click.
+    return now - before.at < TOO_SOON || (changedAt > before.at && now - changedAt < JUST_CHANGED);
+  }
+
+  // Esc, the back button or scrolling in between: the next click is a new intention.
+  const newIntention = () => (lastClick = null);
+  document.addEventListener("wheel", newIntention, { passive: true });
+  document.addEventListener("keydown", (event) => event.key === "Escape" && newIntention());
+
+  document.addEventListener(
+    "click",
+    (event) => {
+      if (!repeated(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    },
+    true
+  );
+
   // ---- talking to the server ------------------------------------------------
 
   async function post(url, body) {
     let res;
     try {
-      res = await fetch(url, { method: "POST", headers: HEADERS, body, credentials: "same-origin" });
+      // keepalive: a title being saved as the page is left still arrives
+      res = await fetch(url, { method: "POST", headers: HEADERS, body, credentials: "same-origin", keepalive: url.endsWith("/acao") && body.get("action") === "titulo" });
     } catch (_) {
       return { ok: false, message: OFFLINE };
     }
@@ -47,15 +91,8 @@
   // ---- saying what happened -------------------------------------------------
 
   function say(text, { error = false, button = null } = {}) {
-    const inSheet = sheet?.open;
-    const said = inSheet ? sheet.querySelector("[data-said]") : null;
-    if (said) {
-      said.textContent = text;
-      said.classList.toggle("error", error);
-      return;
-    }
-    if (!toastBox) return;
-    clearTimeout(toastTimer);
+    const said = sheet?.open ? sheet.querySelector("[data-said]") : null;
+    if (!said && !toastBox) return;
     const span = document.createElement("span");
     span.textContent = text;
     const parts = [span];
@@ -65,11 +102,18 @@
       el.className = "toast-action";
       el.textContent = button.label;
       el.addEventListener("click", () => {
-        toastBox.hidden = true;
+        if (said) said.replaceChildren();
+        else toastBox.hidden = true;
         button.run();
       });
       parts.push(el);
     }
+    if (said) {
+      said.classList.toggle("error", error);
+      said.replaceChildren(...parts);
+      return;
+    }
+    clearTimeout(toastTimer);
     toastBox.classList.toggle("error", error);
     toastBox.replaceChildren(...parts);
     toastBox.hidden = false;
@@ -104,6 +148,7 @@
     const part = held?.matches("[data-circle]") ? "[data-circle]" : ".task-main";
 
     board.replaceWith(fresh);
+    screenChanged();
     markNewest();
     const heading = document.querySelector("[data-today-label]");
     const freshHeading = doc.querySelector("[data-today-label]");
@@ -114,6 +159,48 @@
       target?.querySelector(part)?.focus({ preventScroll: true });
     }
   }
+
+  // ---- the title saves itself ------------------------------------------------
+
+  let titleSaves = Promise.resolve(true);
+  let titleRefused = null; // not tried again until it changes, so the panel can still close
+
+  const titleBox = () => panelHolder()?.querySelector("textarea[data-one-line]");
+  const titleChanged = (box) => !!box && box.value !== box.defaultValue && box.value !== titleRefused;
+
+  // On leaving the field, Enter and closing. Not as it is typed: each save is a history line.
+  // Nothing is said on success: a message would move what is about to be clicked.
+  function saveTitle() {
+    const box = titleBox();
+    if (!titleChanged(box)) return titleSaves;
+    const typed = box.value;
+    const before = box.defaultValue;
+    const url = box.form.getAttribute("action");
+    const body = new FormData(box.form);
+    box.defaultValue = typed; // on its way: not unsaved, and not sent twice
+    box.value = typed;
+    titleSaves = titleSaves.then(async () => {
+      const out = await post(url, body);
+      if (out.ok) {
+        titleRefused = null;
+        refreshBoard();
+        return true;
+      }
+      titleRefused = typed;
+      if (box.isConnected) {
+        const now = box.value;
+        box.defaultValue = before;
+        box.value = now;
+      }
+      say(`Título “${typed}” não salvo: ${out.message}`, { error: true });
+      return false;
+    });
+    return titleSaves;
+  }
+
+  document.addEventListener("change", (event) => event.target.matches("[data-one-line]") && saveTitle());
+  document.addEventListener("visibilitychange", () => document.hidden && saveTitle());
+  addEventListener("pagehide", () => saveTitle());
 
   // ---- a task's details -------------------------------------------------------
 
@@ -157,6 +244,7 @@
     const top = holder.scrollTop;
 
     holder.innerHTML = html; // our own template, escaped by the server
+    screenChanged();
     for (const d of holder.querySelectorAll("details[data-key]")) {
       if (open.has(d.dataset.key)) d.open = open.get(d.dataset.key);
     }
@@ -186,6 +274,7 @@
     said.classList.remove("error");
     body.replaceChildren();
     if (!sheet.open) sheet.showModal();
+    screenChanged();
     const round = ++panelRound;
     const html = await getPage(`${url}/painel`);
     if (round !== panelRound || !sheet.open) return;
@@ -216,6 +305,7 @@
     if (!sheet?.open) return;
     panelRound += 1;
     sheet.close();
+    screenChanged();
     sheet.querySelector("[data-sheet-body]").replaceChildren();
     sheetUrl = null;
     if (opener) document.querySelector(`.task-row[data-row="${CSS.escape(opener)}"] .task-main`)?.focus({ preventScroll: true });
@@ -223,6 +313,10 @@
 
   function closeSheet({ saved = false } = {}) {
     if (!sheet?.open) return false;
+    if (titleChanged(titleBox())) {
+      saveTitle().then((ok) => ok && closeSheet({ saved }));
+      return false;
+    }
     if (!saved && unsaved(sheet).length && !confirm("Descartar o que não foi salvo?")) return false;
     const pushed = history.state?.taskSheet;
     shutSheet();
@@ -233,6 +327,8 @@
   addEventListener("popstate", (event) => {
     if (!sheet) return;
     if (sheet.open) {
+      newIntention(); // only the back button gets here with the sheet open
+      saveTitle();
       if (unsaved(sheet).length && !confirm("Descartar o que não foi salvo?")) {
         history.pushState({ taskSheet: sheetUrl }, "");
         return;
@@ -245,16 +341,32 @@
   if (history.state?.taskSheet) history.replaceState(null, "");
 
   if (sheet) {
+    const onBackdrop = (event) => {
+      if (event.target !== sheet) return false;
+      const box = sheet.getBoundingClientRect();
+      return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+    };
+    let pressedBackdrop = false;
+    sheet.addEventListener("pointerdown", (event) => (pressedBackdrop = onBackdrop(event)));
+    sheet.addEventListener("click", (event) => {
+      if (event.target.closest("[data-sheet-close]")) closeSheet();
+      // Selecting text may end outside: only a click that also began there closes.
+      else if (pressedBackdrop && onBackdrop(event)) closeSheet();
+    });
     sheet.addEventListener("cancel", (event) => {
       event.preventDefault();
       closeSheet();
     });
-    sheet.addEventListener("click", (event) => {
-      if (event.target.closest("[data-sheet-close]")) closeSheet();
-      if (event.target !== sheet) return;
-      const box = sheet.getBoundingClientRect();
-      const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
-      if (!inside) closeSheet();
+    // The browser lets a repeated Esc through `cancel`, so the key is taken before it.
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !sheet.open) return;
+      event.preventDefault();
+      if (!event.repeat) closeSheet();
+    });
+    sheet.addEventListener("close", () => {
+      if (sheet.open || !sheetUrl) return; // closed by this script
+      sheet.showModal(); // closed by the browser alone: put it back and close it properly
+      closeSheet();
     });
   }
 
@@ -272,6 +384,7 @@
   async function send(form, submitter) {
     if (form.dataset.busy) return;
     form.dataset.busy = "1";
+    await saveTitle(); // first, so the refreshed panel has the new title
     const body = new FormData(form);
     if (submitter?.name) body.set(submitter.name, submitter.value);
     const out = await post(form.getAttribute("action"), body);
@@ -344,6 +457,9 @@
       input.value = "";
       input.focus();
       if (title) add(title);
+    } else if (form.querySelector("[data-one-line]")) {
+      event.preventDefault();
+      saveTitle();
     } else if (form.matches("form[data-task]")) {
       event.preventDefault();
       send(form, event.submitter);

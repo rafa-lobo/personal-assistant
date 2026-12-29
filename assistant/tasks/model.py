@@ -123,6 +123,23 @@ def as_date(value: dt.date | dt.datetime) -> dt.date:
     return value.date() if isinstance(value, dt.datetime) else value
 
 
+def _month_end(text: str) -> str:
+    """A monthly rule on the 29th, 30th or 31st is the last day of a shorter month."""
+    if "\n" in text:
+        return text
+    parts = [p.strip() for p in text[len("RRULE:") :].split(";") if "=" in p]
+    keys = {k.strip().upper(): v.strip() for k, v in (p.split("=", 1) for p in parts)}
+    day = keys.get("BYMONTHDAY", "")
+    others = {k for k in keys if k.startswith("BY")} - {"BYMONTHDAY", "BYMONTH"}
+    if keys.get("FREQ", "").upper() != "MONTHLY" or others:
+        return text
+    if day not in ("29", "30", "31"):
+        return text
+    kept = [p for p in parts if not p.upper().startswith("BYMONTHDAY")]
+    days = ",".join(str(n) for n in range(28, int(day) + 1))
+    return "RRULE:" + ";".join([*kept, f"BYMONTHDAY={days}", "BYSETPOS=-1"])
+
+
 def parse_rrule(rule: str, dtstart: dt.datetime):
     text = rule.strip()
     if not text.upper().startswith("RRULE:"):
@@ -131,7 +148,7 @@ def parse_rrule(rule: str, dtstart: dt.datetime):
         # dateutil would look for the next date forever
         raise ValueError(f"regra de repetição inválida: {rule!r} (INTERVAL deve ser 1 ou mais)")
     try:
-        return rrulestr(text, dtstart=dtstart)
+        return rrulestr(_month_end(text), dtstart=dtstart)
     except (ValueError, TypeError) as exc:
         raise ValueError(f"regra de repetição inválida: {rule!r} ({exc})") from None
 
