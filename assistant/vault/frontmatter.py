@@ -316,6 +316,8 @@ def to_jsonable(value: Any) -> Any:
         return value.strftime("%Y-%m-%d %H:%M")
     if isinstance(value, dt.date):
         return value.isoformat()
+    if isinstance(value, bytes | set):  # !!binary, !!set: one such note mustn't stop the sync
+        return str(value)
     return value
 
 

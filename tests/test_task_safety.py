@@ -328,3 +328,12 @@ def test_a_write_conflict_is_shown_instead_of_a_server_error(logged_client, monk
     data = {"action": "complete", "ocorrencia": token}
     r = logged_client.post("/t/l1g4r4st/acao", data=data, headers={"X-Task-Request": "1"})
     assert r.status_code < 500 and "tente de novo" in r.text
+
+
+@pytest.mark.parametrize("line", ["insistir_max: 99999999999999999999", "anexo: !!binary aGk="])
+def test_odd_values_typed_by_hand_do_not_break_the_sync(svc, vault_dir, line):
+    (vault_dir / INBOX / "Estranha.md").write_text(
+        f"---\ntipo: tarefa\ntitulo: E\nstatus: aberta\nmodo: unica\n{line}\n---\n"
+    )
+    svc.sync_once()
+    assert svc.db.query_one("SELECT last_error FROM sync_state")["last_error"] is None

@@ -208,6 +208,8 @@ def today_page(request: Request):
         habits=[habit_stats.habit_stats(h, data, today) for h in tracked],
         states={"done": DONE, "missed": MISSED, "no_data": NO_DATA},
         saved=request.query_params.get("salvo"),
+        msg=request.query_params.get("msg"),
+        error=request.query_params.get("erro"),
         schema_ok=schema is not None,
         first_sync=request.app.state.services.first_sync_running,
         connection_problem=request.app.state.services.connection_problem,

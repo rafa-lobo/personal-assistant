@@ -105,12 +105,9 @@
 
     board.replaceWith(fresh);
     markNewest();
-    {
-      const selector = "[data-today-label]";
-      const here = document.querySelector(selector);
-      const there = doc.querySelector(selector);
-      if (here && there) here.textContent = there.textContent;
-    }
+    const heading = document.querySelector("[data-today-label]");
+    const freshHeading = doc.querySelector("[data-today-label]");
+    if (heading && freshHeading) heading.textContent = freshHeading.textContent;
     if (held) {
       const rows = [...fresh.querySelectorAll(".task-row")];
       const target = rows.find((r) => row && r.dataset.row === row.dataset.row) || rows[Math.min(position, rows.length - 1)];
@@ -176,7 +173,7 @@
       const same = controls.find(
         (c) => c.form?.dataset.key === focus.key && c.name === focus.name && c.value === focus.value
       );
-      const target = same?.checkVisibility() ? same : holder.querySelector(".main-actions button, input:not([type=hidden])");
+      const target = same?.getClientRects().length ? same : holder.querySelector(".main-actions button, textarea");
       target?.focus({ preventScroll: true });
     }
   }
@@ -351,6 +348,12 @@
       event.preventDefault();
       send(form, event.submitter);
     }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing || !event.target.matches("[data-one-line]")) return;
+    event.preventDefault();
+    event.target.form.requestSubmit();
   });
 
   document.addEventListener("click", (event) => {

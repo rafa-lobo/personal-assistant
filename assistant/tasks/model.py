@@ -50,6 +50,7 @@ FIELD_ORDER = [
     "criada_por",
 ]
 DATE_FIELDS = ("prazo", "quando", "aguardando_desde", "ultima_conclusao")
+NAG_MAX = 1_000_000
 NO = ("não", "nao", False)
 _ID_ALPHABET = string.ascii_lowercase + string.digits
 _INTERVAL = re.compile(r"INTERVAL\s*=\s*([+-]?\d+)", re.IGNORECASE)
@@ -284,6 +285,8 @@ class TaskValidator:
             task.repeat = str(fm["repetir"]).strip()
             guard(lambda: parse_rrule(task.repeat, dt.datetime(2000, 1, 1)))
 
+        if isinstance(task.nag_max, int) and task.nag_max > NAG_MAX:
+            errors.append(f"campo 'insistir_max': valor grande demais (no máximo {NAG_MAX})")
         has_repeat, has_interval = bool(fm.get("repetir")), bool(fm.get("intervalo_apos_conclusao"))
         if task.mode == RECURRING and has_repeat == has_interval:
             errors.append(

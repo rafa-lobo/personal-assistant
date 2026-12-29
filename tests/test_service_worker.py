@@ -68,6 +68,13 @@ def test_push_survives_a_logout(run):
     assert run["push"] == {"title": "Lembrete", "opened": ["/tarefas"], "unregistered": False}
 
 
+def test_a_notification_action_names_its_occurrence(run):
+    assert run["action"] == {
+        "url": "/api/tasks/curso123/action",
+        "sent": {"action": "done", "occurrence": "2027-01-05 09:00"},
+    }
+
+
 def test_login_page_asks_to_clear_and_logout_keeps_storage(logged_client):
     r = logged_client.post("/logout", follow_redirects=False)
     assert "clear-site-data" not in r.headers  # "storage" would drop the push subscription

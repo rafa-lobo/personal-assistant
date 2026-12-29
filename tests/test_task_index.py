@@ -61,7 +61,7 @@ def test_plans_leave_the_index_with_their_file(services, vault_dir):
     path = write(vault_dir, NOTE)
     services.sync_once()
     services.vault.trash(path, actor="t")
-    assert services.db.query("SELECT * FROM task_plans") == []
+    assert services.db.query("SELECT * FROM task_plans WHERE path = ?", (path,)) == []
 
 
 def test_reindex_rebuilds_plans_and_keeps_reminder_state(services, vault_dir):
@@ -70,10 +70,11 @@ def test_reindex_rebuilds_plans_and_keeps_reminder_state(services, vault_dir):
     engine = ReminderEngine(services.db, services.runtime, None, services.checkins)
     engine._occurrence("l1g4r4st", dt.datetime(2026, 12, 11, 14))
     services.db.execute("UPDATE reminder_occurrences SET attempts = 2")
-    plans = [tuple(r) for r in services.db.query("SELECT * FROM task_plans")]
+    in_order = "SELECT * FROM task_plans ORDER BY path, day"
+    plans = [tuple(r) for r in services.db.query(in_order)]
     services.indexer.reindex_all()
     services.indexer.reindex_all()
-    assert [tuple(r) for r in services.db.query("SELECT * FROM task_plans")] == plans
+    assert [tuple(r) for r in services.db.query(in_order)] == plans
     assert services.db.query_one("SELECT attempts FROM reminder_occurrences")["attempts"] == 2
 
 

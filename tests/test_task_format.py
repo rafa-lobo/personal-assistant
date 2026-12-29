@@ -146,6 +146,8 @@ def test_a_stricter_vault_schema_still_counts():
 def test_both_schemas_are_the_same_and_agree_with_the_code():
     override = json.loads((EXAMPLE / "_sistema/tipos/tarefa.json").read_text())
     assert override == DEFAULT_SCHEMA
+    task, errors = TaskValidator().validate("x.md", override["examples"][0])
+    assert not errors and not task.field_errors and len(task.planned) == 2
     props = override["properties"]
     assert props["categoria"]["enum"] == [*CATEGORIES, None]
     assert props["planejamentos"]["items"]["properties"]["status"]["enum"] == list(PLAN_STATUSES)

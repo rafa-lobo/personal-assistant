@@ -356,7 +356,8 @@ def _edit_section(svc: TaskService, task_id: str, action: str, form):
         return default if value is None else str(value).strip()
 
     if action == "titulo":
-        now = replace(was, titulo=text("titulo"))
+        title = " ".join(text("titulo").split())  # it wraps on screen, it is one line in the note
+        now = replace(was, titulo=title if title != " ".join(was.titulo.split()) else was.titulo)
     elif action == "onde":
         now = replace(was, onde=text("onde"))
     elif action == "descricao":

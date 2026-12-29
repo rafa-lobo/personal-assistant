@@ -2,6 +2,21 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$comment": "Default schema of the 'tarefa' type. A vault can override it at _sistema/tipos/tarefa.json. Dates are validated after YAML parsing, as text.",
   "title": "tarefa",
+  "examples": [
+    {
+      "tipo": "tarefa",
+      "id": "curso123",
+      "titulo": "Estudar a seção 3",
+      "status": "aberta",
+      "modo": "unica",
+      "categoria": "prioritario",
+      "prazo": "2027-01-08",
+      "planejamentos": [
+        { "id": "curso123-plano001", "dia": "2027-01-05", "status": "planejado" },
+        { "id": "curso123-plano002", "dia": "2027-01-06", "status": "planejado" }
+      ]
+    }
+  ],
   "type": "object",
   "required": ["tipo", "titulo", "status", "modo"],
   "properties": {

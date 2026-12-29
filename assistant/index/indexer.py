@@ -82,7 +82,7 @@ class Indexer:
         """Apply storage changes since the last call. Returns the number applied."""
         changes = self.storage.changes()
         self.apply_changes(changes)
-        self.apply_path_rules()
+        self.apply_path_rules({c.path for c in changes})
         ack = getattr(self.storage, "ack", None)  # remote storage re-delivers unacked changes
         if ack is not None:
             ack(changes)
@@ -108,10 +108,11 @@ class Indexer:
         if changes:
             self.refresh_conflicts()
 
-    def apply_path_rules(self) -> None:
+    def apply_path_rules(self, fresh: set[str] | frozenset[str] = frozenset()) -> None:
         """Re-index the folders with special indexing rules, when the config moves those
         rules. On startup also every typed note: the index may come from another version
-        of the app, and remote storage only reports files that changed since."""
+        of the app, and remote storage only reports files that changed since. `fresh`
+        paths were just indexed by this version."""
         config = self.runtime.config
         roots = frozenset(
             [config.folder("lixeira"), config.folder("financas"), *search_excluded(config)]
@@ -124,7 +125,7 @@ class Indexer:
             "SELECT path, item_id, version, size, type FROM files WHERE is_text = 1"
         )
         for row in rows:
-            typed = startup and row["type"] in self.type_handlers
+            typed = startup and row["type"] in self.type_handlers and row["path"] not in fresh
             if typed or any(within(row["path"], root) for root in affected):
                 meta = FileMeta(row["path"], row["version"], row["size"], item_id=row["item_id"])
                 self.index(meta, reload_runtime=False)

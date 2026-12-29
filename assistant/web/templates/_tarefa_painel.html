@@ -28,7 +28,7 @@
   <header class="panel-title">
     {{ start('titulo') }}
       {{ category_mark(t.category) }}
-      <input type="text" name="titulo" value="{{ form.titulo }}" aria-label="Título" required maxlength="500" autocomplete="off" enterkeyhint="done">
+      <textarea name="titulo" rows="1" aria-label="Título" required maxlength="500" autocomplete="off" enterkeyhint="done" data-one-line>{{ form.titulo }}</textarea>
       <button class="btn small title-save">Salvar</button>
     </form>
     <p class="task-labels">
@@ -80,7 +80,7 @@
     <ul class="plan-list">
       {% for p in active_plans %}
       <li>
-        <span class="plan-day{% if p.date < tasks_today %} late{% endif %}">{{ plan_day_name(p.date, tasks_today) }} <small>{{ short_date(p.date) }}{% if p.date < tasks_today %} · atrasado{% endif %}</small></span>
+        <span class="plan-day{% if p.date < tasks_today %} late{% endif %}">{% set name = plan_day_name(p.date, tasks_today) %}{% set date = short_date(p.date) %}{{ name }} <small>{% if not name.lower().startswith(date) %}{{ date }}{% endif %}{% if p.date < tasks_today %} · atrasado{% endif %}</small></span>
         {% set ref = p.id or p.day %}
         <details data-key="move-{{ ref }}">
           <summary>Mover<span class="sr-only"> o planejamento de {{ short_date(p.date) }}</span></summary>

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_tasks.html" import assets, add_task, quick_add, sheet with context %}
+{% from "_tasks.html" import assets, add_task, quick_add, flashes, sheet with context %}
 {% block title %}Hoje · Assistente{% endblock %}
 {% block head %}{{ assets() }}{% endblock %}
 {% block content %}
@@ -42,6 +42,7 @@
 
 <section id="hoje-tarefas">
   <div class="today-head"><h2>Tarefas de hoje</h2><a href="/tarefas">Ver tudo</a></div>
+  {{ flashes(msg, error) }}
   {{ quick_add() }}
   {% include "_tarefas_hoje.html" %}
 </section>

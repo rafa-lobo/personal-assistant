@@ -30,9 +30,10 @@ function worker() {
     },
   };
   const net = { online: true, calls: [] };
-  const fetchStub = async (req) => {
+  const fetchStub = async (req, options) => {
     const url = typeof req === "string" ? req : req.url;
     net.calls.push(url);
+    if (options?.body) net.sent = JSON.parse(options.body);
     if (!net.online) throw new TypeError("Failed to fetch");
     if (net.gate) await net.gate;
     return net.reply?.() ?? new Response(`page ${key(url)}`);
@@ -161,5 +162,15 @@ await w.fire("notificationclick", {
   notification: { data: { url: "/tarefas" }, close() {} },
 });
 out.push = { title: w.shown[0][0], opened: w.opened, unregistered: w.unregistered() };
+
+// A notification's button says which occurrence it was about.
+w = worker();
+const about = { title: "T", taskId: "curso123", occurrence: "2027-01-05 09:00", url: "/t/curso123" };
+await w.fire("push", { data: { json: () => about } });
+await w.fire("notificationclick", {
+  action: "done",
+  notification: { data: w.shown[0][1].data, close() {} },
+});
+out.action = { url: w.net.calls.at(-1), sent: w.net.sent };
 
 console.log(JSON.stringify(out));

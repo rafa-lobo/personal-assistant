@@ -362,3 +362,20 @@ def test_at_midnight_the_screens_move_on(web):
     web.clock.set(2027, 1, 6, 0, 0)
     assert web.groups("/tarefas")["atrasados"] == [ref]
     assert "Venceu há 1 dia" in web.row("/tarefas", ref)
+
+
+@pytest.mark.parametrize("data", [{"titulo": "Da home"}, {"titulo": " "}])
+def test_home_says_what_happened_without_script(web, data):
+    page = web.client.post("/tarefas/nova", data={**data, "volta": "/"})
+    assert page.url.path == "/"
+    assert "Tarefa criada para hoje" in page.text or "nforme o título" in page.text
+
+
+def test_a_finished_recurrence_edited_since_cannot_be_finished_from_concluidas(web):
+    web.tasks.plan("rg7pl4nt", TUE, actor="t")
+    assert web.act("rg7pl4nt", "complete").json()["ok"]
+    web.tasks.update("rg7pl4nt", {"prazo": "2027-01-20"}, actor="t")
+    html = web.client.get("/tarefas").text
+    done = html[html.index('data-group="concluidas"') :]
+    done = done[: done.index("</section>")]
+    assert 'data-row="rg7pl4nt"' in done and 'value="complete"' not in done

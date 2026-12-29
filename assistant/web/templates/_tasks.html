@@ -50,9 +50,9 @@
 </span>
 {%- endmacro %}
 
-{% macro circle(t, can_undo=false) %}
+{% macro circle(t, can_undo=false, finished=false) %}
 {% set category = category_labels.get(t.category, 'Geral') %}
-{% if t.id and not t.form and t.status in ('aberta', 'aguardando') and not can_undo %}
+{% if t.id and not t.form and t.status in ('aberta', 'aguardando') and not finished and not can_undo %}
 <form class="circle-form" method="post" action="/t/{{ t.id | urlencode }}/acao" data-task>
   {{ back_here() }}
   <input type="hidden" name="action" value="complete">
@@ -69,14 +69,15 @@
 {% elif t.status == 'cancelada' %}
 <span class="circle still" role="img" aria-label="Cancelada"><span class="cat cat-geral finished" aria-hidden="true">{{ icon('x') }}</span></span>
 {% else %}
-<span class="circle still" role="img" aria-label="{{ category }}"><span class="cat cat-{{ t.category }}{% if t.status == 'feita' %} finished{% endif %}" aria-hidden="true">{{ icon('check' if t.status == 'feita' else category_icons.get(t.category, 'cat-minus')) }}</span></span>
+{% set ended = finished or t.status == 'feita' %}
+<span class="circle still" role="img" aria-label="{{ 'Concluída, ' if ended }}{{ category }}"><span class="cat cat-{{ t.category }}{% if ended %} finished{% endif %}" aria-hidden="true">{{ icon('check' if ended else category_icons.get(t.category, 'cat-minus')) }}</span></span>
 {% endif %}
 {% endmacro %}
 
 {# kind: hoje (project, deadline) | prazos (project, plans) | lembretes | outras | feita #}
 {% macro task_row(t, today, kind='hoje', can_undo=false) %}
 <li class="task-row{% if t.status in ('feita', 'cancelada') or kind == 'feita' %} closed{% endif %}" data-row="{{ t.id or '' }}">
-  {{ circle(t, can_undo) }}
+  {{ circle(t, can_undo, finished=(kind == 'feita')) }}
   {% if t.id %}
   <a class="task-main" href="/t/{{ t.id | urlencode }}"{% if not t.form %} data-open{% endif %}>
   {% else %}
