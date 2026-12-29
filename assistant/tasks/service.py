@@ -74,6 +74,19 @@ _FIELD_NAME = re.compile(r"\w(?:[\w .-]*\w)?")
 _WIKILINK = re.compile(r"^\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]$")
 # History says what these changed from and to.
 SAID_WITH_VALUES = ("categoria", "prazo", "quando")
+FILTERS = (
+    "today",
+    "overdue",
+    "deadlines",
+    "reminders",
+    "waiting",
+    "upcoming",
+    "recurring",
+    "finished_today",
+    "invalid",
+    "done",
+    "all",
+)
 
 
 @dataclass
@@ -81,6 +94,13 @@ class ActionResult:
     task_id: str | None
     path: str
     message: str
+
+
+def _next_date(task: dict[str, Any]) -> tuple:
+    """The first of a task's dates, whichever kind it is."""
+    days = [plan["day"] for plan in board.planned(task)]
+    days += [day[:10] for day in (task["deadline"], task["due_at"]) if day]
+    return (not days, min(days, default=""), board.order(task))
 
 
 def parse_link(link: str | None) -> tuple[str, str] | None:
@@ -139,33 +159,64 @@ class TaskService:
             raise TaskError("tarefa inválida: " + "; ".join(errors))
         return task
 
-    def list(self, filter_: str = "all", limit: int = 200) -> list[dict[str, Any]]:
-        today = self.now().date().isoformat()
-        tomorrow = (self.now().date() + dt.timedelta(days=1)).isoformat()
+    def list(self, filter_: str = "all", limit: int | None = None) -> list[dict[str, Any]]:
+        """The tasks of one view. `today` and `overdue` are what Hoje shows: plans and
+        deadlines. Reminders are their own view, `reminders`."""
+        found = self._view(filter_)
+        return found if limit is None else found[:limit]
+
+    def _view(self, name: str) -> list[dict[str, Any]]:
+        today = self.now().date()
+        if name in ("today", "overdue", "invalid", "finished_today"):
+            shown = self.today_board()
+            return {
+                "today": shown.planned,
+                "overdue": shown.late,
+                "invalid": shown.broken,
+                "finished_today": shown.done,
+            }[name]
+        if name == "deadlines":
+            return [task for _, tasks in self.deadline_board() for task in tasks]
+        if name == "reminders":
+            shown = self.reminder_board()
+            return shown.past + shown.today + shown.coming
+        if name == "upcoming":
+            active = self.active_rows()
+            now_shown = board.today_board(active, today)
+            skip = {t["path"] for t in now_shown.late + now_shown.planned + now_shown.broken}
+            return sorted((t for t in active if t["path"] not in skip), key=_next_date)
         where = {
-            "today": "status = 'aberta' AND due_at >= :today AND due_at < :tomorrow",
-            "overdue": "status = 'aberta' AND due_at < :today",
-            "waiting": "status = 'aguardando'",
-            "upcoming": "status = 'aberta' AND (due_at >= :tomorrow OR due_at IS NULL)",
-            "recurring": "mode = 'recorrente' AND status IN ('aberta', 'aguardando')",
-            "done": "status IN ('feita', 'cancelada')",
+            "waiting": "t.status = 'aguardando' AND t.form IS NULL",
+            "recurring": "t.mode = 'recorrente' AND t.status IN ('aberta', 'aguardando')",
+            "done": "t.status IN ('feita', 'cancelada') AND t.form IS NULL",
             "all": "1 = 1",
-        }.get(filter_)
+        }.get(name)
         if where is None:
-            raise TaskError(
-                f"filtro inválido: {filter_}"
-                " (use today, overdue, waiting, upcoming, recurring, all)"
-            )
-        if filter_ not in ("recurring", "all"):
-            where += " AND form IS NULL"
-        order = "f.modified_at DESC" if filter_ == "done" else "t.due_at IS NULL, t.due_at, t.title"
-        rows = self.db.query(
-            f"SELECT t.*, f.modified_at FROM tasks t JOIN files f ON f.path = t.path"
-            f" WHERE {where}"
-            f" ORDER BY {order} LIMIT :limit",
-            {"today": today, "tomorrow": tomorrow, "limit": limit},
-        )
-        return [dict(r) for r in rows]
+            raise TaskError(f"filtro inválido: {name} (use {', '.join(FILTERS)})")
+        found = self.rows(where)
+        if name == "done":
+            return sorted(found, key=lambda t: t["modified_at"] or "", reverse=True)
+        return sorted(found, key=lambda t: (t["due_at"] is None, t["due_at"] or "", t["title"]))
+
+    def details(self, ref: str) -> dict[str, Any]:
+        """One task with all that its screen, or an AI, needs to act on it."""
+        path = self.resolve(ref)["path"]
+        row = self.rows("t.path = ?", (path,))[0]
+        try:
+            task, doc = self.load(path)
+        except NotFound:
+            raise TaskError(f"arquivo da tarefa não encontrado: {path}") from None
+        today = self.now().date()
+        return {
+            "task": row,
+            "fields": to_jsonable(doc.data()),
+            "description": description_of(doc.body),
+            "history": history_entries(doc.body),
+            "token": transitions.task_token(task),
+            "can_undo": transitions.undoable(task, doc.body, today)[0],
+            "can_replan": board.can_replan(row, today),
+            "problems": [m for found in task.field_errors.values() for m in found],
+        }
 
     # ---- screens ---------------------------------------------------------
 
@@ -206,7 +257,16 @@ class TaskService:
         return board.reminder_board(self.active_rows(), self.now().date())
 
     def counts(self) -> dict[str, int]:
-        return {f: len(self.list(f)) for f in ("today", "overdue", "waiting")}
+        active = self.active_rows()
+        today = self.now().date()
+        shown = board.today_board(active, today)
+        return {
+            "today": len(shown.planned),
+            "overdue": len(shown.late),
+            "waiting": sum(1 for t in active if t["status"] == WAITING),
+            "reminders": board.reminder_board(active, today).until_today,
+            "invalid": len(shown.broken),
+        }
 
     # ---- writing helpers -------------------------------------------------
 

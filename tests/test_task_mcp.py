@@ -1,0 +1,207 @@
+"""Planning through MCP: parity with the app, over HTTP too. Invented data."""
+
+from __future__ import annotations
+
+import pytest
+from mcp.server.mcpserver.exceptions import ToolError
+
+from assistant.mcp_server.server import DEFAULT_INSTRUCTIONS
+from assistant.mcp_server.tools import VaultTools
+from assistant.vault.frontmatter import Document, to_jsonable
+
+from .test_mcp_server import call, connect, exchange, initialize, rpc
+
+ACTOR = "Claude"
+TUE, WED, THU, FRI = (f"2027-01-{n:02d}" for n in range(5, 9))
+
+
+@pytest.fixture
+def tools(services, clock) -> VaultTools:
+    clock.install(services)
+    return VaultTools(services)
+
+
+def ids(listing: dict) -> list[str]:
+    return [task["id"] for task in listing["tasks"]]
+
+
+def test_the_course_example_over_http(logged_client, clock, vault_dir):
+    client = logged_client
+    clock.install(client.app.state.services)
+    reg, verifier, query = connect(client)
+    token = exchange(client, reg, verifier, query["code"][0]).json()["access_token"]
+    initialize(client, token)
+
+    def tool(name: str, **arguments) -> dict:
+        result = call(client, token, name, **arguments)
+        assert not result.get("isError"), result
+        return result["structuredContent"]
+
+    made = tool(
+        "create_task",
+        title="Estudar a seção 3 do curso de RAG",
+        due=FRI,
+        category="prioritario",
+        planned_days=[TUE, WED],
+    )
+    ref = made["id"]
+    (today,) = [t for t in tool("list_tasks")["tasks"] if t["id"] == ref]
+    assert today["deadline"] == FRI and today["due_at"] is None
+    assert [p["day"] for p in today["planned"]] == [TUE, WED]
+    assert ids(tool("list_tasks", filter="deadlines")).count(ref) == 1
+    assert ref not in ids(tool("list_tasks", filter="reminders"))
+
+    wednesday = today["planned"][1]["id"]
+    tool("move_task_plan", task=ref, plan=TUE, day=WED, reason="sem tempo")
+    got = tool("get_task", task=ref)
+    assert got["planned"] == [{"id": wednesday, "day": WED}]
+    assert "motivo: sem tempo" in got["history"][-1]
+    assert ref not in ids(tool("list_tasks"))
+
+    clock.set(2027, 1, 6, 19, 0)
+    assert ref in ids(tool("list_tasks"))
+    tool("complete_task", task=ref, occurrence=got["occurrence"])
+    assert ids(tool("list_tasks", filter="finished_today")) == [ref]
+    assert tool("get_task", task=ref)["can_undo"]
+    tool("undo_task_completion", task=ref)
+    assert ref in ids(tool("list_tasks"))
+
+    fm = to_jsonable(Document.parse((vault_dir / made["path"]).read_text()).data())
+    assert fm["prazo"] == FRI and fm["status"] == "aberta" and "quando" not in fm
+    assert fm["planejamentos"] == [{"id": wednesday, "dia": WED, "status": "planejado"}]
+    assert fm["criada_por"] == "Claude"
+
+    bad = call(client, token, "plan_task", task=ref, days=["2027-02-30"])
+    assert bad["isError"] and "não existe" in bad["content"][0]["text"]
+
+    listed = rpc(client, token, "tools/list").json()["result"]["tools"]
+    reading = {t["name"]: t["annotations"]["readOnlyHint"] for t in listed}
+    assert reading["get_task"] and reading["list_tasks"]
+    for name in (
+        "plan_task",
+        "move_task_plan",
+        "replan_task",
+        "cancel_task_plan",
+        "undo_task_completion",
+        "still_waiting",
+    ):
+        assert reading[name] is False
+    cancel = next(t for t in listed if t["name"] == "cancel_task")
+    assert cancel["inputSchema"]["required"] == ["task"]
+
+
+def test_every_planning_tool(tools):
+    ref = tools.create_task(title="Relatório", planned_days=[TUE], actor=ACTOR)["id"]
+    tools.plan_task(ref, [THU, FRI], actor=ACTOR)
+    plans = tools.get_task(ref)["planned"]
+    assert [p["day"] for p in plans] == [TUE, THU, FRI]
+    tools.move_task_plan(ref, plans[1]["id"], WED, actor=ACTOR)
+    tools.cancel_task_plan(ref, FRI, "folga", actor=ACTOR)
+    assert [p["day"] for p in tools.get_task(ref)["planned"]] == [TUE, WED]
+    tools.cancel_task(ref, actor=ACTOR)
+    assert tools.get_task(ref)["planned"] == []
+    tools.resume_task(ref, actor=ACTOR)
+    assert tools.get_task(ref)["status"] == "aberta"
+
+
+def test_replanning_a_late_task(tools):
+    ref = tools.create_task(title="Atrasada", due="2027-01-04", actor=ACTOR)["id"]
+    assert ref in ids(tools.list_tasks("overdue"))
+    assert tools.get_task(ref)["can_replan"]
+    tools.replan_task(ref, WED, actor=ACTOR)
+    assert ref not in ids(tools.list_tasks("overdue"))
+    assert tools.get_task(ref)["deadline"] == "2027-01-04"
+
+
+def test_still_waiting_has_a_tool(tools):
+    tools.still_waiting("m4rc3nar", actor=ACTOR)
+    assert tools.get_task("m4rc3nar")["waiting_since"] == TUE
+
+
+def test_a_reminder_call_stays_a_pure_reminder(tools):
+    made = tools.create_task(title="Ligar", when=f"{TUE} 15:00", actor=ACTOR)["id"]
+    got = tools.get_task(made)
+    assert got["planned"] == [] and got["deadline"] is None
+    assert made in ids(tools.list_tasks("reminders"))
+    assert made not in ids(tools.list_tasks("today"))
+
+
+def test_every_filter_answers_and_pages_go_on(tools):
+    from assistant.tasks.service import FILTERS
+
+    for name in FILTERS:
+        assert tools.list_tasks(name)["filter"] == name
+    seen: list[str] = []
+    offset = 0
+    while offset is not None:
+        page = tools.list_tasks("all", limit=3, offset=offset)
+        seen += [t["path"] for t in page["tasks"]]
+        offset = page["next_offset"]
+    assert len(seen) == len(set(seen)) == page["total"]
+
+
+def test_status_counts_the_three_kinds_apart(tools):
+    tools.create_task(title="Hoje", planned_days=[TUE], actor=ACTOR)
+    tools.create_task(title="Venceu", due="2027-01-04", actor=ACTOR)
+    counts = tools.status()["task_counts"]
+    assert (counts["today"], counts["overdue"], counts["waiting"]) == (1, 1, 1)
+    assert counts["reminders"] == 5  # the example's reminders and follow-up
+
+
+@pytest.mark.parametrize(
+    ("fields", "tool"),
+    [({"status": "feita"}, "complete_task"), ({"planejamentos": []}, "plan_task")],
+)
+def test_update_task_points_to_the_right_tool(tools, fields, tool):
+    with pytest.raises(ToolError, match=tool):
+        tools.update_task("l1g4r4st", fields, actor=ACTOR)
+
+
+def test_finishing_a_recurrence_again_says_how(tools):
+    tools.complete_task("rg7pl4nt", actor=ACTOR)
+    with pytest.raises(ToolError, match="occurrence="):
+        tools.complete_task("rg7pl4nt", actor=ACTOR)
+
+
+# ---- note tools ---------------------------------------------------------------
+
+NOTE = "---\ntipo: tarefa\ntitulo: Nota\nstatus: aberta\nmodo: unica\n{}---\nTexto.\n"
+BAD = [
+    "prazo: 2027-02-30\n",
+    "categoria: urgente\n",
+    "planejamentos:\n  - dia: 2027-01-05\n    status: feito\n",
+    "id: l1g4r4st\n",
+    "quando: amanhã\n",
+]
+
+
+@pytest.mark.parametrize("lines", BAD)
+def test_note_tools_cannot_write_an_invalid_task(tools, vault_dir, lines):
+    path = "0. Inbox/Tarefas/Nota.md"
+    with pytest.raises(ToolError, match="inválida"):
+        tools.create_note(path, NOTE.format(lines), actor=ACTOR)
+    assert not (vault_dir / path).exists()
+
+    made = tools.create_note(path, NOTE.format(""), actor=ACTOR)
+    before = (vault_dir / path).read_bytes()
+    with pytest.raises(ToolError, match="inválida"):
+        tools.edit_note(path, "modo: unica\n", f"modo: unica\n{lines}", actor=ACTOR)
+    with pytest.raises(ToolError, match="inválida"):
+        tools.rewrite_note(path, NOTE.format(lines), made["version"], actor=ACTOR)
+    assert (vault_dir / path).read_bytes() == before
+
+
+def test_note_tools_may_edit_the_text_of_a_task_already_wrong(tools, services, vault_dir):
+    path = "0. Inbox/Tarefas/Nota.md"
+    (vault_dir / path).write_text(NOTE.format("categoria: Casa\n"))
+    services.sync_once()
+    tools.edit_note(path, "Texto.", "Texto novo.", actor=ACTOR)
+    tools.edit_note(path, "titulo: Nota", "titulo: Outra", actor=ACTOR)
+    tools.edit_note(path, "categoria: Casa", "categoria: rotina_casa", actor=ACTOR)
+    assert "rotina_casa" in (vault_dir / path).read_text()
+
+
+def test_instructions_explain_the_dates_and_what_to_do_when_in_doubt(vault_dir):
+    for word in ("prazo", "planejamentos", "quando", "planned_days=[today]", "ask the user"):
+        assert word in DEFAULT_INSTRUCTIONS
+    assert "ask me right away" in (vault_dir / "_sistema/instrucoes-ia.md").read_text()

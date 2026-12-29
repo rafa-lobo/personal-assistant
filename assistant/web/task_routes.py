@@ -130,7 +130,12 @@ def tasks_page(request: Request, f: str = "hoje"):
     groups = []
     for key in FILTERS[f][1]:
         title = {"overdue": "Atrasadas", "today": "Hoje"}.get(key, "")
-        groups.append((title, svc.list(key)))
+        if key in ("overdue", "today"):
+            shown = svc.reminder_board()
+            found = shown.past if key == "overdue" else shown.today
+            groups.append((title, [t for t in found if t["status"] == "aberta"]))
+        else:
+            groups.append((title, svc.list(key)))
     return render(
         request,
         "tarefas.html",

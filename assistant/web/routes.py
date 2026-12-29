@@ -182,13 +182,14 @@ def today_page(request: Request):
     tracked = habit_stats.tracked(svc.runtime.config.habits)[:HABITS_ON_TODAY]
     data = habit_stats.load_checkins(request.app.state.db) if tracked else {}
     tasks = request.app.state.tasks
+    reminders = tasks.reminder_board()
     response = render(
         request,
         "hoje.html",
         today=today,
         cards=cards,
-        overdue=tasks.list("overdue"),
-        due_today=tasks.list("today"),
+        overdue=[t for t in reminders.past if t["status"] == "aberta"],
+        due_today=[t for t in reminders.today if t["status"] == "aberta"],
         waiting=tasks.list("waiting"),
         habits=[habit_stats.habit_stats(h, data, today) for h in tracked],
         states={"done": DONE, "missed": MISSED, "no_data": NO_DATA},
