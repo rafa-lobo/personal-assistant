@@ -11,6 +11,7 @@ const SHELL = [
   "/static/app.js?v=__VERSION__",
   "/static/checkin.js?v=__VERSION__",
   "/static/finance.js?v=__VERSION__",
+  "/static/tasks.js?v=__VERSION__",
   "/static/vendor/alpine.min.js?v=__VERSION__",
   "/static/vendor/htmx.min.js?v=__VERSION__",
   "/static/icons/icon-192.png?v=__VERSION__",

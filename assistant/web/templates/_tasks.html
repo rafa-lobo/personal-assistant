@@ -1,28 +1,119 @@
-{# Task list item with one-tap actions (htmx). #}
+{# The pieces of the task screens. Every action is a plain form: tasks.js only keeps the page. #}
+{% set category_icons = {'prioritario': 'cat-exclamation', 'importante': 'cat-star', 'desejavel': 'cat-heart', 'rotina_casa': 'cat-house', 'obrigacao_pagamento': 'cat-dollar', 'geral': 'cat-minus'} %}
+
+{% macro assets() -%}
+<script defer src="{{ static_url('tasks.js') }}"></script>
+{%- endmacro %}
+
 {% macro add_task() %}
-<a class="btn primary add-btn" href="/tarefas/nova" aria-label="Nova tarefa">{{ icon('plus') }}<span class="wide-only">Nova tarefa</span></a>
+<a class="btn primary add-btn" href="/tarefas/nova" data-add aria-label="Nova tarefa">{{ icon('plus') }}<span class="wide-only">Nova tarefa</span></a>
 {% endmacro %}
 
-{% macro task_item(t, today, actions=True) %}
-<li class="task {{ t.status }}" id="task-{{ t.id }}">
-  <a class="task-main" href="/t/{{ t.id }}">
-    <span class="task-title">{{ t.title }}</span>
-    <span class="task-sub">
-      {{ due_label(t, today) }}
-      {% set rep = describe_repeat(t) %}{% if rep %} · {{ icon('repeat', 's') }} {{ rep }}{% endif %}
-      {% set place = place_label(t) %}{% if place %} · {{ place }}{% endif %}
-    </span>
-  </a>
-  {% if actions and t.id and t.status in ('aberta', 'aguardando') %}
-  <div class="task-actions">
-    {% if t.status == 'aguardando' %}
-    <button class="btn small" hx-post="/t/{{ t.id }}/acao" hx-vals='{"action": "resolved"}' hx-target="#task-{{ t.id }}" hx-swap="outerHTML">Resolvido</button>
-    <button class="btn small" hx-post="/t/{{ t.id }}/acao" hx-vals='{"action": "still_waiting"}' hx-target="#task-{{ t.id }}" hx-swap="outerHTML">Ainda esperando</button>
-    {% else %}
-    <button class="btn small primary" hx-post="/t/{{ t.id }}/acao" hx-vals='{"action": "done"}' hx-target="#task-{{ t.id }}" hx-swap="outerHTML">Feito</button>
-    <button class="btn small" hx-post="/t/{{ t.id }}/acao" hx-vals='{"action": "snooze1h"}' hx-target="#task-{{ t.id }}" hx-swap="outerHTML">Adiar 1h</button>
-    {% endif %}
-  </div>
+{% macro quick_add() %}
+<form class="quick-add" method="post" action="/tarefas/nova" data-quick-add>
+  <input type="hidden" name="volta" value="{{ request.url.path }}">
+  <input type="text" name="titulo" maxlength="500" required autocomplete="off" enterkeyhint="done"
+         placeholder="Adicionar tarefa para hoje" aria-label="Título da nova tarefa"
+         {% if request.query_params.get('nova') %}autofocus{% endif %}>
+  <button class="btn quick-add-go" type="submit" aria-label="Adicionar">{{ icon('plus') }}</button>
+</form>
+<ul class="add-failed" data-add-failed aria-live="polite"></ul>
+{% endmacro %}
+
+{% macro flashes(msg, error) %}
+{% if msg %}<p class="flash ok" role="status">{{ msg }}</p>{% endif %}
+{% if error %}<p class="flash warn" role="alert">{{ error }}</p>{% endif %}
+{% endmacro %}
+
+{% macro sections(current) %}
+<nav class="sections task-sections" aria-label="Seções de tarefas">
+  <a href="/tarefas" {% if current == 'hoje' %}aria-current="page"{% endif %}><span class="ico">{{ icon('sun') }}</span>Hoje</a>
+  <a href="/tarefas/prazos" {% if current == 'prazos' %}aria-current="page"{% endif %}><span class="ico">{{ icon('calendar-days') }}</span>Prazos</a>
+  <a href="/tarefas/lembretes" {% if current == 'lembretes' %}aria-current="page"{% endif %}><span class="ico">{{ icon('bell') }}</span>Lembretes</a>
+  <a href="/tarefas/outras" {% if current == 'outras' %}aria-current="page"{% endif %}><span class="ico">{{ icon('list') }}</span>Outras</a>
+</nav>
+{% endmacro %}
+
+{% macro back_here() -%}
+<input type="hidden" name="volta" value="{{ request.url.path }}{% if request.query_params.get('f') %}?f={{ request.query_params.get('f') | urlencode }}{% endif %}">
+{%- endmacro %}
+
+{% macro category_mark(category) -%}
+<span class="cat cat-{{ category }}" aria-hidden="true">{{ icon(category_icons.get(category, 'cat-minus')) }}</span>
+{%- endmacro %}
+
+{% macro pill(badge) -%}
+<span class="pill {{ badge.tone }}"{% if badge.says %} title="{{ badge.says }}"{% endif %}>
+  {%- if badge.icon %}{{ icon(badge.icon, 's') }}{% endif -%}
+  {{ badge.text }}{% if badge.more %}<span class="pill-more">{{ badge.more }}</span>{% endif %}
+  {%- if badge.says %}<span class="sr-only"> ({{ badge.says }})</span>{% endif -%}
+</span>
+{%- endmacro %}
+
+{% macro circle(t, can_undo=false) %}
+{% set category = category_labels.get(t.category, 'Geral') %}
+{% if t.id and not t.form and t.status in ('aberta', 'aguardando') and not can_undo %}
+<form class="circle-form" method="post" action="/t/{{ t.id | urlencode }}/acao" data-task>
+  {{ back_here() }}
+  <input type="hidden" name="action" value="complete">
+  <input type="hidden" name="ocorrencia" value="{{ occurrence_of(t) }}">
+  <button class="circle" type="submit" data-circle aria-label="Concluir: {{ t.title }} ({{ category }})" title="{{ category }}: concluir">{{ category_mark(t.category) }}</button>
+</form>
+{% elif t.id and can_undo %}
+<form class="circle-form" method="post" action="/t/{{ t.id | urlencode }}/acao" data-task>
+  {{ back_here() }}
+  <input type="hidden" name="action" value="undo">
+  <input type="hidden" name="ocorrencia" value="{{ occurrence_of(t) }}">
+  <button class="circle" type="submit" data-circle aria-label="Desfazer a conclusão: {{ t.title }} ({{ category }})" title="Desfazer a conclusão"><span class="cat cat-{{ t.category }} finished" aria-hidden="true">{{ icon('check') }}</span></button>
+</form>
+{% elif t.status == 'cancelada' %}
+<span class="circle still" role="img" aria-label="Cancelada"><span class="cat cat-geral finished" aria-hidden="true">{{ icon('x') }}</span></span>
+{% else %}
+<span class="circle still" role="img" aria-label="{{ category }}"><span class="cat cat-{{ t.category }}{% if t.status == 'feita' %} finished{% endif %}" aria-hidden="true">{{ icon('check' if t.status == 'feita' else category_icons.get(t.category, 'cat-minus')) }}</span></span>
+{% endif %}
+{% endmacro %}
+
+{# kind: hoje (project, deadline) | prazos (project, plans) | lembretes | outras | feita #}
+{% macro task_row(t, today, kind='hoje', can_undo=false) %}
+<li class="task-row{% if t.status in ('feita', 'cancelada') or kind == 'feita' %} closed{% endif %}" data-row="{{ t.id or '' }}">
+  {{ circle(t, can_undo) }}
+  {% if t.id %}
+  <a class="task-main" href="/t/{{ t.id | urlencode }}"{% if not t.form %} data-open{% endif %}>
+  {% else %}
+  <span class="task-main">
   {% endif %}
+    <span class="task-title">{{ t.title }}</span>
+    <span class="task-labels">
+      <span class="place">{{ where_of(request, t) }}</span>
+      {% set repeats = describe_repeat(t) %}
+      {% if repeats %}<span class="repeats" title="Repete: {{ repeats }}">{{ icon('repeat', 's', 'Repete: ' ~ repeats) }}</span>{% endif %}
+      {% if kind == 'prazos' %}
+        {{ pill(plans_badge(t, today)) }}
+      {% elif kind == 'lembretes' %}
+        <span class="pill plain">{{ icon('bell', 's') }}{{ reminder_label(t, today) }}</span>
+      {% elif kind != 'feita' %}
+        {% set due = deadline_badge(t, today) %}{% if due %}{{ pill(due) }}{% endif %}
+      {% endif %}
+      {% if t.status == 'aguardando' and kind != 'feita' %}<span class="pill gray">{{ icon('clock', 's') }}Aguardando</span>{% endif %}
+      {% if t.invalid_fields %}<span class="pill red">{{ icon('triangle-alert', 's') }}Corrigir</span>{% endif %}
+    </span>
+  {% if t.id %}</a>{% else %}</span>{% endif %}
+  {{ caller() if caller is defined else '' }}
 </li>
+{% endmacro %}
+
+{% macro replan_link(t) %}
+<a class="icon-btn replan" href="/t/{{ t.id | urlencode }}#replanejar" data-open data-focus="replanejar" aria-label="Replanejar: {{ t.title }}" title="Replanejar">{{ icon('calendar-clock') }}</a>
+{% endmacro %}
+
+{% macro sheet() %}
+<dialog id="task-sheet" class="task-sheet" aria-labelledby="task-sheet-name">
+  <div class="sheet-bar">
+    <h2 id="task-sheet-name">Tarefa</h2>
+    <button type="button" class="icon-btn" data-sheet-close aria-label="Fechar">{{ icon('x') }}</button>
+  </div>
+  <p class="sheet-said" data-said role="status" aria-live="polite"></p>
+  <div class="sheet-body" data-sheet-body></div>
+</dialog>
+<div id="task-toast" class="toast" role="status" aria-live="polite" hidden></div>
 {% endmacro %}

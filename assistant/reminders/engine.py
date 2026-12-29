@@ -276,7 +276,7 @@ class ReminderEngine:
                 "body": "Toque para ver",
                 "tag": "resumo",
                 "renotify": True,
-                "url": "/",
+                "url": "/tarefas/lembretes",
                 "actions": [],
             }
             result = self.sender.send(payload)

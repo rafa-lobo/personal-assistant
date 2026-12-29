@@ -1,0 +1,45 @@
+{# Hoje's tasks, the same on the home tab and in Tarefas. #}
+{% from "_tasks.html" import task_row, replan_link with context %}
+{% macro rows(items, kind='hoje') %}
+<ul class="task-list">
+  {% for t in items %}
+  {% call task_row(t, tasks_today, kind, can_undo=(kind == 'feita' and t.path in undoable)) %}
+    {% if kind == 'atrasada' and t.id %}{{ replan_link(t) }}{% endif %}
+  {% endcall %}
+  {% endfor %}
+</ul>
+{% endmacro %}
+<div id="task-board" data-today="{{ tasks_today.isoformat() }}" data-tz="{{ tz_name }}">
+  {% if board.broken %}
+  <section data-group="corrigir">
+    <h3 class="task-group">{{ icon('triangle-alert', 's') }}Precisam de correção <small>{{ board.broken|length }}</small></h3>
+    {{ rows(board.broken) }}
+  </section>
+  {% endif %}
+  {% if board.late %}
+  <section data-group="atrasados">
+    <h3 class="task-group late">Atrasados <small>{{ board.late|length }}</small></h3>
+    {{ rows(board.late, 'atrasada') }}
+  </section>
+  {% endif %}
+  <section data-group="hoje">
+    {% if board.planned %}
+    <h3 class="task-group">Planejadas para hoje <small>{{ board.planned|length }}</small></h3>
+    {{ rows(board.planned) }}
+    {% else %}
+    <p class="muted today-empty">Nada planejado para hoje.</p>
+    {% endif %}
+  </section>
+  {% if board.done %}
+  <section data-group="concluidas">
+    <h3 class="task-group">Concluídas <small>{{ board.done|length }}</small></h3>
+    {{ rows(board.done, 'feita') }}
+  </section>
+  {% endif %}
+  {% if reminder_count or waiting_count %}
+  <p class="board-links">
+    {% if reminder_count %}<a href="/tarefas/lembretes">{{ icon('bell', 's') }}{{ reminder_count }} {{ 'lembrete' if reminder_count == 1 else 'lembretes' }} até hoje</a>{% endif %}
+    {% if waiting_count %}<a class="waiting-link" href="/tarefas/outras?f=aguardando">{{ icon('clock', 's') }}{{ waiting_count }} aguardando</a>{% endif %}
+  </p>
+  {% endif %}
+</div>

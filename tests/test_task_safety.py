@@ -236,14 +236,22 @@ def test_one_bad_task_does_not_break_the_sync(svc, vault_dir, lines):
     assert svc.db.query_one("SELECT 1 FROM problems WHERE path LIKE '%aaa.md'")
 
 
-def as_the_browser_sends(html: str) -> dict:
-    """The edit form's values, as a browser submits them when nothing is touched."""
+SECTIONS = ("titulo", "lembrete", "repeticao", "insistencia", "descricao")
+
+
+def as_the_browser_sends(html: str, section: str) -> dict:
+    """One section's values, as a browser submits them when nothing is touched."""
     data: dict = {}
-    form = html[html.index('<form method="post" class="task-form"') :]
+    marker = f'data-key="{section}"'
+    start = re.search(rf"<form [^>]*{marker}", html)
+    if not start:
+        return {}
+    form = html[start.start() :]
     form = form[: form.index("</form>")]
     for tag in re.findall(r"<input [^>]*>", form):
         name = re.search(r'name="([^"]+)"', tag)
-        if not name or ('type="checkbox"' in tag and " checked" not in tag):
+        unchecked = ('type="checkbox"' in tag or 'type="radio"' in tag) and " checked" not in tag
+        if not name or unchecked:
             continue
         value = re.search(r'value="([^"]*)"', tag)
         value = unescape(value.group(1)) if value else ""
@@ -253,9 +261,6 @@ def as_the_browser_sends(html: str) -> dict:
             data.setdefault(name.group(1), []).append(value)
         else:
             data[name.group(1)] = value
-    for name, inner in re.findall(r'<select name="([^"]+)"[^>]*>(.*?)</select>', form, re.S):
-        options = re.findall(r'<option value="([^"]*)"([^>]*)>', inner)
-        data[name] = unescape(next((v for v, a in options if "selected" in a), options[0][0]))
     for name, inner in re.findall(r'<textarea name="([^"]+)"[^>]*>(.*?)</textarea>', form, re.S):
         data[name] = unescape(inner).replace("\n", "\r\n")
     return data
@@ -280,10 +285,14 @@ def test_saving_an_untouched_form_changes_no_byte(logged_client, vault_dir, line
     )
     path.write_text(original)
     logged_client.app.state.services.sync_once()
-    data = as_the_browser_sends(logged_client.get("/t/amao0001/editar").text)
-    r = logged_client.post("/t/amao0001/editar", data=data, follow_redirects=False)
-    assert r.status_code == 303, r.text
-    assert path.read_text() == original
+    html = logged_client.get("/t/amao0001").text
+    for section in SECTIONS:
+        data = as_the_browser_sends(html, section)
+        if not data:
+            continue
+        r = logged_client.post("/t/amao0001/acao", data=data, follow_redirects=False)
+        assert r.status_code == 303 and "erro=" not in r.headers["location"], section
+        assert path.read_text() == original, section
 
 
 def test_editing_one_field_leaves_the_others_alone(logged_client, vault_dir):
@@ -293,17 +302,19 @@ def test_editing_one_field_leaves_the_others_alone(logged_client, vault_dir):
         'quando: "2027-01-09 9:05"\ninsistir: 45 minutos\n---\nTexto.\n'
     )
     logged_client.app.state.services.sync_once()
-    data = as_the_browser_sends(logged_client.get("/t/amao0001/editar").text)
-    r = logged_client.post("/t/amao0001/editar", data={**data, "titulo": "Depois"})
+    data = as_the_browser_sends(logged_client.get("/t/amao0001").text, "titulo")
+    r = logged_client.post("/t/amao0001/acao", data={**data, "titulo": "Depois"})
     assert r.status_code == 200
     text = path.read_text()
     assert "titulo: Depois" in text
     assert 'quando: "2027-01-09 9:05"\ninsistir: 45 minutos\n' in text
 
 
-def test_a_new_task_form_does_not_schedule_a_notification(logged_client):
-    html = logged_client.get("/tarefas/nova").text
-    assert re.search(r'name="data" value=""', html)
+def test_a_new_task_does_not_schedule_a_notification(logged_client):
+    svc = logged_client.app.state.services
+    logged_client.post("/tarefas/nova", data={"titulo": "Sem aviso"})
+    row = svc.db.query_one("SELECT when_value, due_at FROM tasks WHERE title = 'Sem aviso'")
+    assert tuple(row) == (None, None)
 
 
 def test_a_write_conflict_is_shown_instead_of_a_server_error(logged_client, monkeypatch):
@@ -313,7 +324,7 @@ def test_a_write_conflict_is_shown_instead_of_a_server_error(logged_client, monk
         raise VersionConflict("mudou")
 
     monkeypatch.setattr(storage, "write", conflict)
-    r = logged_client.post(
-        "/t/l1g4r4st/acao", data={"action": "done"}, headers={"HX-Request": "true"}
-    )
+    token = logged_client.app.state.tasks.details("l1g4r4st")["token"]
+    data = {"action": "complete", "ocorrencia": token}
+    r = logged_client.post("/t/l1g4r4st/acao", data=data, headers={"X-Task-Request": "1"})
     assert r.status_code < 500 and "tente de novo" in r.text

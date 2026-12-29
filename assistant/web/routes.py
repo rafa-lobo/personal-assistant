@@ -30,6 +30,7 @@ from ..checkin.form import AnswerError
 from ..checkin.service import CheckinError
 from ..checkin.stats import DONE, MISSED, NO_DATA
 from ..storage.base import StorageError, VersionConflict
+from ..tasks import board as task_board
 from . import charts
 from .assets import static_url
 from .formatting import long_date, relative_day, short_date
@@ -91,6 +92,23 @@ def render(request: Request, name: str, status_code: int = 200, **ctx: Any) -> H
         ctx.setdefault("today_iso", state.checkins.today().isoformat())
         ctx.setdefault("finance_on", state.services.finance.enabled)
     return templates.TemplateResponse(request, name, ctx, status_code=status_code)
+
+
+def today_context(tasks) -> dict[str, Any]:
+    """The task part of Hoje, the same on the home tab and in Tarefas."""
+    active = tasks.active_rows()
+    today = tasks.now().date()
+    shown = tasks.today_board()
+    return {
+        "board": shown,
+        "undoable": {
+            t["path"] for t in shown.done if t["status"] == "feita" or tasks.can_undo(t["path"])
+        },
+        "waiting_count": sum(1 for t in active if t["status"] == "aguardando"),
+        "reminder_count": task_board.reminder_board(active, today).until_today,
+        "tasks_today": today,
+        "tz_name": str(tasks.runtime.tz),
+    }
 
 
 # ---- health and login ---------------------------------------------------
@@ -181,16 +199,12 @@ def today_page(request: Request):
                 )
     tracked = habit_stats.tracked(svc.runtime.config.habits)[:HABITS_ON_TODAY]
     data = habit_stats.load_checkins(request.app.state.db) if tracked else {}
-    tasks = request.app.state.tasks
-    reminders = tasks.reminder_board()
     response = render(
         request,
         "hoje.html",
         today=today,
         cards=cards,
-        overdue=[t for t in reminders.past if t["status"] == "aberta"],
-        due_today=[t for t in reminders.today if t["status"] == "aberta"],
-        waiting=tasks.list("waiting"),
+        **today_context(request.app.state.tasks),
         habits=[habit_stats.habit_stats(h, data, today) for h in tracked],
         states={"done": DONE, "missed": MISSED, "no_data": NO_DATA},
         saved=request.query_params.get("salvo"),

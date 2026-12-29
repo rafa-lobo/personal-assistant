@@ -17,7 +17,14 @@ def test_no_template_writes_a_static_address_by_hand():
 
 def test_every_static_address_on_a_page_carries_the_version(logged_client):
     version = static_version()
-    for page in ("/", "/tarefas", "/configuracoes", "/financas", "/financas/revisar"):
+    for page in (
+        "/",
+        "/tarefas",
+        "/tarefas/prazos",
+        "/configuracoes",
+        "/financas",
+        "/financas/revisar",
+    ):
         html = logged_client.get(page).text
         found = re.findall(r'(?:src|href|srcset)="(/static/[^"#]*)', html)
         assert found, page

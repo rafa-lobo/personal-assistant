@@ -1,4 +1,4 @@
-"""Task create/edit form: simple repetition options <-> RRULE, area choices."""
+"""The sections of a task's details: simple repetition options <-> RRULE, area choices."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..tasks.durations import Duration, DurationError
-from ..tasks.service import parse_link
 from ..vault.frontmatter import normalize_newlines
 
 WEEKDAYS = [
@@ -129,25 +128,6 @@ class TaskForm:
         f.insistir_max = str(fm.get("insistir_max") or "")
         return f
 
-    @classmethod
-    def from_post(cls, form) -> TaskForm:
-        return cls(
-            titulo=(form.get("titulo") or "").strip(),
-            data=form.get("data") or "",
-            hora=form.get("hora") or "",
-            repeticao=form.get("repeticao") or "nenhuma",
-            dias=form.getlist("dias") if hasattr(form, "getlist") else [],
-            dia_mes=form.get("dia_mes") or "",
-            ultimo_dia=form.get("ultimo_dia") or "SU",
-            intervalo_n=form.get("intervalo_n") or "1",
-            intervalo_unidade=form.get("intervalo_unidade") or "meses",
-            rrule=(form.get("rrule") or "").strip(),
-            onde=form.get("onde") or "",
-            insistir=form.get("insistir") or "",
-            insistir_max=(form.get("insistir_max") or "").strip(),
-            descricao=form.get("descricao") or "",
-        )
-
     def _repetition(self) -> tuple:
         kind = self.repeticao
         detail: Any = None
@@ -224,37 +204,6 @@ class TaskForm:
             "intervalo_apos_conclusao": intervalo,
         }
 
-    def to_fields(self) -> dict[str, Any]:
-        """Frontmatter fields (None = remove). Raises FormError."""
-        errors: dict[str, str] = {}
-        if not self.titulo:
-            errors["titulo"] = "informe o título"
-        if self.hora and not self.data:
-            errors["data"] = "informe a data para usar a hora"
-        quando = f"{self.data} {self.hora}".strip() if self.data else None
-        repetir, intervalo = self._rule(errors)
-        if self.insistir_max and (not self.insistir_max.isdigit() or int(self.insistir_max) < 1):
-            errors["insistir_max"] = "informe um número inteiro a partir de 1"
-        area = projeto = None
-        if self.onde.startswith("area:"):
-            area = self.onde[5:]
-        elif self.onde.startswith("projeto:"):
-            projeto = self.onde[8:]
-        if errors:
-            raise FormError(errors)
-        recurring = bool(repetir or intervalo)
-        return {
-            "titulo": self.titulo,
-            "modo": "recorrente" if recurring else "unica",
-            "quando": quando,
-            "repetir": repetir,
-            "intervalo_apos_conclusao": intervalo,
-            "insistir": self.insistir or None,
-            "insistir_max": int(self.insistir_max) if self.insistir_max else None,
-            "area": area,
-            "projeto": projeto,
-        }
-
     def _rule(self, errors: dict[str, str]) -> tuple[str | None, str | None]:
         repetir = intervalo = None
         kind = self.repeticao
@@ -324,17 +273,25 @@ def describe_repeat(task: dict[str, Any]) -> str | None:
     rule = task.get("repeat")
     if not rule:
         return None
-    parsed = parse_simple_rrule(rule)
+    count = re.search(r";\s*COUNT\s*=\s*(\d+)", rule, re.IGNORECASE)
+    bare = rule.replace(count.group(0), "") if count else rule
+    parsed = parse_simple_rrule(bare)
     if not parsed:
         return rule
+    left = ""
+    if count:
+        n = int(count.group(1))
+        left = ", última vez" if n == 1 else f", mais {n} vezes"
     if parsed["kind"] == "diaria":
-        return "todo dia"
-    if parsed["kind"] == "semanal":
+        text = "todo dia"
+    elif parsed["kind"] == "semanal":
         names = dict(WEEKDAYS)
-        return "toda " + ", ".join(names[d] for d in parsed["days"])
-    if parsed["kind"] == "mensal_dia":
-        return f"todo dia {parsed['monthday']}"
-    return f"último(a) {WEEKDAY_NAMES[parsed['lastday']]} do mês"
+        text = "toda " + ", ".join(names[d] for d in parsed["days"])
+    elif parsed["kind"] == "mensal_dia":
+        text = f"todo dia {parsed['monthday']}"
+    else:
+        text = f"último(a) {WEEKDAY_NAMES[parsed['lastday']]} do mês"
+    return text + left
 
 
 def place_choices(db, areas_folder: str, projects_folder: str) -> list[tuple[str, list]]:
@@ -358,11 +315,3 @@ def place_choices(db, areas_folder: str, projects_folder: str) -> list[tuple[str
                 options[name] = (f"{prefix}:[[{target}|{name}]]", name)
         groups.append((label, [options[k] for k in sorted(options)]))
     return groups
-
-
-def place_label(task: dict[str, Any]) -> str | None:
-    for key in ("project", "area"):
-        parsed = parse_link(task.get(key))
-        if parsed:
-            return parsed[1]
-    return None

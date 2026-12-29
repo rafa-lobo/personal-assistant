@@ -1,11 +1,12 @@
 {% extends "base.html" %}
-{% from "_tasks.html" import add_task, task_item %}
+{% from "_tasks.html" import assets, add_task, quick_add, sheet with context %}
 {% block title %}Hoje · Assistente{% endblock %}
+{% block head %}{{ assets() }}{% endblock %}
 {% block content %}
 <header class="head head-row">
   <div>
     <h1>Hoje</h1>
-    <p class="muted head-date">{{ long_date(today) }}</p>
+    <p class="muted head-date" data-today-label>{{ long_date(today) }}</p>
   </div>
   {{ add_task() }}
 </header>
@@ -39,25 +40,11 @@
   </ul>
 </section>
 
-<div id="hoje-tarefas">
-{% if overdue %}
-<section>
-  <div class="today-head"><h2>Atrasadas</h2></div>
-  <ul class="tasks">{% for t in overdue %}{{ task_item(t, today) }}{% endfor %}</ul>
+<section id="hoje-tarefas">
+  <div class="today-head"><h2>Tarefas de hoje</h2><a href="/tarefas">Ver tudo</a></div>
+  {{ quick_add() }}
+  {% include "_tarefas_hoje.html" %}
 </section>
-{% endif %}
-<section>
-  <div class="today-head"><h2>Tarefas de hoje</h2></div>
-  {% if due_today %}
-  <ul class="tasks">{% for t in due_today %}{{ task_item(t, today) }}{% endfor %}</ul>
-  {% else %}
-  <p class="muted today-empty">Nada marcado para hoje.</p>
-  {% endif %}
-</section>
-{% if waiting %}
-<a class="waiting-link" href="/tarefas?f=aguardando">{{ icon('clock', 's') }}{{ waiting|length }} aguardando</a>
-{% endif %}
-</div>
 </div>
 
 <div>
@@ -100,4 +87,5 @@
 {% endif %}
 </div>
 </div>
+{{ sheet() }}
 {% endblock %}

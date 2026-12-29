@@ -23,12 +23,20 @@
 <body class="{% if nav %}has-nav{% endif %}">
   <main class="page">{% block content %}{% endblock %}</main>
   {% if nav %}
-  {% set section = {'checkin': 'hoje', 'tarefa': 'tarefas', 'tarefa_form': 'tarefas'}.get(nav, nav) %}
+  {% set section = {'checkin': 'hoje'}.get(nav, nav) %}
   {% set in_more = section in ('atencao', 'configuracoes') or (finance_on and section == 'habitos') %}
   <nav class="tabbar" aria-label="Navegação principal" x-data="{ more: false }" @keydown.escape.window="more = false">
     <span class="brand">Assistente</span>
     <a href="/" {% if section == 'hoje' %}aria-current="page"{% endif %}><span class="ico">{{ icon('sun') }}</span>Hoje</a>
     <a href="/tarefas" {% if section == 'tarefas' %}aria-current="page"{% endif %}><span class="ico">{{ icon('clipboard-check') }}</span>Tarefas</a>
+    {% if section == 'tarefas' %}
+    <div class="side-sub">
+      <a href="/tarefas" {% if tab == 'hoje' %}aria-current="page"{% endif %}>{{ icon('sun', 's') }}Hoje</a>
+      <a href="/tarefas/prazos" {% if tab == 'prazos' %}aria-current="page"{% endif %}>{{ icon('calendar-days', 's') }}Prazos</a>
+      <a href="/tarefas/lembretes" {% if tab == 'lembretes' %}aria-current="page"{% endif %}>{{ icon('bell', 's') }}Lembretes</a>
+      <a href="/tarefas/outras" {% if tab == 'outras' %}aria-current="page"{% endif %}>{{ icon('list', 's') }}Outras</a>
+    </div>
+    {% endif %}
     {% if finance_on %}
     <a href="/financas" {% if section == 'financas' %}aria-current="page"{% endif %}><span class="ico">{{ icon('wallet') }}</span>Finanças</a>
     {% if fin %}

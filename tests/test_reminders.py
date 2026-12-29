@@ -98,7 +98,7 @@ def test_hourly_limit_folds_into_summary(services, engine):
         services.tasks.create(f"Tarefa {i}", actor="t", when="2026-10-25 15:00")
     sent = eng.run(at(DAY, 15, 0))
     assert len(sent) == 6  # max_por_hora: 6 -> 5 single pushes + 1 summary
-    assert sent[-1]["title"] == "3 lembretes pendentes" and sent[-1]["url"] == "/"
+    assert sent[-1]["title"] == "3 lembretes pendentes" and sent[-1]["url"] == "/tarefas/lembretes"
     assert eng.run(at(DAY, 15, 1)) == []  # budget used up this hour
 
 
