@@ -23,10 +23,48 @@ from .planning import DEFAULT_CATEGORY, PLANNED, PLANNING_FIELDS, Plan, read_pla
 DEFAULT_SCHEMA = json.loads((Path(__file__).parent / "tarefa.schema.json").read_text("utf-8"))
 OPEN, WAITING, DONE, CANCELLED = "aberta", "aguardando", "feita", "cancelada"
 ONCE, RECURRING = "unica", "recorrente"
+FIELD_ORDER = [
+    "tipo",
+    "id",
+    "titulo",
+    "status",
+    "modo",
+    "categoria",
+    "prazo",
+    "planejamentos",
+    "quando",
+    "lembrar",
+    "repetir",
+    "intervalo_apos_conclusao",
+    "insistir",
+    "insistir_max",
+    "aguardando_desde",
+    "cobrar_em",
+    "ultima_conclusao",
+    "area",
+    "projeto",
+    "espaco",
+    "formulario",
+    "ignorar_silencio",
+    "criada_em",
+    "criada_por",
+]
+DATE_FIELDS = ("prazo", "quando", "aguardando_desde", "ultima_conclusao")
 NO = ("não", "nao", False)
 _ID_ALPHABET = string.ascii_lowercase + string.digits
 _INTERVAL = re.compile(r"INTERVAL\s*=\s*([+-]?\d+)", re.IGNORECASE)
 _DATETIME = re.compile(r"^(\d{4}-\d{2}-\d{2})(?: (\d{1,2}):(\d{2}))?$")
+
+
+class TaskError(ValueError):
+    """An expected failure, said in words for the person or AI that asked."""
+
+
+def preceding(key: str) -> list[str]:
+    """The keys a new one is written after."""
+    if key in FIELD_ORDER:
+        return FIELD_ORDER[: FIELD_ORDER.index(key)]
+    return FIELD_ORDER
 
 
 def new_id() -> str:
@@ -65,6 +103,19 @@ def format_when(value: dt.date | dt.datetime | None) -> str | None:
     if isinstance(value, dt.datetime):
         return value.strftime("%Y-%m-%d %H:%M")
     return value.isoformat()
+
+
+def yaml_when(value: dt.date | dt.datetime | str | None):
+    """Value to write for a date field: plain YAML date when there is no time,
+    'AAAA-MM-DD HH:MM' text otherwise (matches hand-written vault files)."""
+    if isinstance(value, str):
+        try:
+            value = parse_when(value)
+        except ValueError:
+            return value
+    if isinstance(value, dt.datetime):
+        return value.strftime("%Y-%m-%d %H:%M")
+    return value
 
 
 def as_date(value: dt.date | dt.datetime) -> dt.date:
