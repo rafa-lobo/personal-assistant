@@ -46,8 +46,9 @@ def make_task_handler(runtime: Runtime):
         conn.execute(
             "INSERT OR REPLACE INTO tasks (path, id, title, status, mode, when_value, remind_at,"
             " repeat, interval_after_done, nag_every, nag_max, waiting_since, follow_up, last_done,"
-            " area, project, form, ignore_silence, created_at, created_by, due_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " area, project, form, ignore_silence, created_at, created_by, due_at,"
+            " category, deadline, invalid_fields)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 path,
                 task_id,
@@ -70,11 +71,20 @@ def make_task_handler(runtime: Runtime):
                 task.created_at,
                 task.created_by,
                 due.strftime("%Y-%m-%d %H:%M") if due else None,
+                task.category,
+                task.deadline.isoformat() if task.deadline else None,
+                ",".join(sorted(task.field_errors)) or None,
             ),
+        )
+        conn.execute("DELETE FROM task_plans WHERE path = ?", (path,))
+        conn.executemany(
+            "INSERT INTO task_plans (path, id, day, status) VALUES (?, ?, ?, ?)",
+            [(path, p.id, p.day.isoformat(), p.status) for p in task.plans],
         )
         return warnings
 
     def remove(conn: sqlite3.Connection, path: str) -> None:
         conn.execute("DELETE FROM tasks WHERE path = ?", (path,))
+        conn.execute("DELETE FROM task_plans WHERE path = ?", (path,))
 
     return handler, remove

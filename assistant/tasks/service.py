@@ -17,10 +17,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from ..storage.base import AlreadyExists, InvalidPath, NotFound
+from ..storage.base import AlreadyExists, InvalidPath, NotFound, VersionConflict
 from ..vault.frontmatter import FrontmatterError, normalize_newlines, to_jsonable
 from ..vault.paths import check_writable
 from ..vault.service import Vault, safe_filename, unique_path
+from . import board
 from .document import TaskDocument
 from .durations import Duration, DurationError
 from .model import (
@@ -36,7 +37,7 @@ from .model import (
     new_id,
     parse_when,
 )
-from .planning import PLANNING_FIELDS
+from .planning import PLAN_DONE, PLANNING_FIELDS, PLANS
 from .schedule import (
     follow_up,
     next_occurrence,
@@ -87,6 +88,14 @@ DATE_FIELDS = ("prazo", "quando", "aguardando_desde", "ultima_conclusao")
 def one_line(text: object) -> str:
     """Free text as one history line: it can neither add entries nor open a section."""
     return " ".join(str(text or "").split())
+
+
+def new_plan_id(task_id: str, text: str) -> str:
+    """An id this note never had, also not in its history: plans that merged are gone."""
+    while True:
+        candidate = f"{task_id}-plano-{new_id()[:4]}"
+        if candidate not in text:
+            return candidate
 
 
 def yaml_when(value: dt.date | dt.datetime | str | None):
@@ -244,6 +253,44 @@ class TaskService:
             {"today": today, "tomorrow": tomorrow, "limit": limit},
         )
         return [dict(r) for r in rows]
+
+    # ---- screens ---------------------------------------------------------
+
+    def rows(self, where: str = "1 = 1", params: tuple | dict = ()) -> list[dict[str, Any]]:
+        """Indexed tasks, each with all its plans. No limit: the screens show every task."""
+        found = self.db.query(
+            f"SELECT t.*, f.modified_at FROM tasks t JOIN files f ON f.path = t.path WHERE {where}",
+            params,
+        )
+        tasks = {r["path"]: {**dict(r), "plans": []} for r in found}
+        plans = self.db.query(
+            "SELECT p.path, p.id, p.day, p.status FROM task_plans p"
+            f" WHERE p.path IN (SELECT t.path FROM tasks t WHERE {where})"
+            " ORDER BY p.day, p.rowid",
+            params,
+        )
+        for p in plans:
+            if p["path"] in tasks:
+                tasks[p["path"]]["plans"].append({k: p[k] for k in ("id", "day", "status")})
+        return list(tasks.values())
+
+    def active_rows(self) -> list[dict[str, Any]]:
+        return self.rows("t.form IS NULL AND t.status IN ('aberta', 'aguardando')")
+
+    def today_board(self) -> board.Today:
+        today = self.now().date()
+        found = self.rows(
+            "t.form IS NULL AND (t.status IN ('aberta', 'aguardando') OR t.path IN"
+            " (SELECT path FROM task_plans WHERE day = :day AND status = :done))",
+            {"day": today.isoformat(), "done": PLAN_DONE},
+        )
+        return board.today_board(found, today)
+
+    def deadline_board(self) -> list[tuple[dt.date | None, list[dict[str, Any]]]]:
+        return board.deadline_board(self.active_rows())
+
+    def reminder_board(self) -> board.Reminders:
+        return board.reminder_board(self.active_rows(), self.now().date())
 
     def counts(self) -> dict[str, int]:
         return {f: len(self.list(f)) for f in ("today", "overdue", "waiting")}
@@ -604,28 +651,43 @@ class TaskService:
                 return candidate
 
     def ensure_ids(self) -> int:
-        """Write an id into indexed tasks that lack one (hand-made or copied files)."""
-        rows = self.db.query("SELECT path FROM tasks WHERE id IS NULL")
+        """Write the ids that tasks and plans lack (hand-made or copied files)."""
+        rows = self.db.query(
+            "SELECT path, id FROM tasks WHERE id IS NULL"
+            " OR path IN (SELECT path FROM task_plans WHERE id IS NULL)"
+        )
         for row in rows:
-            new = self._unique_id()
+            new = self._unique_id() if row["id"] is None else None
 
             def transform(text: str, new=new) -> str:
                 doc = TaskDocument.parse(text)
-                doc.set("id", new, after=["tipo"])
-                data = doc.data()
-                if not data.get("criada_por"):
-                    doc.set("criada_por", "obsidian")
-                if not data.get("criada_em"):
-                    doc.set("criada_em", self.stamp(), before=["criada_por"])
+                if new:
+                    doc.set("id", new, after=["tipo"])
+                    data = doc.data()
+                    if not data.get("criada_por"):
+                        doc.set("criada_por", "obsidian")
+                    if not data.get("criada_em"):
+                        doc.set("criada_em", self.stamp(), before=["criada_por"])
+                task, errors = self.runtime.task_validator.validate("", to_jsonable(doc.data()))
+                if task and not errors and task.id and PLANS not in task.field_errors:
+                    for index, plan in enumerate(task.plans):
+                        if plan.id is None:
+                            plan_id = new_plan_id(task.id, doc.render())
+                            doc.set_item(PLANS, index, "id", plan_id)
                 return doc.render()
 
             try:
                 self.vault.update_text(
-                    row["path"], transform, actor="app", action="assign_id", summary=new
+                    row["path"],
+                    transform,
+                    actor="app",
+                    action="assign_id",
+                    summary=new or "planejamentos",
                 )
             except NotFound:
                 continue
-            except InvalidPath as exc:  # one unwritable file must not stop the sync
+            except (InvalidPath, VersionConflict, FrontmatterError) as exc:
+                # one unwritable file must not stop the sync
                 log.warning("cannot write an id into %s: %s", row["path"], type(exc).__name__)
         return len(rows)
 

@@ -189,6 +189,10 @@ class TaskDocument(Document):
                     continue
             elif len(line) - len(line.lstrip(" ")) != column:
                 continue
+            if empty := re.fullmatch(rf"{re.escape(name)}:([ \t]+#.*|[ \t]*)", line[column:]):
+                note = empty.group(1).rstrip()
+                self.lines[n] = f"{line[:column]}{name}: {format_scalar(value)}{note}"
+                return True
             if m := field.fullmatch(line[column:]):
                 old, text = m.group("value"), format_scalar(value)
                 if old[0] in "'\"" and text[0] not in "'\"":

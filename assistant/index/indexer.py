@@ -34,6 +34,7 @@ INDEX_TABLES = (
     "checkins",
     "problems",
     "tasks",
+    "task_plans",
     "finance_accounts",
     "finance_recurrences",
     "finance_categories",
@@ -108,20 +109,27 @@ class Indexer:
             self.refresh_conflicts()
 
     def apply_path_rules(self) -> None:
-        """Re-index the folders with special indexing rules, on startup (the index may
-        come from an older version of the app) and when the config moves those rules."""
+        """Re-index the folders with special indexing rules, when the config moves those
+        rules. On startup also every typed note: the index may come from another version
+        of the app, and remote storage only reports files that changed since."""
         config = self.runtime.config
         roots = frozenset(
             [config.folder("lixeira"), config.folder("financas"), *search_excluded(config)]
         )
         if roots == self._rule_roots:
             return
+        startup = self._rule_roots is None
         affected = roots | (self._rule_roots or frozenset())
-        rows = self.db.query("SELECT path, item_id, version, size FROM files WHERE is_text = 1")
+        rows = self.db.query(
+            "SELECT path, item_id, version, size, type FROM files WHERE is_text = 1"
+        )
         for row in rows:
-            if any(within(row["path"], root) for root in affected):
+            typed = startup and row["type"] in self.type_handlers
+            if typed or any(within(row["path"], root) for root in affected):
                 meta = FileMeta(row["path"], row["version"], row["size"], item_id=row["item_id"])
                 self.index(meta, reload_runtime=False)
+        if startup:  # an older app removes a task without knowing of its plans
+            self.db.execute("DELETE FROM task_plans WHERE path NOT IN (SELECT path FROM tasks)")
         self._rule_roots = roots
 
     def reindex_all(self) -> dict[str, int]:
@@ -201,9 +209,10 @@ class Indexer:
         content_hash = hashlib.sha256(data).hexdigest()
 
         if reload_runtime and path in self.runtime.watched_paths():
-            schema_before = self.runtime.schema
+            before = (self.runtime.schema, self.runtime.task_validator)
             self.runtime.reload()
-            schema_changed = self.runtime.schema is not schema_before
+            after = (self.runtime.schema, self.runtime.task_validator)
+            schema_changed = any(a is not b for a, b in zip(before, after, strict=True))
         else:
             schema_changed = False
 
