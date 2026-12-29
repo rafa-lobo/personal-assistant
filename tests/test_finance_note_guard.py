@@ -252,7 +252,7 @@ def test_the_guard_holds_on_case_insensitive_onedrive(tmp_path, drive, monkeypat
     FakeMsal.accounts, FakeMsal.revoked = [], False
     client, services = make_client(tmp_path, drive, monkeypatch)
     with client:
-        sign_in(client, "dono@exemplo.com")
+        sign_in(client, "owner@example.com")
         client.post("/configurar/vault", data={"item_id": drive.vault_id}, follow_redirects=False)
         services.sync_once()
         tools, path = VaultTools(services), ACCOUNT.replace("Contas", "CONTAS")

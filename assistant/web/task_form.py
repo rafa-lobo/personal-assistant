@@ -9,6 +9,7 @@ from typing import Any
 
 from ..tasks.durations import Duration, DurationError
 from ..tasks.service import parse_link
+from ..vault.frontmatter import normalize_newlines
 
 WEEKDAYS = [
     ("MO", "seg"),
@@ -45,7 +46,35 @@ NAG_CHOICES = [
     ("2 horas", "A cada 2 horas"),
     ("3 horas", "A cada 3 horas"),
 ]
-INTERVAL_UNITS = [("dias", "dias"), ("semanas", "semanas"), ("meses", "meses"), ("anos", "anos")]
+INTERVAL_UNITS = [
+    ("minutos", "minutos"),
+    ("horas", "horas"),
+    ("dias", "dias"),
+    ("semanas", "semanas"),
+    ("meses", "meses"),
+    ("anos", "anos"),
+]
+_UNIT_NAMES = {
+    "minutes": "minutos",
+    "hours": "horas",
+    "days": "dias",
+    "weeks": "semanas",
+    "months": "meses",
+    "years": "anos",
+}
+
+
+def with_current(choices: list[tuple[str, str]], current: str) -> list[tuple[str, str]]:
+    """The choices plus a hand-written value, so that saving doesn't replace it."""
+    if any(value == current for value, _ in choices):
+        return choices
+    return [*choices, (current, f"A cada {current}")]
+
+
+def clock_text(value: Any) -> str:
+    """'9:05' -> '09:05': a time input shows nothing else."""
+    m = re.fullmatch(r"(\d{1,2}):(\d\d)", str(value or "").strip())
+    return f"{int(m.group(1)):02d}:{m.group(2)}" if m else ""
 
 
 class FormError(ValueError):
@@ -73,19 +102,18 @@ class TaskForm:
 
     @classmethod
     def from_task(cls, fm: dict[str, Any], description: str) -> TaskForm:
-        f = cls(titulo=fm.get("titulo", ""), descricao=description)
-        when = str(fm.get("quando") or "")
-        f.data, _, f.hora = when.partition(" ")
+        f = cls(titulo=str(fm.get("titulo", "")).strip(), descricao=description)
+        f.data, _, time = str(fm.get("quando") or "").partition(" ")
+        f.hora = clock_text(time or fm.get("lembrar"))
         if fm.get("intervalo_apos_conclusao"):
             f.repeticao = "intervalo"
             try:
                 d = Duration.parse(fm["intervalo_apos_conclusao"])
-                unit = {"days": "dias", "weeks": "semanas", "months": "meses", "years": "anos"}
-                f.intervalo_n, f.intervalo_unidade = str(d.amount), unit.get(d.unit, "dias")
+                f.intervalo_n, f.intervalo_unidade = str(d.amount), _UNIT_NAMES[d.unit]
             except DurationError:
                 f.repeticao, f.rrule = "personalizada", ""
         elif fm.get("repetir"):
-            f.repeticao, f.rrule = "personalizada", str(fm["repetir"])
+            f.repeticao, f.rrule = "personalizada", str(fm["repetir"]).strip()
             parsed = parse_simple_rrule(str(fm["repetir"]))
             if parsed:
                 f.repeticao = parsed["kind"]
@@ -120,6 +148,82 @@ class TaskForm:
             descricao=form.get("descricao") or "",
         )
 
+    def _repetition(self) -> tuple:
+        kind = self.repeticao
+        detail: Any = None
+        if kind == "semanal":
+            detail = frozenset(self.dias)
+        elif kind == "mensal_dia":
+            detail = self.dia_mes
+        elif kind == "mensal_ultimo":
+            detail = self.ultimo_dia
+        elif kind == "intervalo":
+            detail = (self.intervalo_n, self.intervalo_unidade)
+        elif kind == "personalizada":
+            detail = self.rrule
+        return (kind, detail)
+
+    def changes(self, fm: dict[str, Any], description: str) -> tuple[dict[str, Any], str | None]:
+        """Only what differs from the note: (fields to write, new description or None).
+
+        A field the form can't show exactly (a hand-written rule, both an area and a
+        project) keeps its text unless that very field is changed.
+        """
+        was = TaskForm.from_task(fm, description)
+        out: dict[str, Any] = {}
+        errors: dict[str, str] = {}
+        if self.titulo != was.titulo:
+            if self.titulo:
+                out["titulo"] = self.titulo
+            else:
+                errors["titulo"] = "informe o título"
+        if (self.data, self.hora) != (was.data, was.hora):
+            waiting = fm.get("status") == "aguardando"
+            timed = " " in str(fm.get("quando") or "")
+            if not self.data:
+                if self.hora and self.hora != was.hora and not waiting:
+                    errors["data"] = "informe a data para usar a hora"
+                out["quando"] = None
+                if self.hora != was.hora or timed:
+                    out["lembrar"] = self.hora if waiting else None
+            elif self.hora and not timed and fm.get("lembrar"):
+                out["quando"] = self.data
+                if self.hora != was.hora:
+                    out["lembrar"] = self.hora
+            else:
+                out["quando"] = f"{self.data} {self.hora}".strip()
+                if not self.hora:
+                    out["lembrar"] = None
+        if self._repetition() != was._repetition():
+            try:
+                out.update(self.repeat_fields())
+            except FormError as exc:
+                errors.update(exc.errors)
+        if self.onde != was.onde:
+            out.update(place_fields(self.onde, fm))
+        if self.insistir != was.insistir:
+            out["insistir"] = self.insistir or None
+        if self.insistir_max != was.insistir_max:
+            if self.insistir_max and not (self.insistir_max.isdigit() and int(self.insistir_max)):
+                errors["insistir_max"] = "informe um número inteiro a partir de 1"
+            else:
+                out["insistir_max"] = int(self.insistir_max) if self.insistir_max else None
+        if errors:
+            raise FormError(errors)
+        text = normalize_newlines(self.descricao).strip()
+        return out, (text if text != normalize_newlines(description).strip() else None)
+
+    def repeat_fields(self) -> dict[str, Any]:
+        errors: dict[str, str] = {}
+        repetir, intervalo = self._rule(errors)
+        if errors:
+            raise FormError(errors)
+        return {
+            "modo": "recorrente" if repetir or intervalo else "unica",
+            "repetir": repetir,
+            "intervalo_apos_conclusao": intervalo,
+        }
+
     def to_fields(self) -> dict[str, Any]:
         """Frontmatter fields (None = remove). Raises FormError."""
         errors: dict[str, str] = {}
@@ -128,6 +232,30 @@ class TaskForm:
         if self.hora and not self.data:
             errors["data"] = "informe a data para usar a hora"
         quando = f"{self.data} {self.hora}".strip() if self.data else None
+        repetir, intervalo = self._rule(errors)
+        if self.insistir_max and (not self.insistir_max.isdigit() or int(self.insistir_max) < 1):
+            errors["insistir_max"] = "informe um número inteiro a partir de 1"
+        area = projeto = None
+        if self.onde.startswith("area:"):
+            area = self.onde[5:]
+        elif self.onde.startswith("projeto:"):
+            projeto = self.onde[8:]
+        if errors:
+            raise FormError(errors)
+        recurring = bool(repetir or intervalo)
+        return {
+            "titulo": self.titulo,
+            "modo": "recorrente" if recurring else "unica",
+            "quando": quando,
+            "repetir": repetir,
+            "intervalo_apos_conclusao": intervalo,
+            "insistir": self.insistir or None,
+            "insistir_max": int(self.insistir_max) if self.insistir_max else None,
+            "area": area,
+            "projeto": projeto,
+        }
+
+    def _rule(self, errors: dict[str, str]) -> tuple[str | None, str | None]:
         repetir = intervalo = None
         kind = self.repeticao
         if kind == "diaria":
@@ -154,27 +282,20 @@ class TaskForm:
             if not self.rrule:
                 errors["rrule"] = "informe a regra (ex.: FREQ=WEEKLY;BYDAY=MO)"
             repetir = self.rrule.removeprefix("RRULE:")
-        if self.insistir_max and (not self.insistir_max.isdigit() or int(self.insistir_max) < 1):
-            errors["insistir_max"] = "informe um número inteiro a partir de 1"
-        area = projeto = None
-        if self.onde.startswith("area:"):
-            area = self.onde[5:]
-        elif self.onde.startswith("projeto:"):
-            projeto = self.onde[8:]
-        if errors:
-            raise FormError(errors)
-        recurring = bool(repetir or intervalo)
-        return {
-            "titulo": self.titulo,
-            "modo": "recorrente" if recurring else "unica",
-            "quando": quando,
-            "repetir": repetir,
-            "intervalo_apos_conclusao": intervalo,
-            "insistir": self.insistir or None,
-            "insistir_max": int(self.insistir_max) if self.insistir_max else None,
-            "area": area,
-            "projeto": projeto,
-        }
+        return repetir, intervalo
+
+
+def place_fields(where: str, fm: dict[str, Any]) -> dict[str, Any]:
+    """Fields for a chosen project or area. A project keeps the area written beside it."""
+    kind, _, link = where.partition(":")
+    if kind == "projeto" and link:
+        out: dict[str, Any] = {"projeto": link}
+        if not fm.get("projeto"):
+            out["area"] = None
+        return out
+    if kind == "area" and link:
+        return {"area": link, "projeto": None}
+    return {"area": None, "projeto": None}
 
 
 def parse_simple_rrule(rule: str) -> dict[str, Any] | None:

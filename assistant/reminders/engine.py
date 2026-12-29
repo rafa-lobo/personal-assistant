@@ -102,6 +102,7 @@ class ReminderEngine:
 
     def payload(self, task: Task, due: dt.datetime, today: dt.date) -> dict:
         data = {"title": task.title, "tag": task.id, "renotify": True, "taskId": task.id}
+        data["occurrence"] = due.strftime(FMT)  # an action on this push is about this one only
         if task.is_routine:
             data.update(
                 body="Toque para preencher",

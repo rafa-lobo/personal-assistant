@@ -24,6 +24,7 @@ OPEN, WAITING, DONE, CANCELLED = "aberta", "aguardando", "feita", "cancelada"
 ONCE, RECURRING = "unica", "recorrente"
 NO = ("não", "nao", False)
 _ID_ALPHABET = string.ascii_lowercase + string.digits
+_INTERVAL = re.compile(r"INTERVAL\s*=\s*([+-]?\d+)", re.IGNORECASE)
 _DATETIME = re.compile(r"^(\d{4}-\d{2}-\d{2})(?: (\d{1,2}):(\d{2}))?$")
 
 
@@ -73,6 +74,9 @@ def parse_rrule(rule: str, dtstart: dt.datetime):
     text = rule.strip()
     if not text.upper().startswith("RRULE:"):
         text = "RRULE:" + text
+    if any(int(n) < 1 for n in _INTERVAL.findall(text)):
+        # dateutil would look for the next date forever
+        raise ValueError(f"regra de repetição inválida: {rule!r} (INTERVAL deve ser 1 ou mais)")
     try:
         return rrulestr(text, dtstart=dtstart)
     except (ValueError, TypeError) as exc:

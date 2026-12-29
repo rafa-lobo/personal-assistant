@@ -16,6 +16,7 @@ from fastapi.responses import (
 )
 from pydantic import BaseModel
 
+from ..storage.base import StorageError, VersionConflict
 from ..tasks.service import TaskError, description_of, history_entries
 from ..vault.frontmatter import Document, to_jsonable
 from .assets import STATIC, static_version
@@ -32,6 +33,7 @@ from .task_form import (
     describe_repeat,
     place_choices,
     place_label,
+    with_current,
 )
 
 router = APIRouter()
@@ -51,6 +53,17 @@ ACTION_MESSAGES = {
     "resume": "Retomada",
 }
 
+WRITE_ERRORS = (TaskError, StorageError)
+
+
+def failure(exc: Exception) -> str:
+    if isinstance(exc, VersionConflict):
+        return "a tarefa mudou enquanto salvava; tente de novo"
+    if isinstance(exc, StorageError):
+        return f"não foi possível salvar; tente de novo ({exc})"
+    return str(exc)
+
+
 templates.env.globals.update(
     due_label=due_label, describe_repeat=describe_repeat, place_label=place_label
 )
@@ -64,12 +77,15 @@ def _today(request: Request) -> dt.date:
     return _svc(request).now().date()
 
 
-def _record_notification_action(request: Request, task_id: str, action: str) -> None:
+def _record_notification_action(
+    request: Request, task_id: str, action: str, occurrence: str
+) -> None:
     db = request.app.state.db
     row = db.query_one(
-        "SELECT id FROM notifications WHERE task_id = ? AND action IS NULL"
-        " ORDER BY sent_at DESC LIMIT 1",
-        (task_id,),
+        "SELECT n.id FROM notifications n JOIN reminder_occurrences o ON o.id = n.occurrence_id"
+        " WHERE n.task_id = ? AND o.due_at = ? AND n.action IS NULL"
+        " ORDER BY n.sent_at DESC LIMIT 1",
+        (task_id, occurrence),
     )
     if row:
         db.execute(
@@ -139,7 +155,7 @@ def _form_context(request: Request, form: TaskForm, errors: dict | None = None, 
         "repeat_kinds": REPEAT_KINDS,
         "weekdays": WEEKDAYS,
         "weekday_names": WEEKDAY_NAMES,
-        "nag_choices": NAG_CHOICES,
+        "nag_choices": with_current(NAG_CHOICES, form.insistir),
         "interval_units": INTERVAL_UNITS,
         "nav": "tarefas",
         **extra,
@@ -149,7 +165,7 @@ def _form_context(request: Request, form: TaskForm, errors: dict | None = None, 
 @router.get("/tarefas/nova", response_class=HTMLResponse)
 def new_task_page(request: Request):
     page_user(request)
-    form = TaskForm(data=_today(request).isoformat())
+    form = TaskForm()
     return render(request, "tarefa_form.html", **_form_context(request, form, editing=None))
 
 
@@ -174,8 +190,8 @@ async def new_task_submit(request: Request):
     except FormError as exc:
         ctx = _form_context(request, form, exc.errors, editing=None)
         return render(request, "tarefa_form.html", status_code=422, **ctx)
-    except TaskError as exc:
-        ctx = _form_context(request, form, {"geral": str(exc)}, editing=None)
+    except WRITE_ERRORS as exc:
+        ctx = _form_context(request, form, {"geral": failure(exc)}, editing=None)
         return render(request, "tarefa_form.html", status_code=422, **ctx)
     return RedirectResponse(f"/t/{result.task_id}?msg=Tarefa+criada", status_code=303)
 
@@ -228,14 +244,14 @@ async def edit_task_submit(request: Request, task_id: str):
     page_user(request)
     form = TaskForm.from_post(await request.form())
     try:
-        row = _svc(request).resolve(task_id)
-        fields = form.to_fields()
-        _svc(request).update(task_id, fields, description=form.descricao, actor="app")
+        row, fm, body = _load(request, task_id)
+        fields, description = form.changes(fm, description_of(body))
+        _svc(request).update(task_id, fields, description=description, actor="app")
     except FormError as exc:
         ctx = _form_context(request, form, exc.errors, editing={"id": task_id})
         return render(request, "tarefa_form.html", status_code=422, **ctx)
-    except TaskError as exc:
-        ctx = _form_context(request, form, {"geral": str(exc)}, editing={"id": task_id})
+    except WRITE_ERRORS as exc:
+        ctx = _form_context(request, form, {"geral": failure(exc)}, editing={"id": task_id})
         return render(request, "tarefa_form.html", status_code=422, **ctx)
     return RedirectResponse(f"/t/{row['id'] or task_id}?msg=Tarefa+salva", status_code=303)
 
@@ -269,12 +285,13 @@ async def task_action(request: Request, task_id: str):
         else:
             svc.apply_action(task_id, action, actor="app")
             message = ACTION_MESSAGES.get(action, "Feito")
-    except TaskError as exc:
+    except WRITE_ERRORS as exc:
+        text = failure(exc)
         if is_htmx:
             return templates.TemplateResponse(
-                request, "_task_result.html", {"task_id": task_id, "message": str(exc), "ok": False}
+                request, "_task_result.html", {"task_id": task_id, "message": text, "ok": False}
             )
-        return RedirectResponse(f"/t/{task_id}?erro={quote(str(exc))}", status_code=303)
+        return RedirectResponse(f"/t/{task_id}?erro={quote(text)}", status_code=303)
     if is_htmx:
         return templates.TemplateResponse(
             request, "_task_result.html", {"task_id": task_id, "message": message, "ok": True}
@@ -287,16 +304,22 @@ async def task_action(request: Request, task_id: str):
 
 class ActionIn(BaseModel):
     action: str
+    occurrence: str | None = None
 
 
 @router.post("/api/tasks/{task_id}/action")
 def api_task_action(request: Request, task_id: str, body: ActionIn):
     api_user(request)
+    if not body.occurrence:  # a push from before occurrences were named: it opens the task
+        error = "este aviso é antigo; abra a tarefa para agir"
+        return JSONResponse({"ok": False, "error": error}, status_code=400)
     try:
-        result = _svc(request).apply_action(task_id, body.action, actor="app")
-    except TaskError as exc:
-        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
-    _record_notification_action(request, task_id, body.action)
+        result = _svc(request).apply_action(
+            task_id, body.action, occurrence=body.occurrence, actor="app"
+        )
+    except WRITE_ERRORS as exc:
+        return JSONResponse({"ok": False, "error": failure(exc)}, status_code=400)
+    _record_notification_action(request, task_id, body.action, body.occurrence)
     return {"ok": True, "task": result.task_id, "message": ACTION_MESSAGES.get(body.action)}
 
 

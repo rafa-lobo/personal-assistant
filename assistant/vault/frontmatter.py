@@ -15,6 +15,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import threading
 from dataclasses import dataclass, field
 from io import StringIO
 from typing import Any
@@ -22,11 +23,21 @@ from typing import Any
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
-_yaml = YAML(typ="safe", pure=True)
-# Hand-edited files sometimes repeat a key. Read them anyway (the first value
-# wins, as in ruamel); the indexer reports duplicates as problems and writes
-# collapse them.
-_yaml.allow_duplicate_keys = True
+_parsers = threading.local()
+
+
+def _parser() -> YAML:
+    """A YAML instance keeps the state of the document it is reading: one per thread."""
+    yaml = getattr(_parsers, "safe", None)
+    if yaml is None:
+        yaml = YAML(typ="safe", pure=True)
+        # Hand-edited files sometimes repeat a key. Read them anyway (the first value
+        # wins, as in ruamel); the indexer reports duplicates as problems and writes
+        # collapse them.
+        yaml.allow_duplicate_keys = True
+        _parsers.safe = yaml
+    return yaml
+
 
 _KEY_LINE = re.compile(r"^(?![\s#-])([^:\n]+?):(?:[ \t]|$)")
 
@@ -43,7 +54,7 @@ def normalize_newlines(text: str) -> str:
 
 def parse_yaml(source: str) -> Any:
     try:
-        return _yaml.load(StringIO(source))
+        return _parser().load(StringIO(source))
     except YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
         where = f" (linha {mark.line + 1})" if mark is not None else ""

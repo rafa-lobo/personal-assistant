@@ -12,12 +12,13 @@ import logging
 import posixpath
 import re
 import sqlite3
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from ..storage.base import InvalidPath, NotFound
-from ..vault.frontmatter import Document, FrontmatterError, to_jsonable
+from ..storage.base import AlreadyExists, InvalidPath, NotFound
+from ..vault.frontmatter import Document, FrontmatterError, normalize_newlines, to_jsonable
 from ..vault.paths import check_writable
 from ..vault.service import Vault, safe_filename, unique_path
 from .durations import Duration, DurationError
@@ -34,10 +35,17 @@ from .model import (
     new_id,
     parse_when,
 )
-from .schedule import follow_up, next_occurrence
+from .schedule import (
+    follow_up,
+    next_occurrence,
+    occurrence_key,
+    reminder_basis,
+    schedule_error,
+)
 
 log = logging.getLogger(__name__)
 HISTORY_HEADING = "## Histórico"
+_FIELD_NAME = re.compile(r"\w(?:[\w .-]*\w)?")
 _WIKILINK = re.compile(r"^\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]$")
 FIELD_ORDER = [
     "tipo",
@@ -69,6 +77,11 @@ class TaskError(ValueError):
 
 
 DATE_FIELDS = ("quando", "aguardando_desde", "ultima_conclusao")
+
+
+def one_line(text: object) -> str:
+    """Free text as one history line: it can neither add entries nor open a section."""
+    return " ".join(str(text or "").split())
 
 
 def yaml_when(value: dt.date | dt.datetime | str | None):
@@ -128,8 +141,18 @@ def history_entries(body: str) -> list[str]:
     return out
 
 
+def history_start(body: str) -> int:
+    """Where the history section starts, or -1."""
+    pos = 0
+    for line in body.split("\n"):
+        if line.strip() == HISTORY_HEADING:
+            return pos
+        pos += len(line) + 1
+    return -1
+
+
 def description_of(body: str) -> str:
-    idx = body.find(HISTORY_HEADING)
+    idx = history_start(body)
     return (body[:idx] if idx >= 0 else body).strip()
 
 
@@ -150,6 +173,7 @@ class TaskService:
         self.vault = vault
         self.db = vault.db
         self.runtime = vault.runtime
+        self._creating = threading.Lock()  # picking a free file name and taking it
 
     # ---- time ------------------------------------------------------------
 
@@ -182,6 +206,8 @@ class TaskService:
         except FrontmatterError as exc:
             raise TaskError(f"{path}: {exc}") from None
         task, errors = self.runtime.task_validator.validate(path, fm)
+        if not errors and (problem := schedule_error(task, self.runtime.config)):
+            errors = [problem]
         if errors:
             raise TaskError("tarefa inválida: " + "; ".join(errors))
         return task
@@ -225,23 +251,36 @@ class TaskService:
         actor: str,
         action: str,
         change: Callable[[Task, Document, dt.datetime], str | None],
+        *,
         resolution: str | None = None,
+        expect: str | None = None,
     ) -> ActionResult:
+        """One read-modify-write of a task.
+
+        `resolution` closes the open reminder occurrence, and only if the edit moved the
+        reminder. `expect` is the occurrence a notification was about.
+        """
         row = self.resolve(ref)
         path = row["path"]
-        message: dict[str, str] = {}
+        done: dict[str, Any] = {}
 
         def transform(text: str) -> str:
+            done.clear()
             doc = Document.parse(text)
             task = self._validate(path, doc)
+            if expect is not None and occurrence_key(task, self.runtime.config) != expect:
+                raise TaskError("este aviso é de outra ocorrência ou já foi resolvido")
             now = self.now()
             note = change(task, doc, now)
-            if note:
-                message["text"] = note
-                if not task.is_routine:
-                    doc.body = append_history(doc.body, now.strftime("%Y-%m-%d %H:%M"), note)
+            if not note:
+                return text
+            done["message"] = note
+            if not task.is_routine:
+                doc.body = append_history(doc.body, now.strftime("%Y-%m-%d %H:%M"), one_line(note))
             new_text = doc.render()
-            self._validate(path, Document.parse(new_text))  # never write an invalid task
+            after = self._validate(path, Document.parse(new_text))  # never write an invalid task
+            cfg = self.runtime.config
+            done["moved"] = reminder_basis(task, cfg) != reminder_basis(after, cfg)
             return new_text
 
         try:
@@ -250,9 +289,9 @@ class TaskService:
             raise TaskError(f"arquivo da tarefa não encontrado: {path}") from None
         except InvalidPath as exc:
             raise TaskError(str(exc)) from None
-        if resolution and row["id"]:
+        if resolution and row["id"] and done.get("moved"):
             self.resolve_occurrences(row["id"], resolution)
-        return ActionResult(row["id"], path, message.get("text", ""))
+        return ActionResult(row["id"], path, done.get("message", "sem alterações"))
 
     def resolve_occurrences(self, task_id: str, resolution: str) -> None:
         self.db.execute(
@@ -263,11 +302,13 @@ class TaskService:
 
     @staticmethod
     def _with_note(text: str, note: str | None) -> str:
-        return f"{text} ({note.strip()})" if note and note.strip() else text
+        return f"{text} ({one_line(note)})" if note and note.strip() else text
 
     # ---- transitions -----------------------------------------------------
 
-    def complete(self, ref: str, note: str | None = None, *, actor: str) -> ActionResult:
+    def complete(
+        self, ref: str, note: str | None = None, *, actor: str, expect: str | None = None
+    ) -> ActionResult:
         def change(task: Task, doc: Document, now: dt.datetime) -> str | None:
             if not task.active:
                 raise TaskError(f"a tarefa já está '{task.status}'")
@@ -285,9 +326,16 @@ class TaskService:
             doc.set("quando", yaml_when(nxt), after=["modo"])
             return self._with_note(f"concluída; próxima em {format_when(nxt)}", note)
 
-        return self._edit(ref, actor, "complete_task", change, resolution="feita")
+        return self._edit(ref, actor, "complete_task", change, resolution="feita", expect=expect)
 
-    def snooze(self, ref: str, until: str | dt.date | dt.datetime, *, actor: str) -> ActionResult:
+    def snooze(
+        self,
+        ref: str,
+        until: str | dt.date | dt.datetime,
+        *,
+        actor: str,
+        expect: str | None = None,
+    ) -> ActionResult:
         try:
             target = parse_when(until) if not isinstance(until, dt.date) else until
         except ValueError as exc:
@@ -312,15 +360,17 @@ class TaskService:
             doc.set("quando", yaml_when(target), after=["modo"])
             return f"adiada para {format_when(target)}"
 
-        return self._edit(ref, actor, "snooze_task", change, resolution="adiada")
+        return self._edit(ref, actor, "snooze_task", change, resolution="adiada", expect=expect)
 
-    def snooze_for(self, ref: str, span: str, *, actor: str) -> ActionResult:
+    def snooze_for(
+        self, ref: str, span: str, *, actor: str, expect: str | None = None
+    ) -> ActionResult:
         try:
             d = Duration.parse(span)
         except DurationError as exc:
             raise TaskError(str(exc)) from None
         target = d.add(self.now()) if d.is_subday else d.add(self.now().date())
-        return self.snooze(ref, target, actor=actor)
+        return self.snooze(ref, target, actor=actor, expect=expect)
 
     def mark_waiting(
         self,
@@ -347,16 +397,18 @@ class TaskService:
 
         return self._edit(ref, actor, "mark_waiting", change, resolution="alterada")
 
-    def still_waiting(self, ref: str, *, actor: str) -> ActionResult:
+    def still_waiting(self, ref: str, *, actor: str, expect: str | None = None) -> ActionResult:
         def change(task: Task, doc: Document, now: dt.datetime) -> str | None:
             if task.status != WAITING:
                 raise TaskError("a tarefa não está aguardando")
             doc.set("aguardando_desde", now.date())
             return "ainda esperando; contagem reiniciada"
 
-        return self._edit(ref, actor, "still_waiting", change, resolution="adiada")
+        return self._edit(ref, actor, "still_waiting", change, resolution="adiada", expect=expect)
 
-    def resume(self, ref: str, note: str | None = None, *, actor: str) -> ActionResult:
+    def resume(
+        self, ref: str, note: str | None = None, *, actor: str, expect: str | None = None
+    ) -> ActionResult:
         def change(task: Task, doc: Document, now: dt.datetime) -> str | None:
             if task.status == OPEN:
                 raise TaskError("a tarefa já está aberta")
@@ -364,7 +416,7 @@ class TaskService:
             doc.delete("aguardando_desde")
             return self._with_note("retomada", note)
 
-        return self._edit(ref, actor, "resume_task", change, resolution="alterada")
+        return self._edit(ref, actor, "resume_task", change, resolution="alterada", expect=expect)
 
     def cancel(self, ref: str, reason: str, *, actor: str) -> ActionResult:
         if not reason or not str(reason).strip():
@@ -374,7 +426,7 @@ class TaskService:
             if task.status == CANCELLED:
                 raise TaskError("a tarefa já está cancelada")
             doc.set("status", CANCELLED)
-            return f"cancelada: {str(reason).strip()}"
+            return f"cancelada: {one_line(reason)}"
 
         return self._edit(ref, actor, "cancel_task", change, resolution="alterada")
 
@@ -388,36 +440,54 @@ class TaskService:
             raise TaskError("não é possível mudar o 'tipo' de uma tarefa")
         if "id" in fields:
             raise TaskError("o 'id' de uma tarefa não pode ser alterado")
+        for key, value in fields.items():
+            if not _FIELD_NAME.fullmatch(str(key)):
+                raise TaskError(f"nome de campo inválido: {key!r}")
+            if value is not None and not isinstance(value, str | int | float | dt.date):
+                raise TaskError(f"campo '{key}': use texto, número, data ou null")
+        if description is not None:
+            description = normalize_newlines(str(description)).strip()
+            if history_start(description) >= 0:
+                raise TaskError(f"a descrição não pode ter uma linha '{HISTORY_HEADING}'")
 
         def change(task: Task, doc: Document, now: dt.datetime) -> str | None:
+            changed = []
             for key, value in fields.items():
                 if value is None or value == "":
-                    doc.delete(key)
+                    if doc.delete(key):
+                        changed.append(key)
                 else:
                     if key in DATE_FIELDS:
                         value = yaml_when(value)
-                    doc.set(key, value, after=_preceding(key))
-            if description is not None:
-                hist = doc.body.find(HISTORY_HEADING)
-                tail = doc.body[hist:] if hist >= 0 else ""
-                doc.body = description.strip() + ("\n\n" + tail if tail else "\n")
-            changed = ", ".join(fields) or "descrição"
-            return f"editada ({changed})"
+                    if doc.set(key, value, after=_preceding(key)):
+                        changed.append(key)
+            if description is not None and description != description_of(doc.body):
+                start = history_start(doc.body)
+                tail = doc.body[start:] if start >= 0 else ""
+                doc.body = "\n\n".join(part for part in (description, tail) if part)
+                if doc.body and not doc.body.endswith("\n"):
+                    doc.body += "\n"
+                changed.append("descrição")
+            return f"editada ({', '.join(changed)})" if changed else None
 
         return self._edit(ref, actor, "update_task", change, resolution="alterada")
 
-    def apply_action(self, ref: str, action: str, *, actor: str) -> ActionResult:
-        """One-tap actions from notifications and the Hoje screen."""
+    def apply_action(
+        self, ref: str, action: str, *, actor: str, occurrence: str | None = None
+    ) -> ActionResult:
+        """One-tap actions. `occurrence` is what a notification was about: a stale one
+        changes nothing."""
+        known = {"actor": actor, "expect": occurrence}
         if action in ("done", "resolved"):
-            return self.complete(ref, actor=actor)
+            return self.complete(ref, **known)
         if action == "snooze1h":
-            return self.snooze_for(ref, "1 hora", actor=actor)
+            return self.snooze_for(ref, "1 hora", **known)
         if action == "tomorrow":
-            return self.snooze_for(ref, "1 dia", actor=actor)
+            return self.snooze_for(ref, "1 dia", **known)
         if action == "still_waiting":
-            return self.still_waiting(ref, actor=actor)
+            return self.still_waiting(ref, **known)
         if action == "resume":
-            return self.resume(ref, actor=actor)
+            return self.resume(ref, **known)
         raise TaskError(f"ação desconhecida: {action}")
 
     # ---- creation --------------------------------------------------------
@@ -452,7 +522,7 @@ class TaskService:
         nag_max: int | None = None,
         ignore_silence: bool = False,
     ) -> ActionResult:
-        title = (title or "").strip()
+        title = one_line(title)
         if not title:
             raise TaskError("informe o título da tarefa")
         if repeat and interval_after_done:
@@ -481,6 +551,8 @@ class TaskService:
             fm["quando"] = self.now().date().isoformat()
         fm = {k: v for k, v in fm.items() if v is not None}
         task, errors = self.runtime.task_validator.validate("(nova)", fm)
+        if not errors and (problem := schedule_error(task, self.runtime.config)):
+            errors = [problem]
         if errors:
             raise TaskError("tarefa inválida: " + "; ".join(errors))
 
@@ -490,16 +562,25 @@ class TaskService:
             wanted = check_writable(f"{base}/{safe_filename(title)}.md", self.runtime.config)
         except InvalidPath as exc:
             raise TaskError(str(exc)) from None
-        path = unique_path(wanted, self.vault.exists)
         doc = Document(has_frontmatter=True)
         for key in FIELD_ORDER:
             if key in fm:
                 doc.set(key, yaml_when(fm[key]) if key in DATE_FIELDS else fm[key])
-        body = (description or "").strip()
+        body = normalize_newlines(description or "").strip()
         doc.body = append_history(body + "\n" if body else "", self.stamp(), "criada")
-        meta = self.vault.write_text(
-            path, doc.render(), None, actor=actor, action="create_task", summary=title
-        )
+        taken: set[str] = set()  # names the storage refused though the index didn't know them
+        with self._creating:
+            while True:
+                path = unique_path(wanted, lambda p: p in taken or self.vault.exists(p))
+                try:
+                    meta = self.vault.write_text(
+                        path, doc.render(), None, actor=actor, action="create_task", summary=title
+                    )
+                    break
+                except AlreadyExists:
+                    if len(taken) >= 20:
+                        raise
+                    taken.add(path)
         return ActionResult(fm["id"], meta.path, "criada")
 
     def _unique_id(self) -> str:

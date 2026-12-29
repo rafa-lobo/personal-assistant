@@ -57,6 +57,30 @@ def due_moment(task: Task, cfg: VaultConfig) -> dt.datetime | None:
     return None
 
 
+def schedule_error(task: Task, cfg: VaultConfig) -> str | None:
+    """Why this task's reminder can't be placed on the calendar, or None."""
+    if task.is_routine:
+        return None
+    try:
+        due_moment(task, cfg)
+    except (OverflowError, ValueError):
+        return "lembrete fora do calendário: confira 'quando', 'aguardando_desde' e 'cobrar_em'"
+    return None
+
+
+def occurrence_key(task: Task, cfg: VaultConfig) -> str | None:
+    """The occurrence that a reminder of this task would be about now."""
+    due = None if task.is_routine else due_moment(task, cfg)
+    return due.strftime("%Y-%m-%d %H:%M") if due else None
+
+
+def reminder_basis(task: Task, cfg: VaultConfig) -> tuple:
+    """What decides the occurrence: changing it makes an open one obsolete."""
+    if task.is_routine:
+        return (task.status, task.when, task.remind, task.repeat, task.form)
+    return (occurrence_key(task, cfg),)
+
+
 def routine_occurs_on(task: Task, day: dt.date) -> bool:
     """Whether a routine (check-in task) has an occurrence on `day`."""
     if not task.repeat:

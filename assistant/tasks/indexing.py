@@ -6,7 +6,7 @@ import sqlite3
 
 from ..runtime import Runtime
 from .model import format_when
-from .schedule import due_moment
+from .schedule import due_moment, schedule_error
 
 
 def _held_before(conn: sqlite3.Connection, task_id: str) -> str | None:
@@ -27,6 +27,8 @@ def make_task_handler(runtime: Runtime):
         task, errors = runtime.task_validator.validate(path, fm)
         if errors:
             return errors
+        if problem := schedule_error(task, runtime.config):
+            return [problem]
         warnings: list[str] = []
         task_id = task.id
         if task_id:

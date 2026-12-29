@@ -100,10 +100,19 @@ def test_htmx_and_form_actions(logged_client, vault_dir):
     assert fm["status"] == "cancelada"
 
 
-def test_api_action_from_notification(logged_client, vault_dir):
-    r = logged_client.post("/api/tasks/m4rc3nar/action", json={"action": "still_waiting"})
+def test_api_action_from_notification(logged_client, vault_dir, clock):
+    svc = logged_client.app.state.services
+    clock.set(2026, 12, 20, 10, 0)
+    clock.install(svc)
+
+    def act(action: str):
+        due = svc.db.query_one("SELECT due_at FROM tasks WHERE id = 'm4rc3nar'")["due_at"]
+        body = {"action": action, "occurrence": due}
+        return logged_client.post("/api/tasks/m4rc3nar/action", json=body)
+
+    r = act("still_waiting")
     assert r.status_code == 200 and r.json()["ok"]
-    r = logged_client.post("/api/tasks/m4rc3nar/action", json={"action": "resolved"})
+    r = act("resolved")
     assert r.json()["ok"]
     fm = Document.parse(
         (
@@ -111,7 +120,7 @@ def test_api_action_from_notification(logged_client, vault_dir):
         ).read_text()
     ).data()
     assert fm["status"] == "feita"
-    assert logged_client.post("/api/tasks/m4rc3nar/action", json={"action": "x"}).status_code == 400
+    assert act("x").status_code == 400
 
 
 def test_api_requires_session(client):
@@ -145,7 +154,7 @@ def push_client(tmp_path, vault_dir, monkeypatch):
         dev_mode=True,
         vapid_public_key=public,
         vapid_private_key=private,
-        vapid_subject="mailto:teste@example.com",
+        vapid_subject="mailto:owner@example.com",
     )
     calls = []
     monkeypatch.setattr("assistant.reminders.push.webpush", lambda **kw: calls.append(kw))
@@ -167,7 +176,7 @@ def test_push_subscribe_and_test(push_client):
     assert client.post("/api/push/subscribe", json=sub).json()["ok"]
     r = client.post("/api/push/test")
     assert r.status_code == 200 and len(calls) == 1
-    assert calls[0]["vapid_claims"] == {"sub": "mailto:teste@example.com"}
+    assert calls[0]["vapid_claims"] == {"sub": "mailto:owner@example.com"}
     assert "Pixel" in client.get("/configuracoes").text
     client.post("/api/push/unsubscribe", json={"endpoint": sub["endpoint"]})
     assert client.post("/api/push/test").status_code == 400

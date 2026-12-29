@@ -126,7 +126,7 @@ self.addEventListener("push", (event) => {
       actions: data.actions || [],
       icon: "/static/icons/icon-192.png?v=__VERSION__",
       badge: "/static/icons/badge-96.png?v=__VERSION__",
-      data: { url: data.url || "/", taskId: data.taskId },
+      data: { url: data.url || "/", taskId: data.taskId, occurrence: data.occurrence },
     })
   );
 });
@@ -144,7 +144,7 @@ async function openUrl(url) {
 }
 
 self.addEventListener("notificationclick", (event) => {
-  const { url, taskId } = event.notification.data || {};
+  const { url, taskId, occurrence } = event.notification.data || {};
   event.notification.close();
   if (event.action && taskId) {
     event.waitUntil(
@@ -152,7 +152,7 @@ self.addEventListener("notificationclick", (event) => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ action: event.action }),
+        body: JSON.stringify({ action: event.action, occurrence }),
       })
         .then((res) => {
           if (!res.ok) return openUrl(url || "/");
