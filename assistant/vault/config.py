@@ -13,8 +13,10 @@ Keys stay in Portuguese because the file lives in the user's vault.
 from __future__ import annotations
 
 import copy
+import datetime as dt
 import os
 import re
+import unicodedata
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -49,6 +51,13 @@ DEFAULTS: dict[str, Any] = {
         "ativo": False,
         "inicio": None,  # first day to import; None = as far back as the bank gives
         "revisao": {"lembrar": "19:00", "dias": 3},
+        "exportacao_compartilhada": {
+            "ativa": False,
+            "contas": [],
+            "espaco": "casal",
+            "inicio": None,
+            "pasta": None,
+        },
     },
     "habitos": [],
     "escalas": [],
@@ -147,6 +156,7 @@ def _check_finance(finance: Any) -> None:
     start = finance.get("inicio")
     if start is not None and not re.fullmatch(r"\d{4}-\d\d-\d\d", str(start)):
         raise ConfigError("'financas.inicio' deve ser AAAA-MM-DD")
+    _check_shared_export(finance.get("exportacao_compartilhada"))
     review = finance.get("revisao")
     if not isinstance(review, dict) or not re.fullmatch(
         r"([01]?\d|2[0-3]):[0-5]\d", str(review.get("lembrar"))
@@ -154,3 +164,37 @@ def _check_finance(finance: Any) -> None:
         raise ConfigError("'financas.revisao.lembrar' deve ser HH:MM")
     if type(review.get("dias")) is not int or review["dias"] < 0:
         raise ConfigError("'financas.revisao.dias' deve ser um número inteiro de dias")
+
+
+def _check_shared_export(value: Any) -> None:
+    key = "financas.exportacao_compartilhada"
+    if not isinstance(value, dict) or type(value.get("ativa")) is not bool:
+        raise ConfigError(f"{key}.ativa deve ser true ou false")
+    slug = r"[a-z0-9]+(?:[.-][a-z0-9]+)*"
+    accounts = value.get("contas")
+    if not isinstance(accounts, list) or any(
+        not isinstance(a, str) or not re.fullmatch(slug, a) for a in accounts
+    ):
+        raise ConfigError(f"{key}.contas deve listar os IDs das contas compartilhadas")
+    space = value.get("espaco")
+    if not isinstance(space, str) or not re.fullmatch(slug, space) or space == "pessoal":
+        raise ConfigError(f"{key}.espaco deve identificar um espaço compartilhado")
+    folder = value.get("pasta")
+    if folder is not None and (
+        not isinstance(folder, str)
+        or not re.fullmatch(r"[\w][\w -]{0,59}", folder)
+        or folder != folder.strip()
+        or unicodedata.normalize("NFKC", folder).casefold()
+        in {"dados", "contas", "recorrências", "recorrencias"}
+    ):
+        raise ConfigError(f"{key}.pasta deve nomear uma subpasta independente de Finanças")
+    start = value.get("inicio")
+    if start is not None:
+        try:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(start)):
+                raise ValueError
+            dt.date.fromisoformat(str(start))
+        except ValueError:
+            raise ConfigError(f"{key}.inicio deve ser uma data AAAA-MM-DD") from None
+    if value["ativa"] and not (accounts and folder and start):
+        raise ConfigError(f"{key} precisa de contas, pasta e início para ser ativada")

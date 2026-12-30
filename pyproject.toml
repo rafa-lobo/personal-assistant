@@ -15,6 +15,7 @@ dependencies = [
     "jsonschema>=4.26.0",
     "mcp>=2.3.0",
     "msal>=1.40.0",
+    "openpyxl>=3.1.5,<4",
     "pydantic-settings>=2.16.4",
     "pypdf>=7.3.1",
     "python-dateutil>=4.0.0",

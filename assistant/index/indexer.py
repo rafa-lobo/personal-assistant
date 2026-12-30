@@ -23,7 +23,7 @@ from ..vault.frontmatter import (
     normalize_newlines,
     to_jsonable,
 )
-from ..vault.paths import in_trash, search_excluded, within
+from ..vault.paths import in_shared_export, in_trash, search_excluded, within
 
 log = logging.getLogger(__name__)
 
@@ -108,9 +108,11 @@ class Indexer:
         if roots == self._rule_roots:
             return
         affected = roots | (self._rule_roots or frozenset())
-        rows = self.db.query("SELECT path, item_id, version, size FROM files WHERE is_text = 1")
+        rows = self.db.query("SELECT path, item_id, version, size, is_text FROM files")
         for row in rows:
-            if any(within(row["path"], root) for root in affected):
+            if in_shared_export(row["path"], config) or (
+                row["is_text"] and any(within(row["path"], root) for root in affected)
+            ):
                 meta = FileMeta(row["path"], row["version"], row["size"], item_id=row["item_id"])
                 self.index(meta, reload_runtime=False)
         self._rule_roots = roots
@@ -150,6 +152,9 @@ class Indexer:
 
     def index(self, meta: FileMeta, data: bytes | None = None, reload_runtime: bool = True) -> None:
         path = meta.path
+        if in_shared_export(path, self.runtime.config):
+            self.remove(path)
+            return
         if not meta.is_text:
             with self.db.connect() as conn:
                 self._clear_path(conn, path)

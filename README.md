@@ -247,6 +247,92 @@ the row that points, so it is one write even across monthly files. Both rows sho
 - An AI suggests with `link_transactions` without approval. Linking, unlinking or turning
   down a suggestion needs the owner's words and both versions, like a confirmation.
 
+#### Shared finance workbooks
+
+The owner enables this in the private vault's `_sistema/config.yaml`. Merge the
+following keys into its existing `financas` block. The example uses fictional
+accounts and an example cutoff.
+
+```yaml
+financas:
+  ativo: true
+  exportacao_compartilhada:
+    ativa: true
+    espaco: casal
+    contas: [banco-exemplo, cartao-exemplo]
+    inicio: "2026-12-01"
+    pasta: Compartilhado
+```
+
+- Use the account **IDs** from the account notes or `list_accounts`. Include only
+  the shared checking account and card, or other accounts approved for this
+  audience. Investment accounts are excluded. A row needs both an allowed account
+  and the configured effective space (including its manual override). The original
+  purchase date must be on or after `inicio`, even for later installments.
+- Create the subfolder under `pastas.financas` in OneDrive. Its name is the workbook
+  prefix, e.g. `Compartilhado-2026-12.xlsx`. The vault sync processes the export
+  after applying index changes, using the existing sync interval. A bank import
+  in progress defers it to the next pass. No new bank read or scheduled job is needed.
+- The exporter reads a consistent SQLite snapshot with the same live-row, space,
+  cycle and link rules as finance. A split uses its eligible parts. Removed rows,
+  replaced parents, possible duplicates and ambiguous rows are excluded. It compares
+  the shareable content for each month and the stored file version, so a retroactive
+  change or removal updates every affected workbook, including an existing month that
+  becomes empty. Unchanged files keep their generation time. Failures preserve the
+  last successful file and are retried on the next sync.
+- The four sheets are **Resumo**, **Compras e movimentações**, **Despesas por
+  competência**, and **Parcelas futuras**. Outgoing rows are negative and incoming
+  rows positive. Expense totals in the summary show positive magnitudes. The net
+  expense subtracts linked refunds and reversals in their own competence. Bank-tagged
+  or linked bill payments, own-account transfers and movement categories are kept
+  out of consumption. Incoming rows with the category `<space>.minha-contribuicao`
+  are contributions. Positive amounts outside those rules are shown as income until
+  a refund link or movement classification identifies them. Uncategorized outflows
+  are included with a pending label unless the movement is already identified.
+- Operations use the purchase date. Competence uses the month stored by finance,
+  with card due dates derived through its usual rules. Future installments show
+  known amounts and the bank's pending or posted status. A row without a posted
+  bank status appears as projected in this sheet. No missing installment amount or purchase time is inferred.
+- To group installments with a verified purchase identity, the owner can add the
+  optional CSV column `compra_grupo` to the source ledger and set the same unique
+  key on every installment of the purchase. Match the account, original date and
+  installment count. The exporter refuses ambiguous groups with repeated installment
+  numbers from different source rows. It totals the known cents, flags incomplete
+  groups and marks varying amounts. Bank records without a shared purchase key
+  appear separately, including when their descriptions and amounts match.
+- The workbook receives only the display fields listed in its sheets, with literal
+  text cells and no workbook formulas or external connections. Review owner-curated
+  display descriptions and category labels for the intended recipient. Raw bank
+  wording is reduced to known generic descriptions so free-text payee and account
+  information stays private. The configured folder stays out of the index and
+  search. Excel edits are ignored by finance and are overwritten on regeneration.
+  Any existing CSV in the folder is preserved.
+- If an authorized account stops being valid, the next pass scrubs its rows from
+  existing workbooks and reports a configuration error. If an export fails, check
+  the status, validate the config and folder access, and retry. Use one running
+  instance per vault as for the existing scheduler. Use MCP when the app is running,
+  or run the CLI against the same vault and database with the app stopped.
+- Verify the workbooks, the manual CSV and the folder's **Manage access** view
+  before sharing. Use the folder's **Share** action with **Specific people**,
+  grant view access to the intended recipient and verify the resulting access list.
+  The app does not change OneDrive permissions. If you move or disable the export
+  or need to revoke previously published data, manage the old folder, existing
+  copies and OneDrive version history directly. Replacing a workbook does not
+  retract a copy already downloaded.
+
+Use `export_shared_finances` with `month="YYYY-MM"`, `"current"` or `"all"`
+and optional `dry_run=true`. Use `shared_finances_export_status` for the result
+of the last run. Neither tool accepts accounts or paths. The CLI equivalents are:
+
+```sh
+uv run python -m assistant finance-export-shared 2026-12 --dry-run
+uv run python -m assistant finance-export-shared current
+uv run python -m assistant finance-export-shared all
+uv run python -m assistant finance-export-shared --status
+```
+
+Use `--force` on the CLI to recreate a workbook even when its contents are unchanged.
+
 #### Bank sync (Pluggy)
 
 For personal use through [Meu Pluggy](https://docs.pluggy.ai/en/docs/guides/meu-pluggy-personal-use.md).
@@ -357,7 +443,7 @@ protected paths (see *How it works*) are never writable. Tools: `list_files`, `r
 `record_checkin`, `get_checkins`, `habits_summary`, `status`; finance:
 `finance_guide`, `list_accounts`, `save_account`, `record_balance`, `list_categories`,
 `save_category`, `list_transactions`, `create_transaction`, `update_transaction`,
-`split_transaction`, `undo_split`, `set_transaction_space`, `list_statements`, `accept_difference`, `list_recurrences`, `save_recurrence`, `finance_sync_status`, `sync_finance_now`, `map_account`, `review_queue`,
+`split_transaction`, `undo_split`, `set_transaction_space`, `list_statements`, `accept_difference`, `list_recurrences`, `save_recurrence`, `finance_sync_status`, `sync_finance_now`, `export_shared_finances`, `shared_finances_export_status`, `map_account`, `review_queue`,
 `suggest_categories`, `flag_doubt`, `confirm_transactions`, `categorize_transactions`, `undo_confirmation`,
 `link_transactions`, `unlink_transactions`.
 

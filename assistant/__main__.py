@@ -51,6 +51,8 @@ def cmd_finance_sync(args: argparse.Namespace) -> int:
     try:
         services.finance.require()
         result = services.finance_sync.run()
+        if services.shared_finance.enabled:
+            services.sync_once()
     except FinanceError as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -59,6 +61,35 @@ def cmd_finance_sync(args: argparse.Namespace) -> int:
     for error in result["errors"]:
         print(f"error: {error}", file=sys.stderr)
     return 1 if result["errors"] else 0
+
+
+def cmd_shared_finance_export(args: argparse.Namespace) -> int:
+    import json
+
+    from .app import Services
+    from .config import get_settings
+    from .finance.model import FinanceError
+    from .storage.base import StorageError
+
+    services = Services(get_settings())
+    if args.status:
+        print(json.dumps(services.shared_finance.status(), ensure_ascii=False, indent=2))
+        return 0
+    if not services.storage_ready:
+        print("Conecte o vault antes de executar a exportação.", file=sys.stderr)
+        return 1
+    try:
+        services.indexer.sync()
+    except StorageError:
+        print("Falha ao atualizar o índice do vault.", file=sys.stderr)
+        return 1
+    try:
+        result = services.export_shared_finances(args.month, dry_run=args.dry_run, force=args.force)
+    except FinanceError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 1 if result["error"] else 0
 
 
 def cmd_check_daily(args: argparse.Namespace) -> int:
@@ -219,6 +250,13 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("finance-sync", help="fetch from the banks (connected accounts only)")
     p.set_defaults(func=cmd_finance_sync)
+
+    p = sub.add_parser("finance-export-shared", help="export the configured shared finances")
+    p.add_argument("month", nargs="?", default="all", help="YYYY-MM, current, or all")
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--force", action="store_true", help="rewrite even unchanged workbooks")
+    p.add_argument("--status", action="store_true")
+    p.set_defaults(func=cmd_shared_finance_export)
 
     p = sub.add_parser("vapid-keys", help="generate a VAPID key pair for web push")
     p.set_defaults(func=cmd_vapid_keys)

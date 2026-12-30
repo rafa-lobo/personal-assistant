@@ -260,6 +260,8 @@ FINANCE_RULES = [
     " confirmed category. Never pick between several options: ask.",
     "A linked row's category changes only through its link: unlink_transactions, with the"
     " owner's words. link_problem means a side was removed, split or changed: tell the owner.",
+    "Shared workbooks: export_shared_finances runs the owner-configured export on request."
+    " Use shared_finances_export_status to check progress. Workbooks are generated outputs.",
     "To change a confirmed category: after the owner asks, undo_confirmation, then"
     " categorize_transactions with the category they named. Warnings (flag) are resolved by"
     " the owner in the app.",
@@ -792,6 +794,21 @@ class VaultTools:
                 out |= {"version": found["version"], "payments": found["payments"]}
             bills.append(out)
         return {**status, "bills": bills}
+
+    @_finance
+    def export_shared_finances(
+        self, month: str = "all", *, dry_run: bool = False
+    ) -> dict[str, Any]:
+        if not self.services.storage_ready:
+            raise ToolError("Connect the vault before running the export.")
+        result = self.services.export_shared_finances(month, dry_run=dry_run)
+        if error := result["error"]:
+            raise ToolError(error)
+        return result
+
+    @_finance
+    def shared_finances_export_status(self) -> dict[str, Any]:
+        return self.services.shared_finance.status()
 
     @_finance
     def list_statements(
