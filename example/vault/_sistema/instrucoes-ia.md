@@ -8,6 +8,8 @@ where a note belongs, put it in `0. Inbox`.
 - A task has three independent dates: `prazo` (due), `planejamentos` (days I intend to
   work on it) and `quando` (when to notify me, only when I ask for a reminder). Use
   `plan_task`, `move_task_plan`, `replan_task` and `cancel_task_plan` for the days.
+- When moving or replanning an existing plan, pass the plan's ID and its current day
+  as `from_day`. Use the same values if you retry. Read the task again on a conflict.
 - For a quick one-off, pass just the title for today or `planned_days=[]` for no day.
   Keep recurring tasks on their existing `quando` schedule. When in doubt about a date,
   create the task with what you have and ask me right away what I prefer.

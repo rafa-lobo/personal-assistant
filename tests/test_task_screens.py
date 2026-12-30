@@ -277,8 +277,24 @@ def test_every_planning_action(web):
 
 def test_replanning_from_the_screen(web):
     ref = web.note("Atrasada", [MON])
-    assert web.act(ref, "replan", dia=THU).json()["ok"]
+    assert web.act(ref, "replan", plano="p1", dia_origem=MON, dia=THU).json()["ok"]
     assert ref not in str(web.groups("/tarefas"))
+
+
+def test_stale_move_form_preserves_the_current_plan_day(web):
+    ref = web.note("Mover", [TUE])
+    assert web.act(ref, "move", plano="p1", dia_origem=TUE, dia=WED).json()["ok"]
+    result = web.act(ref, "move", plano="p1", dia_origem=TUE, dia=THU)
+    assert not result.json()["ok"] and "dia do planejamento mudou" in result.json()["message"]
+    assert [p["dia"] for p in web.fm(ref)["planejamentos"]] == [WED]
+
+
+def test_completed_task_keeps_a_neutral_deadline(web):
+    ref = web.note("Fechar relatório", [TUE], extra=f"prazo: {MON}\n")
+    assert "Venceu há 1 dia" in web.row("/tarefas", ref)
+    assert web.act(ref, "complete").json()["ok"]
+    completed = web.row("/tarefas", ref)
+    assert "Prazo · seg 04/01" in completed and "Venceu" not in completed
 
 
 def test_the_circle_finishes_and_offers_undo(web):

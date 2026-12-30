@@ -74,7 +74,7 @@ same task section alongside habits and finance.
 | Quick add | `geral`, planned for today or the selected day, with no deadline or reminder. Sem dia saves an empty list |
 | Também planejar | Adds a day. A day already planned is a no-op |
 | Mover | A free day keeps the plan's id. A planned day keeps its own plan and the moved one is removed |
-| Replanejar | The oldest late plan moves. With no plan and a deadline due, adds a plan |
+| Replanejar | Hoje selects the oldest late plan. With no plan and a deadline due, adds a plan |
 | Cancelar planejamento | That plan becomes `cancelado` |
 | Concluir | Today's plan becomes `concluido` if it exists. The other active plans are `cancelado` |
 | Cancelar tarefa | `cancelada` and its active plans cancelled. Closed plans stay. The reason is optional |
@@ -82,6 +82,8 @@ same task section alongside habits and finance.
 
 - Undo checks the note's version. It preserves previously worked or voluntarily
   cancelled days, and notifications already handled stay resolved.
+- A move preserves concurrent edits to other fields. If the selected plan or a plan at
+  its destination changes during the write, reload the task and confirm the new dates.
 - Every change is a line in `## Histórico`. A completion's line holds what undo needs
   (`tasks/history.py`). Free text is one line and comes last, so it can't forge facts.
 - Actions on screen carry the occurrence they were shown for and notifications the one
@@ -119,6 +121,8 @@ Each start re-indexes typed notes, because OneDrive only reports changed files.
 `list_tasks` `today` and `overdue` follow Hoje. Before, they followed `quando`: that view
 is now `reminders`. `update_task` refuses `status` and `planejamentos` and names the tool
 to use. Finishing a recurring task twice in a day needs `occurrence`.
+`replan_task` requires `plan` when moving a late plan, so a retry targets the same plan.
+Use `from_day` with `move_task_plan` or `replan_task` to check the day read by the caller.
 
 ## Acceptance check, with invented data
 

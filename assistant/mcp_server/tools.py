@@ -548,10 +548,22 @@ class VaultTools:
 
     def _check_task_note(self, rel: str, new: str, old: str | None = None) -> None:
         """A note tool may not leave a task invalid. What was already wrong may stay."""
-        if old is not None and (
-            Document.parse(old).lines == Document.parse(normalize_newlines(new)).lines
-        ):
-            return
+        if old is not None:
+            previous = TaskDocument.parse(old)
+            updated = TaskDocument.parse(normalize_newlines(new))
+            if previous.lines == updated.lines:
+                return
+            try:
+                old_fields = previous.data()
+            except FrontmatterError:
+                old_fields = {}  # let the existing validation below handle repairs
+            if old_fields.get("tipo") == "tarefa" and old_fields.get("id"):
+                try:
+                    new_fields = updated.data()
+                except FrontmatterError as exc:
+                    raise _err(f"tarefa inválida, nada foi gravado: {exc}") from None
+                if new_fields.get("tipo") != "tarefa" or new_fields.get("id") != old_fields["id"]:
+                    raise _err("o tipo e o id de uma tarefa existente devem ser preservados")
         before = self._task_note_errors(rel, old) if old is not None else []
         if added := [e for e in self._task_note_errors(rel, new) if e not in before]:
             raise _err(
@@ -636,12 +648,32 @@ class VaultTools:
         return self._task_call(self.tasks.plan, task, days, actor=actor)
 
     def move_task_plan(
-        self, task: str, plan: str, day: str, reason: str | None = None, *, actor: str
+        self,
+        task: str,
+        plan: str,
+        day: str,
+        reason: str | None = None,
+        from_day: str | None = None,
+        *,
+        actor: str,
     ):
-        return self._task_call(self.tasks.move_plan, task, plan, day, reason, actor=actor)
+        return self._task_call(
+            self.tasks.move_plan, task, plan, day, reason, actor=actor, from_day=from_day
+        )
 
-    def replan_task(self, task: str, day: str, reason: str | None = None, *, actor: str):
-        return self._task_call(self.tasks.replan, task, day, reason, actor=actor)
+    def replan_task(
+        self,
+        task: str,
+        day: str,
+        reason: str | None = None,
+        plan: str | None = None,
+        from_day: str | None = None,
+        *,
+        actor: str,
+    ):
+        return self._task_call(
+            self.tasks.replan, task, day, reason, actor=actor, plan=plan, from_day=from_day
+        )
 
     def cancel_task_plan(self, task: str, plan: str, reason: str | None = None, *, actor: str):
         return self._task_call(self.tasks.cancel_plan, task, plan, reason, actor=actor)

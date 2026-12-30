@@ -52,7 +52,14 @@ def test_the_course_example_over_http(logged_client, clock, vault_dir):
     assert ref not in ids(tool("list_tasks", filter="reminders"))
 
     wednesday = today["planned"][1]["id"]
-    tool("move_task_plan", task=ref, plan=today["planned"][0]["id"], day=WED, reason="sem tempo")
+    tool(
+        "move_task_plan",
+        task=ref,
+        plan=today["planned"][0]["id"],
+        day=WED,
+        from_day=TUE,
+        reason="sem tempo",
+    )
     got = tool("get_task", task=ref)
     assert got["planned"] == [{"id": wednesday, "day": WED}]
     assert "motivo: sem tempo" in got["history"][-1]
@@ -111,6 +118,24 @@ def test_replanning_a_late_task(tools):
     tools.replan_task(ref, WED, actor=ACTOR)
     assert tools.get_task(ref)["planned"][0]["day"] == WED
     assert tools.get_task(ref)["deadline"] == "2027-01-04"
+
+
+@pytest.mark.parametrize("destination_already_planned", [False, True])
+def test_replan_retry_targets_the_original_plan(tools, clock, destination_already_planned):
+    days = [TUE, WED, FRI] if destination_already_planned else [TUE, WED]
+    ref = tools.create_task(title="Revisar planos", planned_days=days, actor=ACTOR)["id"]
+    source, untouched, *destination = tools.get_task(ref)["planned"]
+    clock.set(2027, 1, 7, 8, 0)
+    with pytest.raises(ToolError, match="ID do planejamento"):
+        tools.replan_task(ref, FRI, actor=ACTOR)
+
+    args = {"plan": source["id"], "from_day": TUE, "actor": ACTOR}
+    tools.replan_task(ref, FRI, **args)
+    after = tools.get_task(ref)
+    expected = destination or [{"id": source["id"], "day": FRI}]
+    assert after["planned"] == [untouched, *expected]
+    tools.replan_task(ref, FRI, **args)
+    assert tools.get_task(ref) == after
 
 
 def test_still_waiting_has_a_tool(tools):
@@ -190,6 +215,21 @@ def test_note_tools_cannot_write_an_invalid_task(tools, vault_dir, lines):
     with pytest.raises(ToolError, match="inválida"):
         tools.rewrite_note(path, NOTE.format(lines), made["version"], actor=ACTOR)
     assert (vault_dir / path).read_bytes() == before
+
+
+@pytest.mark.parametrize("new_id", ["id: outr0123\n", ""])
+def test_note_tools_preserve_an_existing_task_id(tools, vault_dir, new_id):
+    made = tools.create_task(title="Identidade estável", actor=ACTOR)
+    path = vault_dir / made["path"]
+    original = path.read_text()
+    id_line = f"id: {made['id']}\n"
+    with pytest.raises(ToolError, match="id.*preservados"):
+        tools.edit_note(made["path"], id_line, new_id, actor=ACTOR)
+    with pytest.raises(ToolError, match="id.*preservados"):
+        tools.rewrite_note(
+            made["path"], original.replace(id_line, new_id), made["version"], actor=ACTOR
+        )
+    assert path.read_text() == original
 
 
 def test_note_tools_may_edit_the_text_of_a_task_already_wrong(tools, services, vault_dir):

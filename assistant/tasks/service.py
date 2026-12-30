@@ -422,14 +422,50 @@ class TaskService:
         return result
 
     def move_plan(
-        self, ref: str, plan: str, day: Any, reason: str | None = None, *, actor: str
+        self,
+        ref: str,
+        plan: str,
+        day: Any,
+        reason: str | None = None,
+        *,
+        actor: str,
+        from_day: Any = None,
     ) -> ActionResult:
+        destination = transitions.parse_plan_day(day)
+        origin = transitions.parse_plan_day(from_day) if from_day is not None else None
+        before = None
+
         def change(task: Task, doc: TaskDocument, now: dt.datetime) -> list[str]:
-            return transitions.move_plan(task, doc, str(plan), day, now.date(), reason)
+            nonlocal before
+            affected = frozenset(
+                p
+                for p in task.plans
+                if p.id == plan or (p.day == destination and p.status == PLANNED)
+            )
+            if before is not None and affected != before:
+                raise TaskError(
+                    "o planejamento mudou enquanto salvava; confira as datas e tente de novo"
+                )
+            before = affected
+            return transitions.move_plan(
+                task, doc, plan, destination, now.date(), reason, from_day=origin
+            )
 
         return self._edit(ref, actor, "move_task_plan", change)
 
-    def replan(self, ref: str, day: Any, reason: str | None = None, *, actor: str) -> ActionResult:
+    def replan(
+        self,
+        ref: str,
+        day: Any,
+        reason: str | None = None,
+        *,
+        actor: str,
+        plan: str | None = None,
+        from_day: Any = None,
+    ) -> ActionResult:
+        if plan is not None:
+            return self.move_plan(ref, plan, day, reason, actor=actor, from_day=from_day)
+
         def change(task: Task, doc: TaskDocument, now: dt.datetime) -> list[str]:
             return transitions.replan(task, doc, day, now.date(), reason)
 

@@ -294,11 +294,14 @@
     }
   }
 
-  function openSheet(link) {
-    const url = new URL(link.href, location.href).pathname;
-    opener = link.closest(".task-row")?.dataset.row || null;
+  function openSheet(url, rowId, section = null) {
+    if (!sheet) {
+      location.assign(url);
+      return;
+    }
+    opener = rowId;
     history.pushState({ taskSheet: url }, "");
-    loadSheet(url, link.dataset.focus || null);
+    loadSheet(url, section);
   }
 
   function shutSheet() {
@@ -308,7 +311,10 @@
     screenChanged();
     sheet.querySelector("[data-sheet-body]").replaceChildren();
     sheetUrl = null;
-    if (opener) document.querySelector(`.task-row[data-row="${CSS.escape(opener)}"] .task-main`)?.focus({ preventScroll: true });
+    if (opener) {
+      const rowLink = document.querySelector(`.task-row[data-row="${CSS.escape(opener)}"] .task-main`);
+      (rowLink || document.querySelector("[data-quick-add] input[name=titulo]"))?.focus({ preventScroll: true });
+    }
   }
 
   function closeSheet({ saved = false } = {}) {
@@ -444,7 +450,7 @@
         say(out.message, {
           button: {
             label: "Opções",
-            run: () => document.querySelector(`.task-row[data-row="${CSS.escape(out.id)}"] a.task-main`)?.click(),
+            run: () => openSheet(`/t/${encodeURIComponent(out.id)}`, out.id),
           },
         });
       })
@@ -480,7 +486,8 @@
     const link = event.target.closest("a[data-open]");
     if (link && sheet) {
       event.preventDefault();
-      openSheet(link);
+      const url = new URL(link.href, location.href).pathname;
+      openSheet(url, link.closest(".task-row")?.dataset.row, link.dataset.focus);
       return;
     }
     const plus = event.target.closest("a[data-add]");
