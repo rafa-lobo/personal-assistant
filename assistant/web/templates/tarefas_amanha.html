@@ -35,12 +35,17 @@
         <ul class="task-list">
           {% for t in board.open_today %}
           {% call task_row(t, tasks_today, 'prazos') %}
-            {% set plan = t.plans | selectattr('status', 'equalto', 'planejado') | selectattr('day', 'equalto', tasks_today.isoformat()) | first %}
+            {% set today_plan = t.plans | selectattr('status', 'equalto', 'planejado') | selectattr('day', 'equalto', tasks_today.isoformat()) | first %}
+            {% set late = can_replan(t, tasks_today) %}
+            {% set plan = today_plan or (late_plans(t, tasks_today) | first if late else none) %}
             {% if t.id and t['mode'] != 'recorrente' %}
             <form method="post" action="/t/{{ t.id | urlencode }}/acao" data-task>
               {{ back_here() }}
-              <input type="hidden" name="action" value="{{ 'move' if plan else 'replan' if can_replan(t, tasks_today) else 'plan' }}">
-              {% if plan %}<input type="hidden" name="plano" value="{{ plan.id or plan.day }}">{% endif %}
+              <input type="hidden" name="action" value="{{ 'move' if today_plan else 'replan' if late else 'plan' }}">
+              {% if plan %}
+              <input type="hidden" name="plano" value="{{ plan.id }}">
+              <input type="hidden" name="dia_origem" value="{{ plan.day }}">
+              {% endif %}
               <button class="btn small to-tomorrow" name="dia" value="{{ board.day.isoformat() }}" aria-label="Passar para amanhã: {{ t.title }}">→ Amanhã</button>
             </form>
             {% endif %}

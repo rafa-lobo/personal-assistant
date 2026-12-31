@@ -52,6 +52,8 @@ def deadline_badge(task: dict[str, Any], today: dt.date) -> Badge | None:
     if not task["deadline"] or task["mode"] == RECURRING:
         return None
     day = dt.date.fromisoformat(task["deadline"])
+    if not board.is_active(task):
+        return Badge(f"Prazo · {dated(day, today)}", "gray")
     left = (day - today).days
     if left == 0:
         return Badge("Vence hoje", "orange")

@@ -149,7 +149,7 @@ name of the one on screen.
 | Quick add | `geral`, planned for today or the selected day, with no deadline or reminder. Sem dia saves an empty list |
 | Também planejar | Adds a day. A day already planned is a no-op |
 | Mover | A free day keeps the plan's id. A planned day keeps its own plan and the moved one is removed |
-| Replanejar | The oldest late plan moves. With no plan and a deadline due, adds a plan |
+| Replanejar | Hoje selects the oldest late plan. With no plan and a deadline due, adds a plan |
 | Cancelar planejamento | That plan becomes `cancelado` |
 | Desfazer a mudança de dias | After any of the above, until those days change again: they are as before, also past ones, and the added ones are `cancelado` |
 | Encerrar por hoje | That day's plan is `trabalhado` and the task stays open. Without one, the oldest late plan is brought to the day worked; other late ones are cancelled. An unplanned day gets a plan. Chosen days are added, and those already planned stay |
@@ -163,6 +163,8 @@ name of the one on screen.
 
 - Undo checks the note's version. It preserves previously worked or voluntarily
   cancelled days, and notifications already handled stay resolved.
+- A move preserves concurrent edits to other fields. If the selected plan or a plan at
+  its destination changes during the write, reload the task and confirm the new dates.
 - Every change is a line in `## Histórico`. A completion's line holds what undo needs
   (`tasks/history.py`). Free text is one line and comes last, so it can't forge facts.
 - Actions on screen carry the occurrence they were shown for and notifications the one
@@ -218,6 +220,8 @@ Each start re-indexes typed notes, because OneDrive only reports changed files.
 `list_tasks` `today` and `overdue` follow Hoje. Before, they followed `quando`: that view
 is now `reminders`. `update_task` refuses `status` and `planejamentos` and names the tool
 to use. Finishing a recurring task twice in a day needs `occurrence`.
+`replan_task` requires `plan` when moving a late plan, so a retry targets the same plan.
+Use `from_day` with `move_task_plan` or `replan_task` to check the day read by the caller.
 
 `end_task_day`, `undo_task_day` and `update_work_log` are the day's work; `add_subtasks`,
 `update_subtask` and `remove_subtask` the checklist. `list_tasks` has `worked_today` and

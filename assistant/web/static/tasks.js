@@ -15,6 +15,7 @@
   let opener = null;
   let toastTimer = 0;
   let addQueue = Promise.resolve();
+  let pressingDragCard = false;
   let dragged = null; // a task of Semana, while it is dragged
   let dropsLeft = 0;
   let refreshAfterDrag = false;
@@ -145,7 +146,7 @@
     const board = document.getElementById("task-board");
     const fresh = doc.getElementById("task-board");
     if (!board || !fresh) return;
-    if (dragged || dropsLeft) return void (refreshAfterDrag = true); // never under the pointer
+    if (pressingDragCard || dragged || dropsLeft) return void (refreshAfterDrag = true);
 
     // Keep the keyboard's place: the same row, else the one that took its place.
     const held = board.contains(document.activeElement) ? document.activeElement : null;
@@ -548,11 +549,14 @@
     }
   }
 
-  function openSheet(link) {
-    const url = new URL(link.href, location.href).pathname;
-    opener = link.closest(".task-row")?.dataset.row || null;
+  function openSheet(url, rowId, section = null) {
+    if (!sheet) {
+      location.assign(url);
+      return;
+    }
+    opener = rowId;
     history.pushState({ taskSheet: url }, "");
-    loadSheet(url, link.dataset.focus || null);
+    loadSheet(url, section);
   }
 
   function shutSheet() {
@@ -562,7 +566,10 @@
     screenChanged();
     sheet.querySelector("[data-sheet-body]").replaceChildren();
     sheetUrl = null;
-    if (opener) document.querySelector(`.task-row[data-row="${CSS.escape(opener)}"] .task-main`)?.focus({ preventScroll: true });
+    if (opener) {
+      const rowLink = document.querySelector(`.task-row[data-row="${CSS.escape(opener)}"] .task-main`);
+      (rowLink || document.querySelector("[data-quick-add] input[name=titulo]"))?.focus({ preventScroll: true });
+    }
   }
 
   function closeSheet({ saved = false } = {}) {
@@ -676,12 +683,13 @@
 
   // What a drop there would do, or null.
   function dropAction(card, target, copy) {
-    const { from, plan } = card.dataset;
+    const { from, plan, planDay } = card.dataset;
     if (target.hasAttribute("data-none")) return from === "day" && !copy ? { action: "cancel_plan", plano: plan } : null;
     const dia = target.dataset.day;
     if (card.closest("[data-day]")?.dataset.day === dia) return null;
     if (copy || from === "none") return { action: "plan", dia };
-    return from === "late" ? { action: "replan", dia } : { action: "move", plano: plan, dia };
+    const action = from === "late" ? "replan" : "move";
+    return plan ? { action, plano: plan, dia_origem: planDay, dia } : { action, dia };
   }
 
   function clearDrop() {
@@ -690,13 +698,32 @@
 
   document.addEventListener("pointerdown", (event) => {
     const card = event.target.closest?.(".week-card");
-    if (card) card.draggable = event.pointerType === "mouse" && !!card.dataset.row && card.hasAttribute("data-can-move") && !card.matches(".sending");
+    if (!card) return;
+    card.draggable = event.pointerType === "mouse" && !!card.dataset.row && card.hasAttribute("data-can-move") && !card.matches(".sending");
+    pressingDragCard = card.draggable && event.button === 0;
   });
+
+  function resumeBoardRefresh() {
+    if (refreshAfterDrag && !pressingDragCard && !dragged && !dropsLeft) {
+      refreshAfterDrag = false;
+      refreshBoard();
+    }
+  }
+
+  function releaseDragCard() {
+    if (!pressingDragCard) return;
+    pressingDragCard = false;
+    resumeBoardRefresh();
+  }
+
+  document.addEventListener("pointerup", releaseDragCard);
+  document.addEventListener("pointercancel", releaseDragCard);
 
   document.addEventListener("dragstart", (event) => {
     const card = event.target.closest?.(".week-card");
     if (!card?.draggable) return;
     dragged = card;
+    pressingDragCard = false;
     event.dataTransfer.effectAllowed = "copyMove";
     event.dataTransfer.setData("text/plain", card.querySelector(".week-title").textContent);
     // After the browser took the picture it drags.
@@ -734,10 +761,7 @@
     dragged = null;
     clearDrop();
     document.getElementById("task-board")?.classList.remove("is-dragging", "from-day");
-    if (refreshAfterDrag && !dropsLeft) {
-      refreshAfterDrag = false;
-      refreshBoard();
-    }
+    resumeBoardRefresh();
   });
 
   function sendDrop(card, target, what) {
@@ -809,7 +833,7 @@
         say(out.message, {
           button: {
             label: "Opções",
-            run: () => document.querySelector(`.task-row[data-row="${CSS.escape(out.id)}"] a.task-main`)?.click(),
+            run: () => openSheet(`/t/${encodeURIComponent(out.id)}`, out.id),
           },
         });
       })
@@ -851,7 +875,8 @@
     const link = event.target.closest("a[data-open]");
     if (link && sheet) {
       event.preventDefault();
-      openSheet(link);
+      const url = new URL(link.href, location.href).pathname;
+      openSheet(url, link.closest(".task-row")?.dataset.row, link.dataset.focus);
     }
   });
 

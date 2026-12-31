@@ -111,7 +111,10 @@
   <details class="block-section attention-section" id="replanejar" data-key="replanejar">
     <summary>{{ icon('calendar-clock', 's') }}Replanejar</summary>
     {{ start('replan', close=true) }}
-      {% if late_plan %}<input type="hidden" name="plano" value="{{ late_plan.id }}">{% endif %}
+      {% if late_plan %}
+      <input type="hidden" name="plano" value="{{ late_plan.id }}">
+      <input type="hidden" name="dia_origem" value="{{ late_plan.day }}">
+      {% endif %}
       {{ day_picker(reason=true) }}
     </form>
   </details>
@@ -173,6 +176,7 @@
           <summary>Mover<span class="sr-only"> o planejamento de {{ short_date(p.date) }}</span></summary>
           {{ start('move', 'move-' ~ ref) }}
             <input type="hidden" name="plano" value="{{ ref }}">
+            <input type="hidden" name="dia_origem" value="{{ p.day }}">
             {{ day_picker(current=p.day, reason=true) }}
           </form>
         </details>

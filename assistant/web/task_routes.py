@@ -513,6 +513,7 @@ def _moving(ctx: dict[str, Any], ref: str | None) -> dict[str, Any]:
         raise TaskError("esse planejamento mudou; atualize e tente de novo")
     action = "move"
     if plan is None and ctx["can_replan"]:
+        plan = ctx["late_plan"]
         action = "replan"
     elif plan is None:
         plan = plans[0] if plans else None
@@ -695,11 +696,23 @@ def _act(svc: TaskService, task_id: str, action: str, form):
     if action == "plan":
         return svc.plan(task_id, [day], **known)
     if action == "move":
-        return svc.move_plan(task_id, value("plano"), day, value("motivo"), **known)
+        return svc.move_plan(
+            task_id,
+            value("plano"),
+            day,
+            value("motivo"),
+            from_day=value("dia_origem") or None,
+            **known,
+        )
     if action == "replan":
-        if plan := value("plano"):
-            return svc.move_plan(task_id, plan, day, value("motivo"), **known)
-        return svc.replan(task_id, day, value("motivo"), **known)
+        return svc.replan(
+            task_id,
+            day,
+            value("motivo"),
+            plan=value("plano") or None,
+            from_day=value("dia_origem") or None,
+            **known,
+        )
     if action == "cancel_plan":
         return svc.cancel_plan(task_id, value("plano"), value("motivo"), **known)
     if action == "cancel":

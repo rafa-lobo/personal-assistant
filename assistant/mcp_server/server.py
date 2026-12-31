@@ -42,6 +42,8 @@ Creating a task: a title alone plans a one-off for today. Use planned_days=[] fo
 Recurring tasks keep their existing schedule in quando. If a
 date could mean more than one of the three, don't hold the task up: create it with what you
 have, then ask the user right away which they prefer and adjust it.
+When moving or replanning an existing plan, pass its ID and the current day as from_day.
+Keep these values on retry. If the tool reports a conflict, read the task again.
 Worked on a task but it isn't finished ("I did 3 chapters, that's it for today"):
 end_task_day, never move_task_plan, which means the work didn't happen that day. Say when to
 go on: offer get_task's suggested_next_day (the next day already planned, else tomorrow), and
@@ -280,19 +282,26 @@ class AssistantMCP:
 
         @tool(annotations=WRITE)
         async def move_task_plan(
-            task: str, plan: str, day: str, reason: str | None = None
+            task: str, plan: str, day: str, reason: str | None = None, from_day: str | None = None
         ) -> dict[str, Any]:
-            """Move one planned day to another by plan ID, when it was not worked on that day.
+            """Move one planned day to another by plan ID when work did not happen that day.
             Use end_task_day when work was done. If the target already has a plan, the two
-            become one. The due date
-            and the reminder don't change."""
-            return await writing(t.move_task_plan, task, plan, day, reason)
+            become one. The due date and reminder don't change. Pass the current day as
+            from_day to detect a change since the task was read."""
+            return await writing(t.move_task_plan, task, plan, day, reason, from_day)
 
         @tool(annotations=WRITE)
-        async def replan_task(task: str, day: str, reason: str | None = None) -> dict[str, Any]:
-            """Give a late task (see list_tasks "overdue") a new day: the oldest late plan
-            moves there. The other plans and the due date stay."""
-            return await writing(t.replan_task, task, day, reason)
+        async def replan_task(
+            task: str,
+            day: str,
+            reason: str | None = None,
+            plan: str | None = None,
+            from_day: str | None = None,
+        ) -> dict[str, Any]:
+            """Give a late task a new day. For an existing plan, supply its ID in `plan`
+            and its current day in `from_day`. Reuse that ID on retry. Omit `plan`
+            when assigning a day to a task with a deadline due and no active plans."""
+            return await writing(t.replan_task, task, day, reason, plan, from_day)
 
         @tool(annotations=WRITE)
         async def cancel_task_plan(

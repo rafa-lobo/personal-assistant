@@ -215,13 +215,19 @@ def plan_days(task: Task, doc: TaskDocument, days: Iterable[Any], today: dt.date
 
 
 def move_plan(
-    task: Task, doc: TaskDocument, ref: str, value: Any, today: dt.date, reason: str | None
+    task: Task,
+    doc: TaskDocument,
+    ref: str,
+    day: dt.date,
+    today: dt.date,
+    reason: str | None,
+    *,
+    from_day: dt.date | None = None,
 ) -> list[str]:
     _plannable(task)
     try:
         index, plan = _active_plan(task, ref)
     except TaskError:
-        day = parse_plan_day(value)
         target = next((p for p in task.planned if p.day == day), None)
         if target is not None and any(
             f" para {day}; unido a {target.id} (removido {ref})" in entry.partition("; motivo: ")[0]
@@ -232,23 +238,21 @@ def move_plan(
         raise
     if plan.status != PLANNED:
         raise TaskError(f"esse planejamento já está '{plan.status}'")
-    if parse_plan_day(value) == plan.day:
+    if day == plan.day:
         return []
-    return [_move(task, doc, index, plan, day_to_plan(value, today), reason)]
+    if from_day is not None and from_day != plan.day:
+        raise TaskError("o dia do planejamento mudou; abra a tarefa de novo e confira as datas")
+    return [_move(task, doc, index, plan, day_to_plan(day, today), reason)]
 
 
 def replan(
     task: Task, doc: TaskDocument, value: Any, today: dt.date, reason: str | None
 ) -> list[str]:
-    """Move the oldest late plan, keeping the other days."""
+    """Give a due task its first active plan. Moving an existing plan requires its ID."""
     _plannable(task)
     day = day_to_plan(value, today)
-    late = sorted(
-        ((i, p) for i, p in enumerate(task.plans) if p.status == PLANNED and p.day < today),
-        key=lambda pair: pair[1].day,
-    )
-    if late:
-        return [_move(task, doc, *late[0], day, reason)]
+    if any(p.day < today for p in task.planned):
+        raise TaskError("informe o ID do planejamento a mover; consulte a tarefa com get_task")
     if any(p.day == day for p in task.planned):
         return []
     if found := task.field_errors.get(DEADLINE):

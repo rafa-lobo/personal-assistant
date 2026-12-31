@@ -6,7 +6,8 @@
 {# from: day | late | none | later. Only a mouse drags; the icon does the same for everyone. #}
 {% macro card(t, from, plan=none) %}
 {% set can_move = t['mode'] != 'recorrente' and (from != 'late' or can_replan(t, tasks_today)) and from != 'broken' %}
-<li class="task-row week-card" data-row="{{ t.id or '' }}" data-from="{{ from }}"{% if can_move %} data-can-move{% endif %}{% if plan %} data-plan="{{ plan.id or plan.day }}"{% endif %}>
+{% set dragged_plan = late_plans(t, tasks_today) | first if from == 'late' else plan %}
+<li class="task-row week-card" data-row="{{ t.id or '' }}" data-from="{{ from }}"{% if can_move %} data-can-move{% endif %}{% if dragged_plan %} data-plan="{{ dragged_plan.id }}" data-plan-day="{{ dragged_plan.day }}"{% endif %}>
   {{ category_mark(t.category) }}
   {% if t.id %}<a class="task-main" href="/t/{{ t.id | urlencode }}" data-open draggable="false" title="{{ t.title }}">{% else %}<span class="task-main">{% endif %}
     <span class="week-title">{{ t.title | truncate(120, false, '…', 0) }}</span>

@@ -226,12 +226,43 @@ def test_moving_a_plan_of_another_task_fails(box):
     box.refuses(lambda: box.tasks.move_plan(ref, "outra-plano-0001", FRI, actor="app"))
 
 
+@pytest.mark.parametrize("changes_plan", [False, True])
+def test_moving_retries_an_unrelated_edit_and_refuses_a_changed_plan(
+    box, monkeypatch, changes_plan
+):
+    ref = box.note([(TUE, P)], body="Texto original.\n")
+    storage = box.services.vault.storage
+    write = storage.write
+    edited = False
+
+    def write_with_concurrent_edit(path, data, expected_version):
+        nonlocal edited
+        if not edited:
+            edited = True
+            external, meta = storage.read(path)
+            external = external.replace(b"Texto original.", b"Edited in Obsidian.")
+            if changes_plan:
+                external = external.replace(f"dia: {TUE}".encode(), f"dia: {WED}".encode())
+            write(path, external, meta.version)
+        return write(path, data, expected_version)
+
+    monkeypatch.setattr(storage, "write", write_with_concurrent_edit)
+    if changes_plan:
+        with pytest.raises(TaskError, match="planejamento mudou"):
+            box.tasks.move_plan(ref, "p1", THU, actor="app")
+        assert box.plans == [("p1", WED, P)] and box.history == []
+    else:
+        box.tasks.move_plan(ref, "p1", THU, actor="app")
+        assert box.plans == [("p1", THU, P)] and len(box.history) == 1
+    assert "Edited in Obsidian." in box.file.read_text()
+
+
 # ---- replanning -------------------------------------------------------------------
 
 
-def test_replan_moves_the_oldest_and_preserves_other_late_plans(box):
+def test_replan_moves_the_selected_plan_and_preserves_other_late_plans(box):
     ref = box.note([(MON, P), (OLD, P), (FRI, P), (SUN, P)])
-    box.tasks.replan(ref, THU, actor="app")
+    box.tasks.replan(ref, THU, plan="p2", from_day=OLD, actor="app")
     assert box.plans == [("p1", MON, P), ("p2", THU, P), ("p3", FRI, P), ("p4", SUN, P)]
     assert any(f"movido de {OLD} para {THU} (p2)" in line for line in box.history)
     assert len(box.history) == 1
@@ -239,7 +270,7 @@ def test_replan_moves_the_oldest_and_preserves_other_late_plans(box):
 
 def test_replan_onto_a_planned_day_merges(box):
     ref = box.note([(OLD, P), (MON, P), (THU, P)])
-    box.tasks.replan(ref, THU, actor="app")
+    box.tasks.replan(ref, THU, plan="p1", from_day=OLD, actor="app")
     assert box.plans == [("p2", MON, P), ("p3", THU, P)]
 
 
@@ -599,7 +630,7 @@ def nagging(box):
 PLANNING = {
     "plan": lambda t: t.plan("curso123", FRI, actor="app"),
     "move": lambda t: t.move_plan("curso123", "p2", FRI, actor="app"),
-    "replan": lambda t: t.replan("curso123", WED, actor="app"),
+    "replan": lambda t: t.replan("curso123", WED, plan="p1", actor="app"),
     "cancel plan": lambda t: t.cancel_plan("curso123", "p1", actor="app"),
     "category": lambda t: t.update("curso123", {"categoria": "importante"}, actor="app"),
     "deadline": lambda t: t.update("curso123", {"prazo": FRI}, actor="app"),

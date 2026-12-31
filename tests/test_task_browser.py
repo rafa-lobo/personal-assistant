@@ -246,6 +246,23 @@ def test_planning_in_both_themes_and_layouts(screen, width, theme, tmp_path):
     assert tools.get_task(ref)["planned"] == before["planned"][1:]
 
 
+@pytest.mark.parametrize(("width", "theme"), [(390, "escuro"), (1280, "claro")])
+def test_options_open_after_capturing_a_future_task(screen, width, theme):
+    page, tasks, _, _ = screen
+    base = page.url.removesuffix("/tarefas")
+    page.set_viewport_size({"width": width, "height": 860})
+    page.request.post(f"{base}/configuracoes/tema", form={"tema": theme})
+    page.goto(f"{base}/tarefas/nova?dia=2027-01-08")
+    title = page.get_by_role("textbox", name="Título da nova tarefa")
+    title.fill("Marcar para sexta")
+    title.press("Enter")
+    page.get_by_role("button", name="Opções").click()
+    ref = tasks.resolve("0. Inbox/Tarefas/Marcar para sexta.md")["id"]
+    page.wait_for_selector(f'dialog[open] [data-panel="{ref}"]')
+    assert tasks.details(ref)["task"]["plans"][0]["day"] == "2027-01-08"
+    assert page.locator(f'[data-row="{ref}"]').count() == 0
+
+
 # ---- notes, checklist and the end of a day --------------------------------------------
 
 

@@ -6,7 +6,10 @@
 <form method="post" action="{{ url }}/acao" data-task data-key="{{ action }}" data-close>
   <input type="hidden" name="action" value="{{ action }}">
   <input type="hidden" name="volta" value="{{ back }}">
-  {% if moving %}<input type="hidden" name="plano" value="{{ moving.id or moving.day }}">{% endif %}
+  {% if moving %}
+  <input type="hidden" name="plano" value="{{ moving.id }}">
+  <input type="hidden" name="dia_origem" value="{{ moving.day }}">
+  {% endif %}
   <button type="submit" disabled hidden aria-hidden="true"></button>
 {% endmacro %}
 {% macro picker(skip=(), off=()) %}

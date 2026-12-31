@@ -313,6 +313,7 @@ Subtasks are the checkboxes under `## Checklist`. *Encerrar por hoje* (the half 
 marks the day as `trabalhado`, with optional time and note, and the task stays open.
 Typing a title is enough to add a one-off task: Geral, planned for today, no reminder.
 A quick capture can also use a selected day or explicitly remain unscheduled.
+Use the plan ID and the last read day when moving or replanning an existing plan.
 The format, every rule, and how to migrate or roll back are in
 [`docs/tasks.md`](docs/tasks.md).
 
