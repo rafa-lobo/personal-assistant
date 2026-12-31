@@ -186,9 +186,12 @@ def task(title="T", *plans, **fields) -> dict:
     return {**base, **fields}
 
 
+GROUPS = ("late", "planned", "worked", "waiting", "broken", "done")
+
+
 def group_of(row: dict) -> str | None:
     found = board.today_board([row], TODAY)
-    names = [n for n in ("late", "planned", "broken", "done") if getattr(found, n)]
+    names = [n for n in GROUPS if getattr(found, n)]
     assert len(names) <= 1, "shown twice"
     return names[0] if names else None
 
@@ -221,11 +224,48 @@ NOW = TODAY.isoformat()
         ([(NOW, C)], None, None),
     ],
 )
-@pytest.mark.parametrize("status", ["aberta", "aguardando"])
-def test_where_a_task_shows_in_hoje(status, plans, deadline, group):
-    if status == "aguardando" and group == "late" and deadline is None:
-        group = None
-    assert group_of(task("T", *plans, deadline=deadline, status=status)) == group
+def test_where_a_task_shows_in_hoje(plans, deadline, group):
+    assert group_of(task("T", *plans, deadline=deadline)) == group
+
+
+@pytest.mark.parametrize("plans", [(), ((NOW, P),), ((YESTERDAY, P), (TOMORROW, P))])
+@pytest.mark.parametrize(
+    ("due_at", "deadline", "group"),
+    [
+        (None, None, None),
+        (f"{TOMORROW} 09:00", TOMORROW, None),
+        (f"{NOW} 09:00", None, "waiting"),
+        (f"{YESTERDAY} 09:00", None, "waiting"),
+        (None, NOW, "waiting"),
+        (f"{TOMORROW} 09:00", YESTERDAY, "waiting"),
+    ],
+)
+def test_a_waiting_task_shows_only_to_be_asked_about(plans, due_at, deadline, group):
+    waiting = task("T", *plans, status="aguardando", due_at=due_at, deadline=deadline)
+    assert group_of(waiting) == group
+    assert board.planned(waiting) == [] and not board.can_replan(waiting, TODAY)
+
+
+@pytest.mark.parametrize(
+    ("plans", "deadline", "group"),
+    [
+        ([(NOW, W)], None, "worked"),
+        ([(NOW, W), (TOMORROW, P)], None, "worked"),
+        ([(NOW, W)], NOW, "worked"),  # due today, not late: it was worked today
+        ([(NOW, W)], YESTERDAY, "worked"),
+        ([(NOW, W), (NOW, P)], None, "planned"),
+        ([(NOW, W), (YESTERDAY, P)], None, "late"),
+        ([(YESTERDAY, W)], NOW, "late"),
+    ],
+)
+def test_a_day_worked_has_its_own_group(plans, deadline, group):
+    assert group_of(task("T", *plans, deadline=deadline)) == group
+
+
+def test_finished_after_ending_the_day_still_shows_as_done():
+    assert group_of(task("T", (NOW, W), status="feita")) == "done"
+    assert group_of(task("T", (NOW, W), status="aberta", last_done=NOW)) == "worked"
+    assert group_of(task("T", (NOW, W), mode="recorrente", last_done=YESTERDAY)) == "worked"
 
 
 def test_finished_shows_on_the_day_it_was_completed():

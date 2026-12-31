@@ -43,7 +43,7 @@ def _one_of(value: object, known) -> str | None:
 
 
 def make_note_handlers(runtime: Runtime):
-    def account(conn: sqlite3.Connection, path: str, fm: dict) -> list[str]:
+    def account(conn: sqlite3.Connection, path: str, fm: dict, text: str) -> list[str]:
         if not within(path, runtime.config.folder("financas")):
             return []
         errors = []
@@ -90,7 +90,7 @@ def make_note_handlers(runtime: Runtime):
         # A bad list is reported and left unused. It must not cost the account.
         return [f"conta: {history['history_error']}"] if history["history_error"] else []
 
-    def categories(conn: sqlite3.Connection, path: str, fm: dict) -> list[str]:
+    def categories(conn: sqlite3.Connection, path: str, fm: dict, text: str) -> list[str]:
         if not within(path, runtime.config.folder("financas")):
             return []
         items = fm.get("categorias")
@@ -133,7 +133,7 @@ def make_note_handlers(runtime: Runtime):
                 )
         return errors
 
-    def recurrence(conn: sqlite3.Connection, path: str, fm: dict) -> list[str]:
+    def recurrence(conn: sqlite3.Connection, path: str, fm: dict, text: str) -> list[str]:
         if not within(path, runtime.config.folder("financas")):
             return []
         try:

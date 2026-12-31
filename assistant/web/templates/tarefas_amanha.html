@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% from "_tasks.html" import assets, quick_add, flashes, sections, sheet, task_row, back_here, plan_link, follow_up_link with context %}
+{% block title %}Amanhã · Assistente{% endblock %}
+{% block head %}{{ assets() }}{% endblock %}
+{% block content %}
+{% macro group(key, title, items) %}
+<section data-group="{{ key }}">
+  <h3 class="task-group">{{ title }} <small>{{ items|length }}</small></h3>
+  <ul class="task-list">
+    {% for t in items %}
+    {% call task_row(t, tasks_today, 'amanha') %}
+      {% if t.id and t.status == 'aguardando' %}{{ follow_up_link(t) }}
+      {% elif t.id and t['mode'] != 'recorrente' %}{{ plan_link(t, t.plans | selectattr('status', 'equalto', 'planejado') | selectattr('day', 'equalto', board.day.isoformat()) | first) }}{% endif %}
+    {% endcall %}
+    {% endfor %}
+  </ul>
+</section>
+{% endmacro %}
+<div class="tasks-page">
+  <header class="head"><h1>Tarefas<span class="wide-only head-section"> · Amanhã</span></h1></header>
+  {{ sections('amanha') }}
+  {{ flashes(msg, error) }}
+  {% set kind = day_kind(board.day, holiday) %}
+  <p class="muted head-date day-line" data-today-label>{{ long_date(board.day) }}{% if kind %} · {{ kind }}{% endif %}</p>
+  {{ quick_add(board.day.isoformat(), 'Adicionar tarefa para amanhã') }}
+  <div id="task-board" data-today="{{ tasks_today.isoformat() }}" data-tz="{{ tz_name }}">
+    {% if board.planned %}{{ group('amanha', 'Planejadas para amanhã', board.planned) }}
+    {% else %}<p class="muted today-empty">Nada planejado para amanhã.</p>{% endif %}
+    {% if board.due %}{{ group('vencem', 'Vencem amanhã, sem planejamento para o dia', board.due) }}{% endif %}
+    {% if board.notices %}{{ group('avisos', 'Avisos de amanhã', board.notices) }}{% endif %}
+    {% if board.open_today %}
+    <details class="board-more" data-key="abertas">
+      <summary>Ainda abertas hoje <small>{{ board.open_today|length }}</small></summary>
+      <section data-group="abertas">
+        <ul class="task-list">
+          {% for t in board.open_today %}
+          {% call task_row(t, tasks_today, 'prazos') %}
+            {% set plan = t.plans | selectattr('status', 'equalto', 'planejado') | selectattr('day', 'equalto', tasks_today.isoformat()) | first %}
+            {% if t.id and t['mode'] != 'recorrente' %}
+            <form method="post" action="/t/{{ t.id | urlencode }}/acao" data-task>
+              {{ back_here() }}
+              <input type="hidden" name="action" value="{{ 'move' if plan else 'replan' if can_replan(t, tasks_today) else 'plan' }}">
+              {% if plan %}<input type="hidden" name="plano" value="{{ plan.id or plan.day }}">{% endif %}
+              <button class="btn small to-tomorrow" name="dia" value="{{ board.day.isoformat() }}" aria-label="Passar para amanhã: {{ t.title }}">→ Amanhã</button>
+            </form>
+            {% endif %}
+          {% endcall %}
+          {% endfor %}
+        </ul>
+      </section>
+    </details>
+    {% endif %}
+  </div>
+</div>
+{{ sheet() }}
+{% endblock %}

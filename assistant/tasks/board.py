@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .model import DONE, OPEN, RECURRING, WAITING
-from .planning import CATEGORIES, DEADLINE, PLANNED, PLANS
+from .planning import CATEGORIES, DEADLINE, PLAN_DONE, PLANNED, PLANS, WORKED
 
 Row = dict[str, Any]
 _RANK = {name: n for n, name in enumerate(CATEGORIES)}
@@ -23,8 +23,8 @@ def is_active(task: Row) -> bool:
 
 
 def planned(task: Row) -> list[dict[str, Any]]:
-    """Active plans, earliest first. A finished task has none, whatever its file says."""
-    if not is_active(task) or task["mode"] == RECURRING:
+    """Active plans of an open, one-off task, earliest first."""
+    if not is_active(task) or task["status"] == WAITING or task["mode"] == RECURRING:
         return []
     return sorted((p for p in task["plans"] if p["status"] == PLANNED), key=lambda p: p["day"])
 
@@ -63,8 +63,33 @@ def can_replan(task: Row, today: dt.date) -> bool:
     return bool(task["deadline"]) and task["deadline"] <= today.isoformat() and not planned(task)
 
 
+def worked_on(task: Row, day: dt.date) -> bool:
+    return any(p["day"] == day.isoformat() and p["status"] == WORKED for p in task["plans"])
+
+
+def to_follow_up(task: Row, today: dt.date) -> bool:
+    """A waiting task to look at: the day to ask has come, or its deadline has."""
+    if task["status"] != WAITING or not is_active(task):
+        return False
+    iso = today.isoformat()
+    asked = bool(task["due_at"]) and task["due_at"][:10] <= iso
+    return asked or (bool(task["deadline"]) and task["deadline"] <= iso)
+
+
+def suggested_next_day(task: Row, today: dt.date) -> dt.date:
+    """Where to go on after today: the next day already planned, else tomorrow."""
+    coming = [p["day"] for p in planned(task) if p["day"] > today.isoformat()]
+    return dt.date.fromisoformat(coming[0]) if coming else today + dt.timedelta(days=1)
+
+
 def finished_today(task: Row, today: dt.date) -> bool:
-    return task["status"] == DONE and str(task.get("last_done") or "")[:10] == today.isoformat()
+    if task["status"] != DONE:
+        return False
+    iso = today.isoformat()
+    last_done = str(task.get("last_done") or "")[:10]
+    if last_done:
+        return last_done == iso
+    return any(p["day"] == iso and p["status"] in (PLAN_DONE, WORKED) for p in task["plans"])
 
 
 def legacy_day(task: Row) -> str | None:
@@ -81,12 +106,14 @@ def legacy_day(task: Row) -> str | None:
 class Today:
     late: list[Row] = field(default_factory=list)
     planned: list[Row] = field(default_factory=list)
+    waiting: list[Row] = field(default_factory=list)  # to ask about today
+    worked: list[Row] = field(default_factory=list)  # worked today, and it goes on
     broken: list[Row] = field(default_factory=list)  # typed wrong by hand
     done: list[Row] = field(default_factory=list)
 
 
 def today_board(tasks: Iterable[Row], today: dt.date) -> Today:
-    """Each task once: broken, else planned today, else late, else finished today."""
+    """Each task once, in the first group that fits."""
     board = Today()
     iso = today.isoformat()
     for task in sorted(tasks, key=order):
@@ -97,17 +124,19 @@ def today_board(tasks: Iterable[Row], today: dt.date) -> Today:
         legacy = legacy_day(task)
         if wrong & {PLANS, DEADLINE}:  # where it belongs can't be known
             board.broken.append(task)
+        elif to_follow_up(task, today):
+            board.waiting.append(task)
         elif planned_on(task, today) or legacy == iso:
             board.planned.append(task)
+        elif late_plans(task, today) or (legacy and legacy < iso):
+            board.late.append(task)
+        elif task["status"] == OPEN and worked_on(task, today):
+            board.worked.append(task)
         elif (
-            can_replan(task, today)
-            or (legacy and legacy < iso)
-            or (
-                active
-                and task["mode"] != RECURRING
-                and task["deadline"]
-                and task["deadline"] <= iso
-            )
+            task["status"] == OPEN
+            and task["mode"] != RECURRING
+            and task["deadline"]
+            and task["deadline"] <= iso
         ):
             board.late.append(task)
         elif wrong:
@@ -130,6 +159,20 @@ def deadline_board(tasks: Iterable[Row]) -> list[tuple[dt.date | None, list[Row]
     if "" in groups:
         out.append((None, groups[""]))
     return out
+
+
+def waiting_board(tasks: Iterable[Row], today: dt.date) -> list[tuple[dt.date | None, list[Row]]]:
+    """Waiting tasks by the day to ask again: today (or already due) first, never last."""
+    groups: dict[dt.date, list[Row]] = {}
+    for task in sorted(tasks, key=order):
+        if task["status"] != WAITING or not is_active(task):
+            continue
+        if to_follow_up(task, today):
+            day = today
+        else:
+            day = dt.date.fromisoformat(task["due_at"][:10]) if task["due_at"] else dt.date.max
+        groups.setdefault(day, []).append(task)
+    return [(None if day == dt.date.max else day, groups[day]) for day in sorted(groups)]
 
 
 @dataclass

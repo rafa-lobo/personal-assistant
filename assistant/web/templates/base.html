@@ -32,6 +32,8 @@
     {% if section == 'tarefas' %}
     <div class="side-sub">
       <a href="/tarefas" {% if tab == 'hoje' %}aria-current="page"{% endif %}>{{ icon('sun', 's') }}Hoje</a>
+      <a href="/tarefas/amanha" {% if tab == 'amanha' %}aria-current="page"{% endif %}>{{ icon('sunrise', 's') }}Amanhã</a>
+      <a href="/tarefas/semana" {% if tab == 'semana' %}aria-current="page"{% endif %}>{{ icon('calendar-range', 's') }}Semana</a>
       <a href="/tarefas/prazos" {% if tab == 'prazos' %}aria-current="page"{% endif %}>{{ icon('calendar-days', 's') }}Prazos</a>
       <a href="/tarefas/lembretes" {% if tab == 'lembretes' %}aria-current="page"{% endif %}>{{ icon('bell', 's') }}Lembretes</a>
       <a href="/tarefas/outras" {% if tab == 'outras' %}aria-current="page"{% endif %}>{{ icon('list', 's') }}Outras</a>

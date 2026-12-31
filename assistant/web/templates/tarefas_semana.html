@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% from "_tasks.html" import assets, quick_add, flashes, sections, sheet, category_mark, pill, progress_pill, plan_link with context %}
+{% block title %}Semana · Assistente{% endblock %}
+{% block head %}{{ assets() }}{% endblock %}
+{% block content %}
+{# from: day | late | none | later. Only a mouse drags; the icon does the same for everyone. #}
+{% macro card(t, from, plan=none) %}
+{% set can_move = t['mode'] != 'recorrente' and (from != 'late' or can_replan(t, tasks_today)) and from != 'broken' %}
+<li class="task-row week-card" data-row="{{ t.id or '' }}" data-from="{{ from }}"{% if can_move %} data-can-move{% endif %}{% if plan %} data-plan="{{ plan.id or plan.day }}"{% endif %}>
+  {{ category_mark(t.category) }}
+  {% if t.id %}<a class="task-main" href="/t/{{ t.id | urlencode }}" data-open draggable="false" title="{{ t.title }}">{% else %}<span class="task-main">{% endif %}
+    <span class="week-title">{{ t.title | truncate(120, false, '…', 0) }}</span>
+    <span class="task-labels">
+      <span class="place">{{ where_of(request, t) }}</span>
+      {% if from in ('late', 'later') %}{% for badge in plans_badges(t, tasks_today) %}{{ pill(badge) }}{% endfor %}{% endif %}
+      {% set repeats = describe_repeat(t) %}{% if repeats %}<span class="repeats" title="Repete: {{ repeats }}">{{ icon('repeat', 's', 'Repete: ' ~ repeats) }}</span>{% endif %}
+      {{ progress_pill(t) }}
+      {% set due = deadline_badge(t, tasks_today) %}{% if due %}<span class="week-due">{{ pill(due) }}</span>{% endif %}
+      {% if t.invalid_fields %}<span class="pill red">{{ icon('triangle-alert', 's') }}Corrigir</span>{% endif %}
+    </span>
+  {% if t.id %}</a>{% else %}</span>{% endif %}
+  {% if t.id and can_move %}{{ plan_link(t, plan) }}{% endif %}
+</li>
+{% endmacro %}
+{% macro day_box(d) %}
+{% set name, date = week_day_name(d, tasks_today) %}
+{% set kind = day_kind(d.day, d.holiday) %}
+<section class="week-day{% if d.day == tasks_today %} is-today{% endif %}{% if not d.workday %} is-off{% endif %}{% if d.next_week %} is-next{% endif %}" id="dia-{{ d.day.isoformat() }}" data-group="{{ d.day.isoformat() }}" data-day="{{ d.day.isoformat() }}" data-drop>
+  <h3><span class="week-name">{{ name }}{% if date %} <small>{{ date }}</small>{% endif %}</span>
+    <span class="week-count" aria-label="{{ d.tasks|length }} {{ 'tarefa' if d.tasks|length == 1 else 'tarefas' }}">{{ d.tasks|length }}</span>
+    {% set about = [kind, 'Próxima semana' if d.next_week else ''] | select | join(' · ') %}
+    {% if about %}<small class="week-kind">{{ about }}</small>{% endif %}</h3>
+  <ul class="task-list">{% for p in d.tasks %}{{ card(p.task, 'day', p.plan) }}{% endfor %}</ul>
+</section>
+{% endmacro %}
+{% set weekend_today = tasks_today.weekday() >= 5 %}
+<div class="tasks-page week-page view-{{ layout }}">
+  <header class="head head-row"><h1>Tarefas<span class="wide-only head-section"> · Semana</span></h1>
+    <form class="layout-toggle" method="post" action="/tarefas/semana/vista" role="group" aria-label="Como mostrar a semana">
+      {% for key, glyph, label in (('colunas', 'columns-2', 'Duas colunas'), ('grade', 'layout-grid', 'Grade')) %}
+      <button name="vista" value="{{ key }}" aria-pressed="{{ 'true' if key == layout else 'false' }}" aria-label="{{ label }}" title="{{ label }}">{{ icon(glyph) }}</button>
+      {% endfor %}
+    </form>
+  </header>
+  {{ sections('semana') }}
+  {{ flashes(msg, error) }}
+  <div id="task-board" class="week is-{{ view }}" data-week data-today="{{ tasks_today.isoformat() }}" data-tz="{{ tz_name }}">
+    <nav class="chips week-views" aria-label="O que mostrar">
+      <a class="chip" href="/tarefas/semana" {% if view == 'dias' %}aria-current="page"{% endif %}>Dias</a>
+      <a class="chip" href="/tarefas/semana?f=planejar" {% if view == 'planejar' %}aria-current="page"{% endif %}>Para planejar {{ week.to_plan }}</a>
+    </nav>
+    <nav class="week-strip" aria-label="Ir para o dia">
+      {% for d in week.days %}
+      {% set name = week_day_name(d, tasks_today)[0] %}
+      <a class="{% if d.day == tasks_today %}is-today{% endif %}{% if not d.workday %} is-off{% endif %}{% if d.next_week %} is-next{% endif %}" href="#dia-{{ d.day.isoformat() }}" data-day="{{ d.day.isoformat() }}" data-drop draggable="false"{% if d.next_week %} title="Próxima semana"{% endif %}>{{ name if d.day == tasks_today or name == 'Amanhã' else name[:6] }} <small>{{ d.tasks|length }}<span class="sr-only"> {{ 'tarefa' if d.tasks|length == 1 else 'tarefas' }}</span></small></a>
+      {% endfor %}
+    </nav>
+    <div class="week-days{% if weekend_today %} even{% endif %}">
+      {% for d in week.days %}
+      {% if not weekend_today and d.day.weekday() == 5 %}<div class="week-pair">{% endif %}
+      {{ day_box(d) }}
+      {% if not weekend_today and d.day.weekday() == 6 %}</div>{% endif %}
+      {% endfor %}
+    </div>
+    <aside class="to-plan" data-drop data-none aria-label="Para planejar">
+      <h2>Para planejar <small>{{ week.to_plan }}</small></h2>
+      {{ quick_add('sem', 'Adicionar sem dia') }}
+      {% if week.broken %}
+      <section data-group="corrigir"><h3 class="task-group">{{ icon('triangle-alert', 's') }}Precisam de correção <small>{{ week.broken|length }}</small></h3>
+        <ul class="task-list">{% for t in week.broken %}{{ card(t, 'broken') }}{% endfor %}</ul></section>
+      {% endif %}
+      {% if week.late %}
+      <section data-group="atrasadas"><h3 class="task-group late">Atrasadas <small>{{ week.late|length }}</small></h3>
+        <ul class="task-list">{% for t in week.late %}{{ card(t, 'late') }}{% endfor %}</ul></section>
+      {% endif %}
+      <section data-group="sem-dia"><h3 class="task-group">Sem dia <small>{{ week.unplanned|length }}</small></h3>
+        <ul class="task-list">{% for t in week.unplanned %}{{ card(t, 'none') }}{% endfor %}</ul>
+        {% if not week.unplanned %}<p class="muted small">Nenhuma tarefa sem dia.</p>{% endif %}</section>
+      {% if week.later %}
+      <details class="board-more" data-key="adiante"><summary>Mais adiante <small>{{ week.later|length }}</small></summary>
+        <section data-group="adiante"><ul class="task-list">{% for p in week.later %}{{ card(p.task, 'later', p.plan) }}{% endfor %}</ul></section></details>
+      {% endif %}
+    </aside>
+  </div>
+</div>
+{{ sheet() }}
+{% endblock %}

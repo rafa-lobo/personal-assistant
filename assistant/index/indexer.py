@@ -45,8 +45,8 @@ INDEX_TABLES = (
 )
 
 # Type handlers index typed files (e.g. tasks). They receive the connection,
-# path and parsed frontmatter and return validation messages (empty = valid).
-TypeHandler = Callable[[sqlite3.Connection, str, dict], list[str]]
+# path, parsed frontmatter and text, and return validation messages (empty = valid).
+TypeHandler = Callable[[sqlite3.Connection, str, dict, str], list[str]]
 # Path handlers index files known by where they are (e.g. CSV ledgers). They receive
 # the connection, path and text, and ignore paths that aren't theirs.
 PathHandler = Callable[[sqlite3.Connection, str, str], list[str]]
@@ -233,7 +233,7 @@ class Indexer:
                 and not in_trash(path, self.runtime.config)  # trashed tasks are not tasks
                 and not any(k == "leitura" for k, _ in problems)
             ):
-                for msg in self.type_handlers[ftype](conn, path, fm):
+                for msg in self.type_handlers[ftype](conn, path, fm, text or ""):
                     problems.append(("validacao", msg))
             if text is not None and not in_trash(path, self.runtime.config):
                 for path_handler in self.path_handlers:

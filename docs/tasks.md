@@ -7,7 +7,7 @@ data, and what is still missing. Update it when the behavior changes.
 
 | Question | Field | Screen | Notifies |
 |---|---|---|---|
-| On which days will I work on it? | `planejamentos` | Hoje (badges on Prazos) | no |
+| On which days will I work on it? | `planejamentos` | Hoje, Amanhã, Semana (badges on Prazos) | no |
 | When is it due? | `prazo` | Prazos (badges on Hoje) | no |
 | When should I be told? | `quando`, `lembrar`, `cobrar_em` | Lembretes | yes |
 
@@ -29,8 +29,35 @@ prazo: 2027-01-08         # a day, no time
 planejamentos:            # absent = not planned
   - id: curso123-plano001
     dia: 2027-01-05
-    status: planejado     # planejado | concluido | cancelado | trabalhado (reserved)
+    status: planejado     # planejado | concluido | cancelado | trabalhado
+  - id: curso123-plano002
+    dia: 2027-01-04
+    status: trabalhado    # worked on that day, and the task went on
+    minutos: 90           # these three are optional
+    nota: Li os capítulos 1 a 3
+    checklist: 3/8        # how it was when the day ended
+# only while status is aguardando:
+aguardando_desde: 2027-01-05
+aguardando_por: resposta da escola   # optional: who or what
+cobrar_em: 2027-01-12     # a day, a duration from aguardando_desde ("3 dias") or não
 ```
+
+The body has the notes, then `## Checklist`, then `## Histórico`:
+
+```markdown
+Free notes.
+
+## Checklist
+- [x] Capítulo 1
+- [ ] Capítulo 2
+```
+
+- Only that section counts as subtasks. Checkboxes elsewhere are text, as before. Items have
+  no id: a change names the text that was seen (and its number, for repeated texts), so an
+  item edited elsewhere is found again or refused.
+- `minutos`, `nota` or `checklist` typed in another format are ignored and stay in the note.
+- `cobrar_em` absent still means the config's default, as in older notes. The app writes
+  `não` for no follow-up.
 
 - Categories, in the order lists use: `prioritario`, `importante`, `desejavel`,
   `rotina_casa`, `obrigacao_pagamento`, `geral`. Within a category, older first.
@@ -55,17 +82,65 @@ planejamentos:            # absent = not planned
 
 The first rule that fits decides, so a task shows once:
 
-1. Unreadable `prazo` or `planejamentos` on an active task: *Precisam de correção*.
-2. An active plan today, or a legacy execution scheduled for today: *Planejadas para hoje*.
-3. A past active plan on an open task, a legacy execution pending from a past day,
-   or a deadline due by today: *Para revisar*.
-4. An unreadable `categoria`: *Precisam de correção*.
-5. A task completed today: *Concluídas*.
+1. Unreadable `prazo` or `planejamentos`: *Precisam de correção*.
+2. `aguardando`, with its follow-up day or its deadline come: *Aguardando: verificar hoje*.
+3. An active plan or legacy execution today: *Planejadas para hoje*, even if also late.
+4. A past active plan or pending legacy execution: *Atrasados*.
+5. Worked today and not finished: *Trabalhadas hoje*, even if due by today.
+6. An open task due by today: *Atrasados*.
+7. An unreadable `categoria`: *Precisam de correção*.
+8. Finished today: *Concluídas*.
 
-When a task has both today's plan and an older open plan, its single row also shows
-the oldest pending day. Prazos displays all active planning dates and flags any
-after the deadline. Waiting tasks keep their follow-up flow. The home tab shows the
-same task section alongside habits and finance.
+`aguardando` are in *Outras > Aguardando* and Prazos, and Hoje links to them. One whose
+deadline has come stays in *verificar hoje* until it is resumed or the deadline changes.
+*Aguardando* is grouped by the day to ask again. There and on Hoje, a waiting task's bell opens
+both answers (*Já posso continuar*, *Ainda esperando*), and `aguardando_por` is plain text.
+The half moon (end the day) is only on Hoje. Check-in routines take part in neither screen.
+Prazos shows every active planning day and flags days after the deadline. The home tab uses
+the same section alongside habits and finance.
+
+## Amanhã
+
+Each task once: planned for tomorrow; due tomorrow but not planned for it; other reminders and
+follow-ups of that day. *Ainda abertas hoje* (closed at first) has today's and late tasks, each
+with a button that moves it to tomorrow. It is always the next day, also on a Friday.
+
+## Semana
+
+Today and the next 7 days, so the next Monday is always there (`tasks/week.py`). Only open
+tasks: what is waiting, finished or already worked today isn't planned here.
+
+- A task is in every day it is planned for. *Para planejar* has the others: *Atrasadas* (as in
+  Hoje), *Sem dia* (nearest deadline first) and *Mais adiante*. A recurring task without a day
+  shows only when its deadline or reminder is within these days.
+- *Próxima semana* marks the next Monday, or the first working day after it when that is a
+  holiday (`feriados_AAAA` or `pessoais_AAAA`) and it is in sight. It is only a place to drop
+  "some day next week": the plan is a normal one for that day. The day buttons mark it too.
+- A mouse drags. The calendar icon does the same by tap or keyboard: on a touch screen the
+  gesture would fight with scrolling.
+
+| Drag | Action |
+|---|---|
+| A day to another | Mover |
+| With Ctrl (Option on a Mac) | Também planejar |
+| *Sem dia* to a day | Planejar |
+| *Atrasadas* to a day | Replanejar |
+| *Mais adiante* to a day | Mover, the next planned day |
+| A day to *Para planejar* | Cancelar planejamento, that day only |
+
+On a computer there are two looks, and each device keeps its own (cookie `semana`):
+
+- *Duas colunas* (the default): the days as a list and *Para planejar* beside them. The strip of
+  days on top stays in sight: a click goes to a day, and a task can be dropped on it.
+- *Grade*: every day in sight. From Monday to Friday today is a tall column and Saturday and
+  Sunday share a block; on a weekend it is a grid of 2 by 4. No project or area on the cards.
+
+Narrower windows always have the two columns, and on a phone the days and *Para planejar* are
+two views. Titles wrap and are cut at 120 characters. Today has the blue border, the next week's
+day only a light background.
+
+Below 900 px the sections are Hoje, Amanhã, Semana and a menu with the others, which takes the
+name of the one on screen.
 
 ## Actions
 
@@ -76,6 +151,12 @@ same task section alongside habits and finance.
 | Mover | A free day keeps the plan's id. A planned day keeps its own plan and the moved one is removed |
 | Replanejar | The oldest late plan moves. With no plan and a deadline due, adds a plan |
 | Cancelar planejamento | That plan becomes `cancelado` |
+| Desfazer a mudança de dias | After any of the above, until those days change again: they are as before, also past ones, and the added ones are `cancelado` |
+| Encerrar por hoje | That day's plan is `trabalhado` and the task stays open. Without one, the oldest late plan is brought to the day worked; other late ones are cancelled. An unplanned day gets a plan. Chosen days are added, and those already planned stay |
+| Desfazer o encerramento | Same day only, before the task or those days change: plans are as before, and the days it added are `cancelado`. Time and note stay in the plan: they fill the form of the next *Encerrar* (which says the total of the day) or go with the day if the task is finished. *Mover* clears them |
+| Aguardar dependência | `aguardando`, active plans cancelled. *Trabalhei nela hoje* makes today's `trabalhado` |
+| Ainda esperando | A new `cobrar_em`. `aguardando_desde` stays |
+| Retomar | `aberta`, planned for the chosen day. The cancelled ones don't return |
 | Concluir | Today's plan becomes `concluido` if it exists. The other active plans are `cancelado` |
 | Cancelar tarefa | `cancelada` and its active plans cancelled. Closed plans stay. The reason is optional |
 | Desfazer a conclusão | Restores the previous status and the IDs and states of the plans closed by that completion |
@@ -86,7 +167,18 @@ same task section alongside habits and finance.
   (`tasks/history.py`). Free text is one line and comes last, so it can't forge facts.
 - Actions on screen carry the occurrence they were shown for and notifications the one
   they announced, so a repeated tap or an old notification can't act on the next one.
-- The title saves itself on leaving the field, Enter or closing the panel.
+- *Mover* means the day wasn't worked. *Encerrar por hoje* means it was. Neither touches the
+  deadline or the reminder, so a reminder set for today still comes.
+- Ending a late task asks which day was worked: today, or a day it was planned for.
+- Checking every subtask finishes nothing. Finishing a recurring task unchecks them for the
+  next occurrence, and undoing checks them back unless the list changed.
+- Checking, adding or renaming a subtask is not a line in the history. Removing one is, with
+  its text.
+- The title, and who or what a task waits for, save themselves on leaving the field, Enter or
+  closing the panel. Both are one line in the note, however they wrap on screen.
+- The notes save themselves after a pause in typing, on leaving the field and on closing. A
+  run of saves on one day is one line in the history. If the notes changed elsewhere since
+  they were opened, the save is refused and the text stays on screen.
 - A second click on the same spot within a moment is ignored, so that a double click
   can't act on the row that moved there. Selecting text or Esc never drops unsaved text.
 - *Amanhã* keeps the reminder's time. On a waiting task the reminder's date is the
@@ -103,7 +195,8 @@ deadlines for individual occurrences are outside this version.
 
 ## Migrating and rolling back
 
-Nothing in the vault is converted. Migration `014` adds index columns and `task_plans`.
+Nothing in the vault is converted. Migration `014` adds index columns and `task_plans`, and
+`015` the checklist's progress, `aguardando_por` and minutes.
 Each start re-indexes typed notes, because OneDrive only reports changed files.
 
 - **Vault schema:** copy the bundled `assistant/tasks/tarefa.schema.json` over
@@ -111,6 +204,12 @@ Each start re-indexes typed notes, because OneDrive only reports changed files.
 - **Roll back:** deploy the previous version on the same database and vault. It ignores
   and keeps the new fields, but doesn't close plans when finishing. Tasks without
   `quando` are in its *Próximas* only.
+- **Roll back to before worked days and checklists:** worked days, minutes and notes are
+  kept. The checklist shows inside the description. But that version reads `cobrar_em` only
+  as a duration: **a waiting task with a day or `não` leaves its lists, with no reminder, and
+  is listed in Atenção** until edited. Before rolling back, find them with
+  `grep -rlE "^cobrar_em: *['\"]?([0-9]{4}-|não)" <vault>` and write a duration instead, such
+  as `cobrar_em: 5 dias` (counted from `aguardando_desde`), or delete the line for the default.
 - **Roll forward again:** the start rebuilds the index. Plans left active on finished
   tasks are excluded from the active views.
 
@@ -119,6 +218,14 @@ Each start re-indexes typed notes, because OneDrive only reports changed files.
 `list_tasks` `today` and `overdue` follow Hoje. Before, they followed `quando`: that view
 is now `reminders`. `update_task` refuses `status` and `planejamentos` and names the tool
 to use. Finishing a recurring task twice in a day needs `occurrence`.
+
+`end_task_day`, `undo_task_day` and `update_work_log` are the day's work; `add_subtasks`,
+`update_subtask` and `remove_subtask` the checklist. `list_tasks` has `worked_today` and
+`follow_up`. `end_task_day` adds only the days it is given: `get_task` has
+`suggested_next_day`, for the AI to offer. Changed: `mark_waiting` cancels the plans and sets
+no follow-up unless asked, `still_waiting` keeps `waiting_since`, and planning a waiting task
+is refused. The follow-up notification offers *Retomar* (for today) and *Ainda esperando*
+(after the usual interval) instead of finishing the task.
 
 ## Acceptance check, with invented data
 
@@ -148,6 +255,19 @@ http://localhost:8000/tarefas and choose "Entrar (modo desenvolvimento)". Then, 
    active plan to yesterday, wait up to 35 seconds for the sync and reload the page:
    *Para revisar* or *Planejadas para hoje*, with *Replanejar*.
 8. *Lembretes* lists only tasks with `quando` or a follow-up.
+9. Create "Estudar a seção 3" for today, add 8 subtasks and check 3: the row shows 3/8. Write
+   in *Notas*, wait for "Salvo" and reopen it.
+10. Tap the half moon: tomorrow is chosen. Say 1h30 and end the day: it is in *Trabalhadas
+    hoje*, the task has it in *Dias trabalhados*, and the note has `trabalhado`. *Desfazer*
+    puts it back, and the half moon then opens with the same time and note.
+11. *Aguardar dependência*, follow up tomorrow: it leaves Hoje and is in *Outras >
+    Aguardando*. In the note change `cobrar_em` to today: after the sync it is in *verificar
+    hoje*, and its bell opens both answers.
+
+12. *Semana*, on a computer: drag a task to another day, another with Ctrl, one from *Sem dia*
+    and one back to *Para planejar*. Undo each. Switch to the grid and back, and drop a task
+    on the strip of days. On a phone use the calendar icon.
+13. *Amanhã*: add a task, and in *Ainda abertas hoje* pass one to tomorrow.
 
 Run `uv run pytest` and `uv run ruff check .` from the repository root. With a
 Chromium browser available, `uv run --with playwright pytest tests/test_task_browser.py`
@@ -157,16 +277,19 @@ Check on real devices, as automated tests can't:
 
 - **Push:** create a task with a reminder two minutes ahead. Tap *Feito* on the
   notification: only that occurrence finishes. An older notification only opens the task.
+  For a waiting task, set its `cobrar_em` in the note to today and `lembrar` to a few minutes
+  ahead: *Retomar* on the notification plans it for today.
 - **OneDrive:** after a deploy, Prazos shows deadlines without editing any file. Move a
   plan in the app and see it in Obsidian. Change its day there and see it after a sync.
 - **iOS Safari:** open and close the sheet with the back gesture, and type in quick add.
 
 ## Limitations
 
-- Not built yet: partial progress (`trabalhado`), checklists, a weekly screen, new
-  reminder features. Lembretes is a simple list.
+- Not built yet: timers, estimates, reordering subtasks, a plan for "any day" of a week, new reminder
+  features. A day recorded as worked by mistake can only be undone that day; later, edit the
+  note. Lembretes is a simple list.
 - Changing a title or project doesn't move or rename the file, so links keep working.
-- The first 7 days are buttons. Other days use the device's date picker, which follows
+- The first 8 days are buttons. Other days use the device's date picker, which follows
   the device's language.
 - Hoje's offline copy is from the last time it was opened. Actions need a connection.
 - Writes are serialized in one process, so the app must run as one replica.

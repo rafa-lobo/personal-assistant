@@ -18,7 +18,7 @@ from dateutil.rrule import rrulestr
 from jsonschema import Draft202012Validator
 
 from .durations import Duration, DurationError
-from .planning import DEFAULT_CATEGORY, PLANNED, PLANNING_FIELDS, Plan, read_planning
+from .planning import DEFAULT_CATEGORY, PLANNED, PLANNING_FIELDS, Plan, parse_day, read_planning
 
 DEFAULT_SCHEMA = json.loads((Path(__file__).parent / "tarefa.schema.json").read_text("utf-8"))
 OPEN, WAITING, DONE, CANCELLED = "aberta", "aguardando", "feita", "cancelada"
@@ -39,6 +39,7 @@ FIELD_ORDER = [
     "insistir",
     "insistir_max",
     "aguardando_desde",
+    "aguardando_por",
     "cobrar_em",
     "ultima_conclusao",
     "area",
@@ -49,9 +50,10 @@ FIELD_ORDER = [
     "criada_em",
     "criada_por",
 ]
-DATE_FIELDS = ("prazo", "quando", "aguardando_desde", "ultima_conclusao")
+DATE_FIELDS = ("prazo", "quando", "aguardando_desde", "cobrar_em", "ultima_conclusao")
 NAG_MAX = 1_000_000
 NO = ("não", "nao", False)
+NO_FOLLOW_UP = "não"  # in `cobrar_em`. Absent is different: the config's default
 _ID_ALPHABET = string.ascii_lowercase + string.digits
 _INTERVAL = re.compile(r"INTERVAL\s*=\s*([+-]?\d+)", re.IGNORECASE)
 _DATETIME = re.compile(r"^(\d{4}-\d{2}-\d{2})(?: (\d{1,2}):(\d{2}))?$")
@@ -59,6 +61,11 @@ _DATETIME = re.compile(r"^(\d{4}-\d{2}-\d{2})(?: (\d{1,2}):(\d{2}))?$")
 
 class TaskError(ValueError):
     """An expected failure, said in words for the person or AI that asked."""
+
+
+def one_line(text: object) -> str:
+    """Free text as one line: in a history it can neither add entries nor open a section."""
+    return " ".join(str(text or "").split())
 
 
 def preceding(key: str) -> list[str]:
@@ -119,6 +126,15 @@ def yaml_when(value: dt.date | dt.datetime | str | None):
     return value
 
 
+def parse_follow_up(value: Any) -> Duration | dt.date | None:
+    """`cobrar_em`: a day, a duration counted from `aguardando_desde`, or 'não' (None)."""
+    if value in NO:
+        return None
+    if isinstance(value, dt.date) or re.match(r"^\d{4}-", str(value)):
+        return parse_day(value, "campo 'cobrar_em'")
+    return Duration.parse(value)
+
+
 def as_date(value: dt.date | dt.datetime) -> dt.date:
     return value.date() if isinstance(value, dt.datetime) else value
 
@@ -151,7 +167,9 @@ class Task:
     nag_off: bool = False
     nag_max: int | None = None
     waiting_since: dt.date | dt.datetime | None = None
-    follow_up: Duration | None = None
+    waiting_for: str | None = None
+    follow_up: Duration | dt.date | None = None  # None: the config's default
+    follow_up_off: bool = False
     last_done: dt.date | dt.datetime | None = None
     area: str | None = None
     project: str | None = None
@@ -255,6 +273,7 @@ class TaskValidator:
             created_at=fm.get("criada_em"),
             created_by=fm.get("criada_por"),
             nag_max=fm.get("insistir_max"),
+            waiting_for=one_line(fm.get("aguardando_por")) or None,
             category=planning.category,
             deadline=planning.deadline,
             plans=planning.plans,
@@ -277,7 +296,8 @@ class TaskValidator:
         if fm.get("intervalo_apos_conclusao"):
             guard(lambda: setattr(task, "interval", Duration.parse(fm["intervalo_apos_conclusao"])))
         if fm.get("cobrar_em"):
-            guard(lambda: setattr(task, "follow_up", Duration.parse(fm["cobrar_em"])))
+            guard(lambda: setattr(task, "follow_up", parse_follow_up(fm["cobrar_em"])))
+            task.follow_up_off = fm["cobrar_em"] in NO
         nag = fm.get("insistir")
         if nag in NO:
             task.nag_off = True
