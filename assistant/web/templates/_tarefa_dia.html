@@ -1,0 +1,45 @@
+{# What the calendar icon opens: another day for one planned day, or a first one. #}
+{% from "_tasks.html" import category_mark, pill, progress_pill with context %}
+{% set url = '/t/' ~ t.id | urlencode %}
+{% set taken = active_plans | map(attribute='day') | list %}
+{% macro start(action) %}
+<form method="post" action="{{ url }}/acao" data-task data-key="{{ action }}" data-close>
+  <input type="hidden" name="action" value="{{ action }}">
+  <input type="hidden" name="volta" value="{{ back }}">
+  {% if moving %}<input type="hidden" name="plano" value="{{ moving.id or moving.day }}">{% endif %}
+  <button type="submit" disabled hidden aria-hidden="true"></button>
+{% endmacro %}
+{% macro picker(skip=(), off=()) %}
+  <div class="pick-days">
+    {% for value, label, spoken in days %}{% if value not in skip %}
+    <button class="option{% if value == next_week %} next-week{% endif %}" name="dia" value="{{ value }}" aria-label="{{ label }}, {{ spoken }}{% if value == next_week %}, próxima semana{% endif %}" {% if value in off %}disabled title="Já planejado"{% endif %}>{{ label }}{% if value == next_week %}<small>próxima semana</small>{% endif %}</button>
+    {% endif %}{% endfor %}
+  </div>
+  <div class="other-date">
+    <input type="date" name="outro_dia" min="{{ tasks_today.isoformat() }}" aria-label="Outra data">
+    <button class="btn" name="dia" value="outro">Usar data</button>
+  </div>
+{% endmacro %}
+<article class="task-panel" data-panel="{{ t.id }}" data-source="{{ url }}/{% if moving and plan_action == 'move' %}dia/{{ (moving.id or moving.day) | urlencode }}{% else %}dias{% endif %}/painel" data-today="{{ tasks_today.isoformat() }}" data-tz="{{ tz_name }}">
+  <header class="end-day-title">
+    {{ category_mark(t.category) }}
+    <div>
+      <h3>{{ t.title }}</h3>
+      <p class="task-labels">{% for badge in plans_badges(t, tasks_today) %}{{ pill(badge) }}{% endfor %}{{ progress_pill(t) }}{% set due = deadline_badge(t, tasks_today) %}{% if due %}{{ pill(due) }}{% endif %}</p>
+    </div>
+  </header>
+  <section class="answer">
+    <h3>{{ {'plan': 'Planejar para', 'replan': 'Replanejar para', 'move': 'Mover para'}[plan_action] }}</h3>
+    {% if moving and plan_action == 'move' %}<p class="muted small">Sai de {{ plan_day_name(moving.date, tasks_today) | lower }} ({{ short_date(moving.date) }}).</p>{% else %}<p></p>{% endif %}
+    {{ start(plan_action) }}{{ picker(skip=[moving.day] if moving and plan_action == 'move' else []) }}</form>
+  </section>
+  {% if plan_action == 'move' %}
+  <section class="answer">
+    <h3>Também planejar em</h3><p></p>
+    {{ start('plan') }}{{ picker(off=taken) }}</form>
+  </section>
+  <section class="answer">
+    {{ start('cancel_plan') }}<button class="btn" name="motivo" value="">Tirar deste dia</button></form>
+  </section>
+  {% endif %}
+</article>

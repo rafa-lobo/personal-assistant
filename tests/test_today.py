@@ -56,7 +56,7 @@ def test_hoje_uses_sprite_icons_instead_of_emoji(logged_client, svc):
     html = logged_client.get("/?salvo=matinal").text
     for emoji in ("⚠", "✨", "⏳", "🔁", "✓"):
         assert emoji not in html
-    for name in ("triangle-alert", "check", "clock", "repeat", "plus"):
+    for name in ("triangle-alert", "check", "hourglass", "repeat", "plus"):
         assert f'#{name}"' in html
     token = svc.tasks.details(one_off)["token"]
     done = logged_client.post(
@@ -69,12 +69,10 @@ def test_hoje_uses_sprite_icons_instead_of_emoji(logged_client, svc):
     assert "Concluídas" in html and '#check"' in html and "✓" not in html
 
 
-@pytest.mark.parametrize("url", ["/", "/tarefas"])
-def test_the_new_task_button_does_not_float(logged_client, url):
+@pytest.mark.parametrize("url", ["/", "/tarefas", "/tarefas/amanha", "/tarefas/semana"])
+def test_adding_a_task_is_one_blue_button_by_the_field(logged_client, url):
     html = logged_client.get(url).text
-    assert 'class="fab"' not in html
-    link = re.search(r'<a [^>]*href="/tarefas/nova"[^>]*>', html).group(0)
-    assert "add-btn" in link and 'aria-label="Nova tarefa"' in link
+    assert html.count("primary quick-add-go") == 1 and "Nova tarefa" not in html
 
 
 def test_hoje_itself_has_no_amount_or_description(logged_client, svc):

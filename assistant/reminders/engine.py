@@ -111,11 +111,12 @@ class ReminderEngine:
             )
         elif task.status == WAITING:
             days = (today - as_date(task.waiting_since)).days
+            who = f" {task.waiting_for}" if task.waiting_for else ""
             data.update(
-                body=f"Aguardando há {days} {'dia' if days == 1 else 'dias'}",
+                body=f"Aguardando{who} há {days} {'dia' if days == 1 else 'dias'}",
                 url=f"/t/{task.id}",
                 actions=[
-                    {"action": "resolved", "title": "Resolvido"},
+                    {"action": "resume", "title": "Retomar"},
                     {"action": "still_waiting", "title": "Ainda esperando"},
                 ],
             )

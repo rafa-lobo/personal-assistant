@@ -104,8 +104,12 @@ def today_context(tasks) -> dict[str, Any]:
         "undoable": {
             t["path"] for t in shown.done if t["status"] == "feita" or tasks.can_undo(t["path"])
         },
+        "undoable_days": {t["path"]: tasks.undoable_day(t["path"]) for t in shown.worked},
         "waiting_count": sum(1 for t in active if t["status"] == "aguardando"),
         "reminder_count": task_board.reminder_board(active, today).until_today,
+        "tomorrow_count": sum(
+            1 for t in active if task_board.planned_on(t, today + dt.timedelta(days=1))
+        ),
         "tasks_today": today,
         "tz_name": str(tasks.runtime.tz),
     }

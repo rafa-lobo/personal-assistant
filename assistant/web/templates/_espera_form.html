@@ -1,0 +1,30 @@
+{# The two answers about a waiting task: the same in its own sheet and in the details. #}
+{% macro _start(t, action, back, close) %}
+<form method="post" action="/t/{{ t.id | urlencode }}/acao" data-task data-key="{{ action }}"{% if close %} data-close{% endif %}>
+  <input type="hidden" name="action" value="{{ action }}">
+  <input type="hidden" name="volta" value="{{ back }}">
+  <button type="submit" disabled hidden aria-hidden="true"></button>
+{% endmacro %}
+
+{% macro _days(choices, first, none_value, none_label, date_label, next_week=none) %}
+  <div class="pick-days">
+    {% for value, label, spoken in choices %}<button class="option{% if value == next_week %} next-week{% endif %}" name="dia" value="{{ value }}" aria-label="{{ label }}, {{ spoken }}">{{ label }}{% if value == next_week %}<small>próxima semana</small>{% endif %}</button>{% endfor %}
+    <button class="option" name="dia" value="{{ none_value }}">{{ none_label }}</button>
+  </div>
+  <div class="other-date">
+    <input type="date" name="outro_dia" min="{{ first }}" aria-label="{{ date_label }}">
+    <button class="btn" name="dia" value="outro">Usar data</button>
+  </div>
+{% endmacro %}
+
+{% macro resume_form(t, days, back, close=false) %}
+{{ _start(t, 'resume', back, close) }}
+  {{ _days(days, days[0][0], '', 'Sem planejar', 'Outra data para continuar', next_week) }}
+</form>
+{% endmacro %}
+
+{% macro still_waiting_form(t, days, back, close=false) %}
+{{ _start(t, 'still_waiting', back, close) }}
+  {{ _days(days[1:], days[1][0], 'não', 'Sem cobrança', 'Outra data para cobrar') }}
+</form>
+{% endmacro %}

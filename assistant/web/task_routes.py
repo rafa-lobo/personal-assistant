@@ -7,7 +7,7 @@ from dataclasses import replace
 from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Form, Request
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -22,10 +22,14 @@ from starlette.concurrency import run_in_threadpool
 from ..auth.microsoft import safe_next
 from ..storage.base import StorageError, VersionConflict
 from ..tasks import board
+from ..tasks.history import minutes_text
 from ..tasks.planning import CATEGORIES, parse_day
-from ..tasks.service import TaskError, TaskService
+from ..tasks.service import TaskError, TaskService, text_fingerprint
 from ..tasks.transitions import row_token
+from ..tasks.week import next_week_day
+from ..vault.frontmatter import normalize_newlines
 from .assets import STATIC, static_version
+from .formatting import short_date
 from .routes import NO_STORE, api_user, page_user, render, templates, today_context
 from .task_form import (
     INTERVAL_UNITS,
@@ -43,14 +47,21 @@ from .task_form import (
 from .task_view import (
     capital,
     day_choices,
+    day_kind,
     deadline_badge,
     deadline_heading,
     plan_day_name,
     plans_badges,
+    progress_badge,
     readable_history,
     reminder_label,
+    waiting_badge,
+    waiting_heading,
+    week_day_name,
     where_color,
     where_label,
+    work_day_choices,
+    worked_badge,
 )
 
 router = APIRouter()
@@ -59,23 +70,35 @@ OTHER_VIEWS = {
     "recorrentes": ("Recorrentes", "recurring"),
     "feitas": ("Feitas", "done"),
 }
+WEEK_COOKIE = "semana"
+WEEK_LAYOUTS = ("colunas", "grade")  # the first is the default
 NOTIFICATION_MESSAGES = {
     "done": "Concluída",
     "resolved": "Resolvida",
     "snooze1h": "Adiada 1 hora",
-    "still_waiting": "Contagem reiniciada",
+    "still_waiting": "Ainda esperando",
+    "resume": "Retomada para hoje",
 }
 MESSAGES = {
     "complete": "Concluída",
-    "undo": "Conclusão desfeita: planejada para hoje",
+    "undo": "Conclusão desfeita",
     "plan": "Dia planejado",
     "move": "Planejamento movido",
     "replan": "Replanejada",
     "cancel_plan": "Planejamento cancelado",
+    "undo_plan": "Mudança desfeita",
     "cancel": "Tarefa cancelada",
     "resume": "Tarefa retomada",
     "waiting": "Marcada como aguardando",
-    "still_waiting": "Contagem reiniciada",
+    "still_waiting": "Ainda esperando: nova cobrança marcada",
+    "end_day": "Encerrada por hoje",
+    "undo_day": "Encerramento desfeito",
+    "work_log": "Registro salvo",
+    "add_item": "Subtarefa adicionada",
+    "check_item": "Checklist salva",
+    "edit_item": "Subtarefa salva",
+    "remove_item": "Subtarefa excluída",
+    "waiting_for": "Espera salva",
     "snooze1h": "Lembrete adiado 1 hora",
     "tomorrow": "Lembrete adiado para amanhã",
     "snooze_to": "Lembrete adiado",
@@ -83,7 +106,7 @@ MESSAGES = {
     "prazo": "Prazo salvo",
     "titulo": "Título salvo",
     "onde": "Projeto ou área salvo",
-    "descricao": "Descrição salva",
+    "descricao": "Notas salvas",
     "lembrete": "Lembrete salvo",
     "repeticao": "Repetição salva",
     "insistencia": "Insistência salva",
@@ -106,6 +129,13 @@ templates.env.globals.update(
     deadline_badge=deadline_badge,
     deadline_heading=deadline_heading,
     plans_badges=plans_badges,
+    progress_badge=progress_badge,
+    waiting_badge=waiting_badge,
+    waiting_heading=waiting_heading,
+    week_day_name=week_day_name,
+    day_kind=day_kind,
+    worked_badge=worked_badge,
+    minutes_text=minutes_text,
     plan_day_name=plan_day_name,
     reminder_label=reminder_label,
     readable_history=readable_history,
@@ -116,6 +146,11 @@ templates.env.globals.update(
     where_of=lambda request, task: where_label(task, request.app.state.services.runtime.config),
     where_color_of=lambda request, task: where_color(task, request.app.state.db),
 )
+
+
+def week_layout(request: Request) -> str:
+    kept = request.cookies.get(WEEK_COOKIE, "")
+    return kept if kept in WEEK_LAYOUTS else WEEK_LAYOUTS[0]
 
 
 def _svc(request: Request):
@@ -192,6 +227,56 @@ def tasks_page(request: Request, f: str | None = None):
     return _page(request, "tarefas.html", tab="hoje", **today_context(_svc(request)))
 
 
+@router.get("/tarefas/amanha", response_class=HTMLResponse)
+def tomorrow_page(request: Request):
+    page_user(request)
+    svc = _svc(request)
+    shown = svc.tomorrow_board()
+    return _page(
+        request,
+        "tarefas_amanha.html",
+        tab="amanha",
+        board=shown,
+        holiday=svc.runtime.holidays.dates.get(shown.day),
+        tasks_today=_today(request),
+        tz_name=str(svc.runtime.tz),
+    )
+
+
+@router.get("/tarefas/semana", response_class=HTMLResponse)
+def week_page(request: Request, f: str | None = None):
+    page_user(request)
+    svc = _svc(request)
+    today = _today(request)
+    return _page(
+        request,
+        "tarefas_semana.html",
+        tab="semana",
+        week=svc.week_board(),
+        layout=week_layout(request),
+        view="planejar" if f == "planejar" else "dias",  # a phone shows one at a time
+        tasks_today=today,
+        tz_name=str(svc.runtime.tz),
+    )
+
+
+@router.post("/tarefas/semana/vista")
+def set_week_layout(request: Request, vista: str = Form("")):
+    """Each device keeps its own. Where there is no room for a grid it is always columns."""
+    page_user(request)
+    response = RedirectResponse("/tarefas/semana", status_code=303)
+    if vista in WEEK_LAYOUTS:
+        response.set_cookie(
+            WEEK_COOKIE,
+            vista,
+            max_age=365 * 24 * 3600,
+            httponly=True,
+            samesite="lax",
+            secure=request.app.state.settings.base_url.startswith("https://"),
+        )
+    return response
+
+
 @router.get("/tarefas/prazos", response_class=HTMLResponse)
 def deadlines_page(request: Request):
     page_user(request)
@@ -227,13 +312,15 @@ def other_tasks_page(request: Request, f: str = "aguardando"):
     if f not in OTHER_VIEWS:
         f = "aguardando"
     svc = _svc(request)
+    waiting = f == "aguardando"
     return _page(
         request,
         "tarefas_outras.html",
         tab="outras",
         views=OTHER_VIEWS,
         current=f,
-        found=svc.list(OTHER_VIEWS[f][1]),
+        groups=svc.waiting_board() if waiting else [],
+        found=[] if waiting else svc.list(OTHER_VIEWS[f][1]),
         tasks_today=_today(request),
         tz_name=str(svc.runtime.tz),
     )
@@ -247,6 +334,12 @@ def new_task_page(request: Request, dia: str | None = None):
     if dia is not None:
         query["dia"] = dia
     return RedirectResponse(f"/tarefas?{urlencode(query)}", status_code=303)
+
+
+def _near(day: str, today: dt.date) -> str:
+    """'hoje', 'amanhã' or 'sex 08/01'."""
+    date = dt.date.fromisoformat(day)
+    return {0: "hoje", 1: "amanhã"}.get((date - today).days) or short_date(date)
 
 
 def _back(request: Request, form, fallback: str, **said: str) -> RedirectResponse:
@@ -268,10 +361,14 @@ def _refused(request: Request, form, fallback: str, exc: Exception):
 
 @router.post("/tarefas/nova")
 async def quick_add(request: Request):
-    """A title is enough: category Geral, planned for today, no reminder."""
+    """A title is enough: category Geral, no reminder, planned for today. `dia` is another
+    day, or 'sem' for none."""
     page_user(request)
     form = await request.form()
     svc = _svc(request)
+
+    today = svc.now().date()
+    wanted = str(form.get("dia") or today.isoformat())
 
     def create():
         title = str(form.get("titulo") or "")
@@ -290,14 +387,14 @@ async def quick_add(request: Request):
             )
             return result, "Tarefa recorrente criada"
         raw_day = str(form.get("dia") or "")
-        if form.get("sem_dia"):
+        if form.get("sem_dia") or wanted == "sem":
             planned, message = [], "Tarefa criada sem dia"
         elif raw_day:
             try:
                 day = parse_day(raw_day, "dia do planejamento")
             except ValueError as exc:
                 raise TaskError(str(exc)) from None
-            planned, message = [day], f"Tarefa criada para {day:%d/%m/%Y}"
+            planned, message = [day], f"Tarefa criada para {_near(day.isoformat(), today)}"
         else:
             planned, message = None, "Tarefa criada para hoje"
         return svc.create(title, actor="app", planned_days=planned), message
@@ -336,6 +433,15 @@ def _panel_context(request: Request, task_id: str) -> dict[str, Any]:
         "places": places,
         "where": where_label(found["task"], cfg),
         "days": day_choices(today),
+        "next_week": next_week_day(today, svc.runtime.holidays).isoformat(),
+        "ending": work_day_choices(found["task"], today),
+        "worked_days": [
+            {**day, "date": dt.date.fromisoformat(day["day"])}
+            for day in reversed(found["worked_days"])
+        ],
+        "worked_today": board.worked_on(found["task"], today),
+        "referer": request.headers.get("referer") or "",
+        "notes_seen": text_fingerprint(found["description"]),
         "active_plans": [
             {**plan, "date": dt.date.fromisoformat(plan["day"])}
             for plan in board.planned(found["task"])
@@ -372,6 +478,86 @@ def task_panel(request: Request, task_id: str):
     except WRITE_ERRORS as exc:
         return HTMLResponse(escape(capital(failure(exc))), status_code=404, headers=NO_STORE)
     return templates.TemplateResponse(request, "_tarefa_painel.html", ctx, headers=NO_STORE)
+
+
+def _short_form(
+    request: Request,
+    task_id: str,
+    template: str,
+    status: str,
+    refusal: str,
+    alone: bool,
+    plan: str | None = None,
+):
+    """What an icon of a row opens: one form, in the sheet or, without script, on its own page."""
+    page_user(request)
+    try:
+        ctx = _panel_context(request, task_id)
+        if ctx["t"]["status"] != status or ctx["t"]["form"]:
+            raise TaskError(refusal)
+        ctx.update(_moving(ctx, plan))
+    except WRITE_ERRORS as exc:
+        if alone:
+            return render(request, "erro.html", status_code=404, message=failure(exc))
+        return HTMLResponse(escape(capital(failure(exc))), status_code=404, headers=NO_STORE)
+    if alone:
+        return _page(request, "tarefa.html", part=template, **ctx)
+    return templates.TemplateResponse(request, template, ctx, headers=NO_STORE)
+
+
+def _moving(ctx: dict[str, Any], ref: str | None) -> dict[str, Any]:
+    """What the calendar icon is about: one planned day, the late ones, or none yet."""
+    plans = ctx["active_plans"]
+    plan = next((p for p in plans if ref and ref in (p["id"], p["day"])), None)
+    if ref and plan is None:
+        raise TaskError("esse planejamento mudou; atualize e tente de novo")
+    action = "move"
+    if plan is None and ctx["can_replan"]:
+        action = "replan"
+    elif plan is None:
+        plan = plans[0] if plans else None
+        action = "move" if plan else "plan"
+    path = urlsplit(ctx["referer"]).path
+    back = path if path in ("/tarefas", "/tarefas/amanha", "/tarefas/semana") else "/tarefas/semana"
+    return {"moving": plan, "plan_action": action, "back": back}
+
+
+PLAN_DAY = ("_tarefa_dia.html", "aberta", "só uma tarefa aberta pode ser planejada")
+END_DAY = ("_tarefa_encerrar.html", "aberta", "só uma tarefa aberta pode ser encerrada por hoje")
+FOLLOW_UP = ("_tarefa_verificar.html", "aguardando", "a tarefa não está aguardando")
+
+
+@router.get("/t/{task_id}/encerrar", response_class=HTMLResponse)
+def end_day_page(request: Request, task_id: str):
+    return _short_form(request, task_id, *END_DAY, alone=True)
+
+
+@router.get("/t/{task_id}/encerrar/painel", response_class=HTMLResponse)
+def end_day_panel(request: Request, task_id: str):
+    return _short_form(request, task_id, *END_DAY, alone=False)
+
+
+@router.get("/t/{task_id}/dias", response_class=HTMLResponse)
+@router.get("/t/{task_id}/dia/{plan}", response_class=HTMLResponse)
+def plan_day_page(request: Request, task_id: str, plan: str | None = None):
+    """Where the calendar icon leads. `plan` is the day it was shown in."""
+    return _short_form(request, task_id, *PLAN_DAY, alone=True, plan=plan)
+
+
+@router.get("/t/{task_id}/dias/painel", response_class=HTMLResponse)
+@router.get("/t/{task_id}/dia/{plan}/painel", response_class=HTMLResponse)
+def plan_day_panel(request: Request, task_id: str, plan: str | None = None):
+    return _short_form(request, task_id, *PLAN_DAY, alone=False, plan=plan)
+
+
+@router.get("/t/{task_id}/verificar", response_class=HTMLResponse)
+def follow_up_page(request: Request, task_id: str):
+    return _short_form(request, task_id, *FOLLOW_UP, alone=True)
+
+
+@router.get("/t/{task_id}/verificar/painel", response_class=HTMLResponse)
+def follow_up_panel(request: Request, task_id: str):
+    return _short_form(request, task_id, *FOLLOW_UP, alone=False)
 
 
 @router.get("/t/{task_id}/editar")
@@ -423,13 +609,14 @@ def _edit_section(svc: TaskService, task_id: str, action: str, form):
             if len(first) >= 10 and first[8:10].isdigit():
                 now.dia_mes = str(int(first[8:10]))
     fields, new_description = now.changes(fm, description)
-    return svc.update(task_id, fields, new_description, actor="app")
+    seen = text("visto") or None
+    return svc.update(task_id, fields, new_description, actor="app", seen_description=seen)
 
 
 def _move_follow_up(svc: TaskService, task_id: str, found: dict, day: str, hour: str):
     """The reminder of a waiting task is when to follow up."""
     if not day:
-        raise TaskError("informe o dia da cobrança; para não cobrar mais, retome a tarefa")
+        return svc.mark_waiting(task_id, follow_up_on="não", actor="app")
     had_hour = clock_text(found["fields"].get("lembrar"))
     if day != (found["task"]["due_at"] or "")[:10]:
         result = svc.snooze(task_id, f"{day} {hour}".strip(), actor="app")
@@ -437,6 +624,55 @@ def _move_follow_up(svc: TaskService, task_id: str, found: dict, day: str, hour:
             return result
     fields = {"lembrar": hour or None} if hour != had_hour else {}
     return svc.update(task_id, fields, actor="app")
+
+
+def _minutes(hours: str, minutes: str) -> int | None:
+    """From two optional fields. None: nothing was typed."""
+    if not hours and not minutes:
+        return None
+    if not all(part.isdecimal() and len(part) < 6 for part in (hours or "0", minutes or "0")):
+        raise TaskError("informe o tempo em horas e minutos, com números inteiros")
+    return int(hours or 0) * 60 + int(minutes or 0)
+
+
+def _end_day(svc: TaskService, task_id: str, form, value):
+    worked = value("trabalhou")
+    days = [] if value("sem_dias") else [str(day) for day in form.getlist("dias") if day]
+    if value("outro_dia") and not value("sem_dias"):
+        days.append(value("outro_dia"))
+    # Empty fields are an answer: what an undo had kept was shown in them, and was cleared.
+    timed = "horas" in form or "minutos" in form
+    # "Hoje" is only a day to go on when the day worked was another: otherwise it is hidden.
+    days = [day for day in days if day != (worked or svc.now().date().isoformat())]
+    return svc.end_day(
+        task_id,
+        days,
+        minutes=(_minutes(value("horas"), value("minutos")) or 0) if timed else None,
+        note=value("nota") if "nota" in form else None,
+        worked_on=worked or None,
+        plan=value("plano") or None,
+        actor="app",
+    )
+
+
+def _act_on_checklist(svc: TaskService, task_id: str, action: str, value):
+    def number(name: str) -> int | None:
+        return int(value(name)) if value(name).isdecimal() else None
+
+    if action == "add_item":
+        return svc.add_subtasks(
+            task_id,
+            [value("texto")],
+            position=number("posicao"),
+            done=value("feito") == "1",
+            actor="app",
+        )
+    seen = {"number": number("numero"), "actor": "app"}
+    if action == "remove_item":
+        return svc.remove_subtask(task_id, value("texto"), **seen)
+    if action == "check_item":
+        return svc.update_subtask(task_id, value("texto"), done=value("feito") == "1", **seen)
+    return svc.update_subtask(task_id, value("texto"), text=value("novo"), **seen)
 
 
 def _act(svc: TaskService, task_id: str, action: str, form):
@@ -468,10 +704,32 @@ def _act(svc: TaskService, task_id: str, action: str, form):
         return svc.cancel_plan(task_id, value("plano"), value("motivo"), **known)
     if action == "cancel":
         return svc.cancel(task_id, value("motivo"), **known)
+    if action == "undo_plan":
+        return svc.undo_planning(task_id, value("desfazer"), **known)
+    if action == "end_day":
+        return _end_day(svc, task_id, form, value)
+    if action == "undo_day":
+        return svc.undo_day(task_id, value("plano") or None, **known)
+    if action == "work_log":
+        spent = _minutes(value("horas"), value("minutos")) or 0
+        return svc.update_work(task_id, value("plano"), spent, value("nota"), **known)
+    if action in ("add_item", "check_item", "edit_item", "remove_item"):
+        return _act_on_checklist(svc, task_id, action, value)
     if action == "waiting":
-        follow_up = value("follow_up") or None
-        return svc.mark_waiting(task_id, follow_up, value("note") or None, **known)
-    if action in ("resume", "still_waiting", "snooze1h", "tomorrow"):
+        return svc.mark_waiting(
+            task_id,
+            waiting_for=value("por"),
+            follow_up_on=day or None,
+            worked_today=value("trabalhei") == "1",
+            **known,
+        )
+    if action == "waiting_for":
+        return svc.mark_waiting(task_id, waiting_for=value("por"), **known)
+    if action == "resume":
+        return svc.resume(task_id, days=[day] if day else [], **known)
+    if action == "still_waiting":
+        return svc.still_waiting(task_id, day or None, **known)
+    if action in ("snooze1h", "tomorrow"):
         return svc.apply_action(task_id, action, **known)
     if action == "snooze_to":
         when = f"{value('until_date')} {value('until_time')}".strip()
@@ -498,16 +756,42 @@ async def task_action(request: Request, task_id: str):
         out: dict[str, Any] = {"ok": True, "message": MESSAGES.get(action, "Salvo")}
         if result.message == "sem alterações":
             out["message"] = "Esse dia já estava planejado" if action == "plan" else "Nada mudou"
+        elif action in ("plan", "move", "replan", "cancel_plan"):
+            day = str(form.get("dia") or "")
+            day = str(form.get("outro_dia") or "") if day == "outro" else day
+            if action != "cancel_plan":
+                verb = "Planejada" if action == "plan" else "Movida"
+                out["message"] = f"{verb} para {_near(day, svc.now().date())}"
+            if result.undo:
+                out["undo"] = {"url": here, "action": "undo_plan", "desfazer": result.undo}
+        elif action == "undo":
+            if svc.resolve(task_id)["status"] == "aguardando":
+                out["message"] = "Conclusão desfeita: voltou a aguardar"
+        elif action == "end_day" and (plan := svc.undoable_day(task_id)):
+            out["undo"] = {"url": here, "action": "undo_day", "plano": plan}
+        elif action == "remove_item":
+            out["undo"] = {
+                "url": here,
+                "action": "add_item",
+                "texto": str(form.get("texto") or ""),
+                "posicao": str(form.get("numero") or ""),
+                "feito": str(form.get("feito") or ""),
+            }
         elif action == "complete" and svc.can_undo(task_id):
             row = svc.rows("t.path = ?", (result.path,))
             if row:
                 out["undo"] = {
-                    "url": f"/t/{quote(task_id, safe='')}/acao",
+                    "url": here,
+                    "action": "undo",
                     "ocorrencia": row_token(row[0]),
                     "versao": result.version,
                 }
+        if action == "descricao":  # what the next save is typed over
+            notes = normalize_newlines(str(form.get("descricao") or "")).strip()
+            out["visto"] = text_fingerprint(notes)
         return out
 
+    here = f"/t/{quote(task_id, safe='')}/acao"
     fallback = f"/t/{quote(task_id, safe='')}"
     try:
         out = await run_in_threadpool(work)  # storage may be remote: never on the event loop

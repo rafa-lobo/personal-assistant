@@ -35,7 +35,7 @@
       "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
     },
     "planejamentos": {
-      "$comment": "Days to work on the task. The app also checks what a schema can't: unique ids, days that exist, one 'planejado' per day. An id is added when missing. 'trabalhado' is reserved for partial progress.",
+      "$comment": "Days to work on the task. The app also checks what a schema can't: unique ids, days that exist, one 'planejado' per day. An id is added when missing. 'trabalhado': worked on that day and the task went on. A worked day may have 'minutos' (a whole number), 'nota' and 'checklist' ('3/8'); written in another way they are ignored.",
       "type": ["array", "null"],
       "items": {
         "type": "object",
@@ -60,7 +60,11 @@
       "type": ["string", "null"],
       "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{1,2}:\\d{2})?$"
     },
-    "cobrar_em": { "type": ["string", "null"] },
+    "aguardando_por": { "type": ["string", "null"] },
+    "cobrar_em": {
+      "$comment": "When to follow up: a day (AAAA-MM-DD), a duration counted from aguardando_desde ('3 dias') or 'não'. Absent: the default duration of the config.",
+      "type": ["string", "null"]
+    },
     "ultima_conclusao": {
       "type": ["string", "null"],
       "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{1,2}:\\d{2})?$"

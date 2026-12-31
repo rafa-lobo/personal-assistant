@@ -31,8 +31,11 @@ CATEGORIES = {
 }
 
 PLANNED, PLAN_DONE, PLAN_CANCELLED = "planejado", "concluido", "cancelado"
-WORKED = "trabalhado"  # reserved for partial progress: read and kept, never written yet
+WORKED = "trabalhado"  # worked on that day, and the task went on
 PLAN_STATUSES = (PLANNED, PLAN_DONE, PLAN_CANCELLED, WORKED)
+# What a worked day may say about itself.
+MINUTES, WORK_NOTE, PROGRESS = "minutos", "nota", "checklist"
+MAX_MINUTES = 24 * 60
 
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _PLAN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}")
@@ -43,6 +46,9 @@ class Plan:
     id: str
     day: dt.date
     status: str
+    minutes: int | None = None
+    note: str | None = None
+    progress: str | None = None  # '3/8', the checklist when that day ended
 
 
 @dataclass
@@ -128,5 +134,14 @@ def _read_plans(value: Any) -> tuple[tuple[Plan, ...], list[str]]:
         if found:
             errors.extend(found)
         else:
-            plans.append(Plan(plan_id, day, status))
+            plans.append(Plan(plan_id, day, status, *_work_of(item)))
     return tuple(plans), errors
+
+
+def _work_of(item: dict[str, Any]) -> tuple[int | None, str | None, str | None]:
+    """A detail typed in another format is left out: it must not cost the planned days."""
+    minutes = item.get(MINUTES)
+    if type(minutes) is not int or not 0 < minutes <= MAX_MINUTES:
+        minutes = None
+    note, progress = (str(item.get(key) or "").strip() or None for key in (WORK_NOTE, PROGRESS))
+    return minutes, note, progress

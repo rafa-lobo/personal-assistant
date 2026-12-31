@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% from "_tasks.html" import assets, add_task, flashes, sections, sheet, task_row with context %}
+{% from "_tasks.html" import assets, flashes, sections, sheet, task_row, follow_up_link with context %}
 {% block title %}Outras tarefas · Assistente{% endblock %}
 {% block head %}{{ assets() }}{% endblock %}
 {% block content %}
 <div class="tasks-page">
-  <header class="head head-row"><h1>Tarefas<span class="wide-only head-section"> · Outras</span></h1>{{ add_task() }}</header>
+  <header class="head head-row"><h1>Tarefas<span class="wide-only head-section"> · Outras</span></h1></header>
   {{ sections('outras') }}
   {{ flashes(msg, error) }}
   <nav class="chips" aria-label="Filtros">
@@ -28,7 +28,18 @@
   </details>
   {% endif %}
   <div id="task-board" data-today="{{ tasks_today.isoformat() }}" data-tz="{{ tz_name }}">
-    {% if found %}
+    {% if groups %}
+    {% for day, items in groups %}
+    <section data-group="{{ day.isoformat() if day else 'sem-cobranca' }}">
+      <h3 class="task-group">{{ waiting_heading(day, tasks_today) }} <small>{{ items|length }}</small></h3>
+      <ul class="task-list">
+        {% for t in items %}
+        {% call task_row(t, tasks_today, 'aguardando') %}{% if t.id %}{{ follow_up_link(t) }}{% endif %}{% endcall %}
+        {% endfor %}
+      </ul>
+    </section>
+    {% endfor %}
+    {% elif found %}
     <ul class="task-list">
       {% for t in found %}{{ task_row(t, tasks_today, 'outras', can_undo=(t.status == 'feita')) }}{% endfor %}
     </ul>

@@ -107,8 +107,8 @@ def test_waiting_task_follow_up_on_fifth_day(services, engine):
     only_tasks(services, {"m4rc3nar"})  # aguardando since 2026-12-08, cobrar_em 5 dias, 09:30
     assert eng.run(at(dt.date(2026, 12, 13), 9, 29)) == []
     sent = eng.run(at(dt.date(2026, 12, 13), 9, 30))
-    assert sent[0]["body"] == "Aguardando há 5 dias"
-    assert [a["action"] for a in sent[0]["actions"]] == ["resolved", "still_waiting"]
+    assert sent[0]["body"] == "Aguardando resposta da marcenaria há 5 dias"
+    assert [a["action"] for a in sent[0]["actions"]] == ["resume", "still_waiting"]
 
 
 def test_completing_or_snoozing_resolves_occurrence(services, engine):
