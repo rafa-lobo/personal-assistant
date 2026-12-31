@@ -16,8 +16,8 @@ from .fake_graph import FakeDrive
 from .test_onedrive import upload_example
 
 BASE = "https://app.exemplo"
-OWNER = "dono@exemplo.com"
-OTHER = "outra@exemplo.com"
+OWNER = "owner@example.com"
+OTHER = "other@example.com"
 
 
 class FakeMsal:
@@ -105,7 +105,7 @@ def test_sign_in_choose_folder_sync_and_write(tmp_path, drive, monkeypatch):
         assert client.get("/", follow_redirects=False).headers["location"] == "/login"
         assert "Entrar com Microsoft" in client.get("/login").text
 
-        r = sign_in(client, "intrusa@exemplo.com")
+        r = sign_in(client, "stranger@example.com")
         assert r.status_code == 403 and "não tem acesso" in r.text
         assert services.auth.owner_email() is None
 
@@ -211,7 +211,7 @@ def test_settings_require_microsoft_outside_dev(tmp_path):
             session_secret="s",
             ms_client_id="c",
             ms_client_secret="s",
-            allowed_users="a@b.c",
+            allowed_users="owner@example.com",
             encryption_key="not-a-key",
         )
 

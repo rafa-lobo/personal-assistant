@@ -8,6 +8,9 @@ from assistant.vault.frontmatter import Document
 def test_task_pages_render(logged_client):
     for url in [
         "/tarefas",
+        "/tarefas/prazos",
+        "/tarefas/lembretes",
+        "/tarefas/outras",
         "/tarefas?f=proximas",
         "/tarefas?f=aguardando",
         "/tarefas?f=recorrentes",
@@ -15,6 +18,7 @@ def test_task_pages_render(logged_client):
         "/tarefas/nova",
         "/t/rg7pl4nt",
         "/t/rg7pl4nt/editar",
+        "/t/rg7pl4nt/painel",
         "/t/m4rc3nar",
     ]:
         r = logged_client.get(url)
@@ -27,45 +31,32 @@ def test_task_pages_render(logged_client):
     assert "Orçamento da marcenaria" in logged_client.get("/tarefas?f=aguardando").text
 
 
-def test_create_and_edit_task_via_form(logged_client, vault_dir):
-    r = logged_client.post(
-        "/tarefas/nova",
-        data={
-            "titulo": "Limpar a casa",
-            "data": "2026-12-12",
-            "hora": "",
-            "repeticao": "semanal",
-            "dias": ["FR"],
-            "onde": "area:[[2. Areas/Casa/_Casa|Casa]]",
-            "insistir": "2 horas",
-            "insistir_max": "2",
-            "descricao": "Cozinha e banheiros.",
-        },
-        follow_redirects=False,
-    )
-    assert r.status_code == 303, r.text
-    task_id = r.headers["location"].split("/")[2].split("?")[0]
-    path = vault_dir / "2. Areas/Casa/Tarefas/Limpar a casa.md"
+def test_create_and_edit_task_section_by_section(logged_client, vault_dir):
+    script = {"X-Task-Request": "1"}
+    r = logged_client.post("/tarefas/nova", data={"titulo": "Limpar a casa"}, headers=script)
+    task_id = r.json()["id"]
+    path = vault_dir / "0. Inbox/Tarefas/Limpar a casa.md"
+
+    def save(action: str, **data):
+        r = logged_client.post(
+            f"/t/{task_id}/acao", data={"action": action, **data}, headers=script
+        )
+        assert r.status_code == 200, r.text
+
+    save("lembrete", data="2026-12-12", hora="")
+    save("repeticao", repeticao="semanal", dias=["FR"])
+    save("onde", onde="area:[[2. Areas/Casa/_Casa|Casa]]")
+    save("insistencia", insistir="2 horas", insistir_max="2")
     fm = Document.parse(path.read_text()).data()
     assert fm["repetir"] == "FREQ=WEEKLY;BYDAY=FR" and fm["modo"] == "recorrente"
     assert fm["insistir"] == "2 horas" and fm["insistir_max"] == 2 and fm["id"] == task_id
-    edit = logged_client.get(f"/t/{task_id}/editar").text
-    assert 'value="FR" checked' in edit
-    r = logged_client.post(
-        f"/t/{task_id}/editar",
-        data={
-            "titulo": "Limpar a casa",
-            "data": "2026-12-12",
-            "hora": "18:00",
-            "repeticao": "mensal_ultimo",
-            "ultimo_dia": "SU",
-            "onde": "",
-            "insistir": "",
-            "descricao": "Só a cozinha.",
-        },
-        follow_redirects=False,
-    )
-    assert r.status_code == 303
+    assert fm["area"] == "[[2. Areas/Casa/_Casa|Casa]]"
+    assert 'value="FR" checked' in logged_client.get(f"/t/{task_id}/painel").text
+    save("lembrete", data="2026-12-12", hora="18:00")
+    save("repeticao", repeticao="mensal_ultimo", ultimo_dia="SU")
+    save("onde", onde="")
+    save("insistencia", insistir="", insistir_max="")
+    save("descricao", descricao="Só a cozinha.")
     doc = Document.parse(path.read_text())
     fm = doc.data()
     assert fm["repetir"] == "FREQ=MONTHLY;BYDAY=-1SU" and fm["quando"] == "2026-12-12 18:00"
@@ -74,23 +65,26 @@ def test_create_and_edit_task_via_form(logged_client, vault_dir):
 
 
 def test_form_validation_errors(logged_client):
-    r = logged_client.post("/tarefas/nova", data={"titulo": "", "repeticao": "semanal"})
-    assert r.status_code == 422
-    assert "informe o título" in r.text and "escolha pelo menos um dia" in r.text
+    script = {"X-Task-Request": "1"}
+    r = logged_client.post("/tarefas/nova", data={"titulo": " "}, headers=script)
+    assert r.status_code == 422 and "nforme o título" in r.json()["message"]
+    r = logged_client.post(
+        "/t/rg7pl4nt/acao", data={"action": "repeticao", "repeticao": "semanal"}, headers=script
+    )
+    assert r.status_code == 422 and "scolha pelo menos um dia" in r.json()["message"]
 
 
-def test_htmx_and_form_actions(logged_client, vault_dir):
-    r = logged_client.post(
-        "/t/l1g4r4st/acao", data={"action": "done"}, headers={"HX-Request": "true"}
-    )
-    assert r.status_code == 200 and "Concluída" in r.text
-    r = logged_client.post(
-        "/t/l1g4r4st/acao", data={"action": "done"}, headers={"HX-Request": "true"}
-    )
-    assert "já está" in r.text  # error fragment, not an exception
+def test_script_and_form_actions(logged_client, vault_dir):
+    token = logged_client.app.state.tasks.details("l1g4r4st")["token"]
+    data = {"action": "complete", "ocorrencia": token}
+    script = {"X-Task-Request": "1"}
+    r = logged_client.post("/t/l1g4r4st/acao", data=data, headers=script)
+    assert r.status_code == 200 and r.json()["message"] == "Concluída"
+    r = logged_client.post("/t/l1g4r4st/acao", data=data, headers=script)
+    assert "já está" in r.json()["message"]  # said, not an exception
     r = logged_client.post(
         "/t/rg7pl4nt/acao",
-        data={"action": "cancel", "reason": "vendi as plantas"},
+        data={"action": "cancel", "motivo": "vendi as plantas"},
         follow_redirects=False,
     )
     assert r.status_code == 303 and "msg=" in r.headers["location"]
@@ -100,10 +94,19 @@ def test_htmx_and_form_actions(logged_client, vault_dir):
     assert fm["status"] == "cancelada"
 
 
-def test_api_action_from_notification(logged_client, vault_dir):
-    r = logged_client.post("/api/tasks/m4rc3nar/action", json={"action": "still_waiting"})
+def test_api_action_from_notification(logged_client, vault_dir, clock):
+    svc = logged_client.app.state.services
+    clock.set(2026, 12, 20, 10, 0)
+    clock.install(svc)
+
+    def act(action: str):
+        due = svc.db.query_one("SELECT due_at FROM tasks WHERE id = 'm4rc3nar'")["due_at"]
+        body = {"action": action, "occurrence": due}
+        return logged_client.post("/api/tasks/m4rc3nar/action", json=body)
+
+    r = act("still_waiting")
     assert r.status_code == 200 and r.json()["ok"]
-    r = logged_client.post("/api/tasks/m4rc3nar/action", json={"action": "resolved"})
+    r = act("resolved")
     assert r.json()["ok"]
     fm = Document.parse(
         (
@@ -111,7 +114,7 @@ def test_api_action_from_notification(logged_client, vault_dir):
         ).read_text()
     ).data()
     assert fm["status"] == "feita"
-    assert logged_client.post("/api/tasks/m4rc3nar/action", json={"action": "x"}).status_code == 400
+    assert act("x").status_code == 400
 
 
 def test_api_requires_session(client):
@@ -145,7 +148,7 @@ def push_client(tmp_path, vault_dir, monkeypatch):
         dev_mode=True,
         vapid_public_key=public,
         vapid_private_key=private,
-        vapid_subject="mailto:teste@example.com",
+        vapid_subject="mailto:owner@example.com",
     )
     calls = []
     monkeypatch.setattr("assistant.reminders.push.webpush", lambda **kw: calls.append(kw))
@@ -167,7 +170,7 @@ def test_push_subscribe_and_test(push_client):
     assert client.post("/api/push/subscribe", json=sub).json()["ok"]
     r = client.post("/api/push/test")
     assert r.status_code == 200 and len(calls) == 1
-    assert calls[0]["vapid_claims"] == {"sub": "mailto:teste@example.com"}
+    assert calls[0]["vapid_claims"] == {"sub": "mailto:owner@example.com"}
     assert "Pixel" in client.get("/configuracoes").text
     client.post("/api/push/unsubscribe", json={"endpoint": sub["endpoint"]})
     assert client.post("/api/push/test").status_code == 400

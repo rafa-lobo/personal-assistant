@@ -16,6 +16,7 @@ from collections.abc import Callable
 from ..checkin.daily import daily_path_regex, normalize_status
 from ..runtime import Runtime
 from ..storage.base import Change, FileMeta, NotFound, Storage, is_ignored
+from ..tasks.document import TaskDocument
 from ..vault.frontmatter import (
     Document,
     FrontmatterError,
@@ -33,6 +34,7 @@ INDEX_TABLES = (
     "checkins",
     "problems",
     "tasks",
+    "task_plans",
     "finance_accounts",
     "finance_recurrences",
     "finance_categories",
@@ -43,8 +45,8 @@ INDEX_TABLES = (
 )
 
 # Type handlers index typed files (e.g. tasks). They receive the connection,
-# path and parsed frontmatter and return validation messages (empty = valid).
-TypeHandler = Callable[[sqlite3.Connection, str, dict], list[str]]
+# path, parsed frontmatter and text, and return validation messages (empty = valid).
+TypeHandler = Callable[[sqlite3.Connection, str, dict, str], list[str]]
 # Path handlers index files known by where they are (e.g. CSV ledgers). They receive
 # the connection, path and text, and ignore paths that aren't theirs.
 PathHandler = Callable[[sqlite3.Connection, str, str], list[str]]
@@ -54,6 +56,14 @@ RemoveHook = Callable[[sqlite3.Connection, str], None]
 
 def _now() -> str:
     return dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _task_with_impossible_date(doc: Document) -> dict | None:
+    try:
+        found = to_jsonable(TaskDocument(doc.lines, doc.body, doc.has_frontmatter).data())
+    except FrontmatterError:
+        return None
+    return found if found.get("tipo") == "tarefa" else None
 
 
 class Indexer:
@@ -72,7 +82,7 @@ class Indexer:
         """Apply storage changes since the last call. Returns the number applied."""
         changes = self.storage.changes()
         self.apply_changes(changes)
-        self.apply_path_rules()
+        self.apply_path_rules({c.path for c in changes})
         ack = getattr(self.storage, "ack", None)  # remote storage re-delivers unacked changes
         if ack is not None:
             ack(changes)
@@ -98,21 +108,29 @@ class Indexer:
         if changes:
             self.refresh_conflicts()
 
-    def apply_path_rules(self) -> None:
-        """Re-index the folders with special indexing rules, on startup (the index may
-        come from an older version of the app) and when the config moves those rules."""
+    def apply_path_rules(self, fresh: set[str] | frozenset[str] = frozenset()) -> None:
+        """Re-index the folders with special indexing rules, when the config moves those
+        rules. On startup also every typed note: the index may come from another version
+        of the app, and remote storage only reports files that changed since. `fresh`
+        paths were just indexed by this version."""
         config = self.runtime.config
         roots = frozenset(
             [config.folder("lixeira"), config.folder("financas"), *search_excluded(config)]
         )
         if roots == self._rule_roots:
             return
+        startup = self._rule_roots is None
         affected = roots | (self._rule_roots or frozenset())
-        rows = self.db.query("SELECT path, item_id, version, size FROM files WHERE is_text = 1")
+        rows = self.db.query(
+            "SELECT path, item_id, version, size, type FROM files WHERE is_text = 1"
+        )
         for row in rows:
-            if any(within(row["path"], root) for root in affected):
+            typed = startup and row["type"] in self.type_handlers and row["path"] not in fresh
+            if typed or any(within(row["path"], root) for root in affected):
                 meta = FileMeta(row["path"], row["version"], row["size"], item_id=row["item_id"])
                 self.index(meta, reload_runtime=False)
+        if startup:  # an older app removes a task without knowing of its plans
+            self.db.execute("DELETE FROM task_plans WHERE path NOT IN (SELECT path FROM tasks)")
         self._rule_roots = roots
 
     def reindex_all(self) -> dict[str, int]:
@@ -176,7 +194,12 @@ class Indexer:
             try:
                 fm = to_jsonable(doc.data())
             except FrontmatterError as exc:
-                problems.append(("leitura", str(exc)))
+                if (task_fm := _task_with_impossible_date(doc)) is None:
+                    problems.append(("leitura", str(exc)))
+                else:  # still a task, and still reminds: validation names the field
+                    fm = task_fm
+                    message = "há uma data que não existe no frontmatter; corrija na nota"
+                    problems.append(("validacao", message))
             for key in doc.duplicate_keys():
                 problems.append(("validacao", f"chave repetida no frontmatter: {key}"))
 
@@ -187,9 +210,10 @@ class Indexer:
         content_hash = hashlib.sha256(data).hexdigest()
 
         if reload_runtime and path in self.runtime.watched_paths():
-            schema_before = self.runtime.schema
+            before = (self.runtime.schema, self.runtime.task_validator)
             self.runtime.reload()
-            schema_changed = self.runtime.schema is not schema_before
+            after = (self.runtime.schema, self.runtime.task_validator)
+            schema_changed = any(a is not b for a, b in zip(before, after, strict=True))
         else:
             schema_changed = False
 
@@ -209,7 +233,7 @@ class Indexer:
                 and not in_trash(path, self.runtime.config)  # trashed tasks are not tasks
                 and not any(k == "leitura" for k, _ in problems)
             ):
-                for msg in self.type_handlers[ftype](conn, path, fm):
+                for msg in self.type_handlers[ftype](conn, path, fm, text or ""):
                     problems.append(("validacao", msg))
             if text is not None and not in_trash(path, self.runtime.config):
                 for path_handler in self.path_handlers:

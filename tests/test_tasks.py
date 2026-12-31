@@ -1,4 +1,5 @@
 import datetime as dt
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -205,6 +206,11 @@ def test_create_places_file_and_validates(services, vault_dir):
     assert {a["actor"] for a in audit} == {"teste"}
 
 
+def today_plus(days: int) -> str:
+    today = dt.datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+    return (today + dt.timedelta(days=days)).isoformat()
+
+
 def test_transitions(services, vault_dir):
     svc = services.tasks
     today = svc.now().date()
@@ -230,9 +236,10 @@ def test_transitions(services, vault_dir):
         "criada",
         "adiada para 2099-01-01 10:00",
         "aguardando; cobrar em 5 dias (e-mail enviado)",
-        "ainda esperando; contagem reiniciada",
+        f"ainda esperando; cobrar em {today_plus(5)}",
         "retomada",
-        "concluída (pago no app)",
+        f"concluída; status anterior: aberta; última conclusão: nenhum → {today}; "
+        "observação: pago no app",
     ]
     r2 = svc.create("Outra", actor="t")
     svc.cancel(r2.task_id, "não precisa mais", actor="t")

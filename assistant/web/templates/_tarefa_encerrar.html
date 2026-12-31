@@ -1,0 +1,14 @@
+{# What the half moon opens: only the end of a day's work. #}
+{% from "_tasks.html" import category_mark, progress_pill with context %}
+{% from "_encerrar_form.html" import end_day_form with context %}
+<article class="task-panel" data-panel="{{ t.id }}" data-source="/t/{{ t.id | urlencode }}/encerrar/painel" data-today="{{ tasks_today.isoformat() }}" data-tz="{{ tz_name }}">
+  <header class="end-day-title">
+    {{ category_mark(t.category) }}
+    <div>
+      <h3>Encerrar por hoje</h3>
+      <p>{{ t.title }} {{ progress_pill(t) }}</p>
+    </div>
+  </header>
+  <p class="muted small">O dia fica como trabalhado e a tarefa continua aberta.</p>
+  {{ end_day_form(t, ending, tasks_today, '/tarefas', kept_work) }}
+</article>

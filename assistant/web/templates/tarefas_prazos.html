@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% from "_tasks.html" import assets, quick_add, flashes, sections, sheet, task_row, replan_link with context %}
+{% block title %}Prazos · Assistente{% endblock %}
+{% block head %}{{ assets() }}{% endblock %}
+{% block content %}
+<div class="tasks-page">
+  <header class="head head-row"><h1>Tarefas<span class="wide-only head-section"> · Prazos</span></h1></header>
+  {{ sections('prazos') }}
+  {{ flashes(msg, error) }}
+  {{ quick_add() }}
+  <div id="task-board" data-today="{{ tasks_today.isoformat() }}" data-tz="{{ tz_name }}">
+    {% for day, items in groups %}
+    <section data-group="{{ day.isoformat() if day else 'sem-prazo' }}">
+      <h3 class="task-group{% if day and day < tasks_today %} late{% endif %}">
+        {{ deadline_heading(day, tasks_today) }} <small>{{ items|length }}</small>
+        {% if day and day >= tasks_today %}
+        <a class="icon-btn" href="/tarefas/nova?dia={{ day.isoformat() }}" aria-label="Planejar nova tarefa em {{ day.strftime('%d/%m/%Y') }}">{{ icon('plus', 's') }}</a>
+        {% endif %}
+      </h3>
+      <ul class="task-list">
+        {% for t in items %}
+        {% call task_row(t, tasks_today, 'prazos') %}
+          {% if t.id and can_replan(t, tasks_today) %}{{ replan_link(t) }}{% endif %}
+        {% endcall %}
+        {% endfor %}
+      </ul>
+    </section>
+    {% else %}
+    <p class="muted today-empty">Nenhuma tarefa ativa.</p>
+    {% endfor %}
+  </div>
+</div>
+{{ sheet() }}
+{% endblock %}

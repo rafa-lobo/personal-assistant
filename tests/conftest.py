@@ -1,3 +1,4 @@
+import datetime as dt
 import shutil
 from pathlib import Path
 
@@ -10,6 +11,25 @@ from assistant.config import Settings
 
 EXAMPLE_VAULT = Path(__file__).resolve().parent.parent / "example" / "vault"
 CHECKINS = "2. Areas/Hábitos/Check-ins"
+
+
+class Clock:
+    """The vault's local time, held still. `set` moves it."""
+
+    def __init__(self, now: dt.datetime):
+        self.value = now
+
+    def set(self, *parts: int) -> None:
+        self.value = dt.datetime(*parts)
+
+    def install(self, services: Services) -> None:
+        services.tasks.now = lambda: self.value
+        services.checkins.today = lambda: self.value.date()
+
+
+@pytest.fixture
+def clock() -> Clock:
+    return Clock(dt.datetime(2027, 1, 5, 8, 0))  # a Tuesday
 
 
 @pytest.fixture(autouse=True)

@@ -26,6 +26,15 @@ UNITS = {
     "ano": "years",
     "anos": "years",
 }
+MAX_YEARS = 1000  # anything longer runs out of calendar
+_PER_YEAR = {
+    "minutes": 525_600,
+    "hours": 8_760,
+    "days": 365,
+    "weeks": 52,
+    "months": 12,
+    "years": 1,
+}
 _PATTERN = re.compile(r"^\s*(\d+)\s*([a-zA-Zçãéêíóôú]+)\s*$")
 UNIT_LABELS = {
     "minutes": ("minuto", "minutos"),
@@ -57,6 +66,8 @@ class Duration:
         amount = int(m.group(1))
         if amount <= 0:
             raise DurationError(f"duração deve ser maior que zero: {text!r}")
+        if amount > MAX_YEARS * _PER_YEAR[unit]:
+            raise DurationError(f"duração longa demais: {text!r} (no máximo {MAX_YEARS} anos)")
         return cls(amount, unit)
 
     def delta(self, times: int = 1) -> relativedelta:

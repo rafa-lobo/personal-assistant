@@ -1,0 +1,24 @@
+{# What the bell of a waiting task opens: can it go on, or does it still wait? #}
+{% from "_tasks.html" import category_mark, pill with context %}
+{% from "_espera_form.html" import resume_form, still_waiting_form with context %}
+<article class="task-panel" data-panel="{{ t.id }}" data-source="/t/{{ t.id | urlencode }}/verificar/painel" data-today="{{ tasks_today.isoformat() }}" data-tz="{{ tz_name }}">
+  <header class="end-day-title">
+    {{ category_mark(t.category) }}
+    <div>
+      <h3>{{ t.title }}</h3>
+      {% if t.waiting_for %}<p class="muted">{{ t.waiting_for }}</p>{% endif %}
+      <p class="task-labels">{{ pill(waiting_badge(t, tasks_today)) }}{% set due = deadline_badge(t, tasks_today) %}{% if due %}{{ pill(due) }}{% endif %}</p>
+    </div>
+  </header>
+  <section class="answer">
+    <h3>Já posso continuar</h3>
+    <p class="muted small">Planejar para:</p>
+    {{ resume_form(t, days, '/tarefas', close=true) }}
+  </section>
+  <section class="answer">
+    <h3>Ainda esperando</h3>
+    <p class="muted small">Cobrar de novo em:</p>
+    {{ still_waiting_form(t, days, '/tarefas', close=true) }}
+    {% if t.deadline and t.deadline <= tasks_today.isoformat() %}<p class="muted small">O prazo já chegou: a tarefa continua em “verificar hoje” até você retomar ou mudar o prazo.</p>{% endif %}
+  </section>
+</article>
