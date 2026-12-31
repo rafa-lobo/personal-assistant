@@ -20,6 +20,7 @@ from .db import Database
 from .finance import indexing as finance_indexing
 from .finance.review import FinanceReview
 from .finance.service import FinanceService
+from .finance.shared_export import SharedFinanceExport
 from .finance.sync import FinanceSync
 from .index.indexer import Indexer
 from .mcp_server.server import AssistantMCP
@@ -29,6 +30,7 @@ from .runtime import Runtime
 from .storage.base import NotConnected, Storage, StorageError
 from .tasks.indexing import make_task_handler
 from .tasks.service import TaskService
+from .vault.paths import in_shared_export
 from .vault.service import Vault
 from .web.assets import VersionedStatic
 from .web.auth_routes import router as auth_router
@@ -90,7 +92,9 @@ class Services:
         self.storage: Storage = build_storage(settings, self.db, self.auth, graph_http)
         self.runtime = Runtime(self.storage, environ)
         self._runtime_loaded = False
-        self._sync_lock = threading.Lock()
+        if self.remote:
+            self.storage.skip_prefetch = lambda path: in_shared_export(path, self.runtime.config)
+        self._sync_lock = threading.RLock()
         self.first_sync_running = False
         self.connection_problem: str | None = None
         self.after_sync: list = []  # callbacks run after each successful sync
@@ -112,6 +116,7 @@ class Services:
         self.finance_sync = FinanceSync(
             self.finance, settings, refresh=self.sync_once, transport=pluggy_transport
         )
+        self.shared_finance = SharedFinanceExport(self.finance, self.finance_sync.batch_lock)
         self.push = PushSender(
             self.db, settings.vapid_public_key, settings.vapid_private_key, settings.vapid_subject
         )
@@ -190,10 +195,12 @@ class Services:
 
     def connect_vault(self, drive_id: str, item_id: str, path: str) -> None:
         """Use another OneDrive folder as the vault: forget the old index and mirror."""
-        log.info("vault folder set to %s", path)
-        self.storage.configure(drive_id, item_id, path)
-        self.indexer.clear()
-        self._runtime_loaded = False
+        with self._sync_lock:
+            log.info("vault folder set to %s", path)
+            self.storage.configure(drive_id, item_id, path)
+            self.indexer.clear()
+            self.shared_finance.clear()
+            self._runtime_loaded = False
 
     def start_background_sync(self) -> None:
         self.first_sync_running = True
@@ -201,11 +208,15 @@ class Services:
 
     # ---- jobs ------------------------------------------------------------------
 
-    def sync_once(self) -> int:
+    def sync_once(self, *, export: bool = True) -> int:
         with self._sync_lock:
-            return self._sync()
+            return self._sync(export=export)
 
-    def _sync(self) -> int:
+    def export_shared_finances(self, month="all", *, dry_run=False, force=False):
+        with self._sync_lock:
+            return self.shared_finance.run(month, dry_run=dry_run, force=force)
+
+    def _sync(self, *, export: bool = True) -> int:
         if self.remote:
             try:
                 self.ensure_vault()
@@ -224,6 +235,8 @@ class Services:
                 self._load_runtime()
             n = self.indexer.sync()
             self.tasks.ensure_ids()
+            if export:
+                self.shared_finance.automatic()
             for callback in self.after_sync:
                 callback()
             error = None

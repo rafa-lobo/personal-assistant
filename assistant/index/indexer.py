@@ -24,7 +24,7 @@ from ..vault.frontmatter import (
     normalize_newlines,
     to_jsonable,
 )
-from ..vault.paths import in_trash, search_excluded, within
+from ..vault.paths import in_shared_export, in_trash, search_excluded, within
 
 log = logging.getLogger(__name__)
 
@@ -121,12 +121,13 @@ class Indexer:
             return
         startup = self._rule_roots is None
         affected = roots | (self._rule_roots or frozenset())
-        rows = self.db.query(
-            "SELECT path, item_id, version, size, type FROM files WHERE is_text = 1"
-        )
+        rows = self.db.query("SELECT path, item_id, version, size, is_text, type FROM files")
         for row in rows:
-            typed = startup and row["type"] in self.type_handlers and row["path"] not in fresh
-            if typed or any(within(row["path"], root) for root in affected):
+            path = row["path"]
+            typed = startup and row["type"] in self.type_handlers and path not in fresh
+            if in_shared_export(path, config) or (
+                row["is_text"] and (typed or any(within(path, root) for root in affected))
+            ):
                 meta = FileMeta(row["path"], row["version"], row["size"], item_id=row["item_id"])
                 self.index(meta, reload_runtime=False)
         if startup:  # an older app removes a task without knowing of its plans
@@ -168,6 +169,9 @@ class Indexer:
 
     def index(self, meta: FileMeta, data: bytes | None = None, reload_runtime: bool = True) -> None:
         path = meta.path
+        if in_shared_export(path, self.runtime.config):
+            self.remove(path)
+            return
         if not meta.is_text:
             with self.db.connect() as conn:
                 self._clear_path(conn, path)

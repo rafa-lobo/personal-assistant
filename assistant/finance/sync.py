@@ -86,6 +86,7 @@ class FinanceSync:
         self.refresh = refresh
         self.transport = transport
         self._running = threading.Lock()
+        self.batch_lock = threading.Lock()
 
     # ---- state ---------------------------------------------------------------
 
@@ -263,12 +264,17 @@ class FinanceSync:
         return self._execute(import_rows=False)
 
     def run(self, *, accept_removals: str | None = None) -> dict[str, Any]:
-        result = self._execute(import_rows=True, accept=accept_removals)
+        if not self.batch_lock.acquire(blocking=False):
+            raise FinanceError("sincronização ou leitura da base financeira em andamento")
         try:
-            self.review.refresh_suggestions()
-        except (FinanceError, StorageError) as exc:  # what was imported stays
-            log.warning("cannot suggest after the sync: %s", type(exc).__name__)
-        return result
+            result = self._execute(import_rows=True, accept=accept_removals)
+            try:
+                self.review.refresh_suggestions()
+            except (FinanceError, StorageError) as exc:  # what was imported stays
+                log.warning("cannot suggest after the sync: %s", type(exc).__name__)
+            return result
+        finally:
+            self.batch_lock.release()
 
     def _execute(self, *, import_rows: bool, accept: str | None = None) -> dict[str, Any]:
         if reason := self.blocked():

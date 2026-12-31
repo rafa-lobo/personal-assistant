@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import posixpath
+import re
 import threading
 from collections.abc import Callable
 
@@ -19,6 +20,7 @@ from ..runtime import Runtime
 from ..storage.base import (
     AlreadyExists,
     FileMeta,
+    InvalidPath,
     NotFound,
     Storage,
     VersionConflict,
@@ -35,6 +37,7 @@ from .paths import (
     is_holidays,
     locked_part,
     public_holidays,
+    shared_export_folder,
 )
 
 log = logging.getLogger(__name__)
@@ -109,6 +112,30 @@ class Vault:
         meta = self.storage.write(path, data, expected_version)
         self.indexer.index(meta, data)
         self.audit(actor, action, meta.path, summary)
+        return meta
+
+    def write_shared_workbook(self, month: str, data: bytes, expected: str | None) -> FileMeta:
+        """Generated files use the storage conflict checks and audit, bypassing the index."""
+        config = self.runtime.config
+        folder = shared_export_folder(config)
+        if (
+            not folder
+            or not config.finance_enabled
+            or not config.data["financas"]["exportacao_compartilhada"]["ativa"]
+            or not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", month)
+        ):
+            raise InvalidPath("destino de exportação inválido")
+        rel = normalize_path(f"{folder}/{folder.rsplit('/', 1)[-1]}-{month}.xlsx")
+        # Apply ordinary vault protections to the parent of the managed folder.
+        check_writable(f"{folder}/../relatorio.xlsx", config)
+        from ..storage.local import LocalStorage
+
+        if isinstance(self.storage, LocalStorage):
+            target = self.storage.root / rel
+            if target.resolve() != target:
+                raise InvalidPath("destino de exportação apontado por link simbólico")
+        meta = self.storage.write(rel, data, expected)
+        self.audit("app", "finance_shared_export", meta.path)
         return meta
 
     def update_text(

@@ -65,12 +65,27 @@ def finance_data(config: VaultConfig) -> str:
     return f"{config.folder('financas')}/Dados"
 
 
+def shared_export_folder(config: VaultConfig) -> str | None:
+    name = config.data["financas"]["exportacao_compartilhada"]["pasta"]
+    return f"{config.folder('financas')}/{name}" if name else None
+
+
+def in_shared_export(path: str, config: VaultConfig) -> bool:
+    folder = shared_export_folder(config)
+    return bool(folder and within(path, folder))
+
+
 def search_excluded(config: VaultConfig) -> list[str]:
-    return [finance_data(config), *config.search_excluded]
+    return [*finance_protected_roots(config), *config.search_excluded]
+
+
+def finance_protected_roots(config: VaultConfig) -> list[str]:
+    folder = shared_export_folder(config)
+    return [finance_data(config), *([folder] if folder else [])]
 
 
 def protected_roots(config: VaultConfig) -> list[str]:
-    return [CONFIG_PATH, config.folder("instrucoes_ia"), finance_data(config)]
+    return [CONFIG_PATH, config.folder("instrucoes_ia"), *finance_protected_roots(config)]
 
 
 def check_changeable(path: str, config: VaultConfig, *, finance: bool = False) -> str:

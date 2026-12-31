@@ -66,6 +66,8 @@ same approval, for both sides and the category at once. Without it, a link is on
 The same approval is needed to change an account's kind, space or card cycle, a transaction's
 space, or to undo a split. Never add the totals of two spaces together.
 Rename a transaction (display_description) only when the user asks.
+Use export_shared_finances only on the owner's request. The export scope comes
+from the vault configuration. Treat the shared workbooks as generated outputs.
 """
 
 
@@ -751,6 +753,20 @@ class AssistantMCP:
             """Bank connections: what is linked or proposed, errors and held removals. Card
             bills and whether they match are in list_statements."""
             return await run(t.finance_sync_status)
+
+        @tool(annotations=WRITE)
+        async def export_shared_finances(
+            month: str = "all", dry_run: bool = False
+        ) -> dict[str, Any]:
+            """Regenerate the configured shared-finance workbooks using the local index.
+            month is YYYY-MM, current, or all. dry_run shows which months would be updated.
+            Only use on the owner's request. Destination and accounts come from owner config."""
+            return await run(t.export_shared_finances, month, dry_run=dry_run)
+
+        @tool(annotations=READ)
+        async def shared_finances_export_status() -> dict[str, Any]:
+            """Read recent export status and workbook months, without transaction data."""
+            return await run(t.shared_finances_export_status)
 
         @tool(annotations=WRITE)
         async def sync_finance_now() -> dict[str, Any]:

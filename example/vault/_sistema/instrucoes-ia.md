@@ -37,6 +37,9 @@ where a note belongs, put it in `0. Inbox`.
 - A link (transfer, bill payment, refund, reimbursement) and its category are one decision:
   suggest with `link_transactions` without approval, and link or `unlink_transactions` with
   it only for the exact pair approved in the current conversation. Several options: ask.
+- Use `export_shared_finances` only when asked. The vault config sets the shared
+  space, accounts and destination. Use `shared_finances_export_status` to check
+  the result and keep finance records in the original ledger.
 - Never delete: `delete` moves files to `_sistema/lixeira/`.
 - Write notes and task titles in Portuguese (Brazil).
 - Prefer small edits (`edit_note`, `append`) over rewriting whole notes.

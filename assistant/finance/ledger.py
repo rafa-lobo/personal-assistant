@@ -39,6 +39,7 @@ COLUMNS = (
     "tipo_banco",
     "parcela",
     "parcelas",
+    "compra_grupo",  # optional owner-supplied identity shared across installments
     "fatura",
     "status_banco",
     "alerta",

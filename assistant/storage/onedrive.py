@@ -26,6 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
+from ..vault.config import CONFIG_PATH
 from .base import (
     AlreadyExists,
     Change,
@@ -99,6 +100,7 @@ class OneDriveStorage:
     ):
         self.db = db
         self.graph = graph
+        self.skip_prefetch = lambda path: False
         self.mirror_dir = Path(mirror_dir)
         self.prefetch_workers = prefetch_workers
         self.simple_upload_max = simple_upload_max
@@ -262,7 +264,15 @@ class OneDriveStorage:
             self._apply_delta(loc, items, delta_link, full)
         self._drop_stale_mirror()
         changes = self.pending_changes()
-        self._prefetch([c.meta for c in changes if c.meta is not None and c.meta.is_text])
+        # The config is indexed first and may change which folder is private to the exporter.
+        if not any(c.path == CONFIG_PATH for c in changes):
+            self._prefetch(
+                [
+                    c.meta
+                    for c in changes
+                    if c.meta is not None and c.meta.is_text and not self.skip_prefetch(c.path)
+                ]
+            )
         return changes
 
     def _apply_delta(self, loc: Location, items: list[dict], delta_link: str, full: bool) -> None:

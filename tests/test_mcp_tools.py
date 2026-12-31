@@ -179,3 +179,27 @@ def test_append_text_sections():
     assert append_text(doc, "fim", "B", "x.md") == "# T\n\n## A\nlinha\n\n## B\nb\nfim\n"
     with pytest.raises(ToolError, match="seção"):
         append_text(doc, "x", "C", "x.md")
+
+
+def test_shared_finance_export_tool(services, tools, vault_dir):
+    from .test_shared_finance_export import DEC, configure, operation
+
+    assert tools.shared_finances_export_status()["enabled"] is False
+    with pytest.raises(ToolError, match="Ative"):
+        tools.export_shared_finances("current")
+
+    def write(path, text):
+        target = vault_dir / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+
+    configure(services, lambda path: services.vault.read_text(path)[0], write)
+    operation(services.finance, "Café fictício")
+    assert tools.export_shared_finances("2026-12", dry_run=True)["months"] == {
+        "2026-12": "would_update"
+    }
+    assert services.storage.stat(DEC) is None
+    assert tools.export_shared_finances("2026-12")["months"] == {"2026-12": "updated"}
+    assert "2026-12" in tools.shared_finances_export_status()["months"]
+    with pytest.raises(ToolError, match="AAAA-MM"):
+        tools.export_shared_finances("../../outro")
