@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "_tasks.html" import assets, flashes, sections, sheet, task_row, back_here, follow_up_link with context %}
+{% block title %}Lembretes · Assistente{% endblock %}
+{% block head %}{{ assets() }}{% endblock %}
+{% block content %}
+<div class="tasks-page">
+  <header class="head head-row"><h1>Tarefas<span class="wide-only head-section"> · Lembretes</span></h1></header>
+  {{ sections('lembretes') }}
+  {{ flashes(msg, error) }}
+  <p class="muted small section-note">Quando você será avisado. Prazo e planejamento não geram lembrete. Para criar ou mudar um, abra a tarefa.</p>
+  <div id="task-board" data-today="{{ tasks_today.isoformat() }}" data-tz="{{ tz_name }}">
+    {% for title, items in (('Anteriores', reminders.past), ('Hoje', reminders.today), ('Próximos', reminders.coming)) %}
+    {% if items %}
+    <section data-group="{{ title }}">
+      <h3 class="task-group">{{ title }} <small>{{ items|length }}</small></h3>
+      <ul class="task-list">
+        {% for t in items %}
+        {% call task_row(t, tasks_today, 'lembretes') %}
+          {% if t.id and t.status == 'aguardando' %}{{ follow_up_link(t) }}
+          {% elif t.id %}
+          <span class="row-buttons">
+            {% for action, label in (('snooze1h', 'Adiar 1h'), ('tomorrow', 'Amanhã')) %}
+            <form method="post" action="/t/{{ t.id | urlencode }}/acao" data-task>
+              {{ back_here() }}
+              <input type="hidden" name="action" value="{{ action }}">
+              <button class="btn small" aria-label="{{ label }}: {{ t.title }}">{{ label }}</button>
+            </form>
+            {% endfor %}
+          </span>
+          {% endif %}
+        {% endcall %}
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+    {% endfor %}
+    {% if not (reminders.past or reminders.today or reminders.coming) %}<p class="muted today-empty">Nenhum lembrete de tarefa.</p>{% endif %}
+    {% if routines %}
+    <section data-group="rotinas">
+      <h3 class="task-group">Rotinas de check-in</h3>
+      <ul class="rows">
+        {% for r in routines %}
+        <li><a class="line-row" href="/checkin?t={{ r.form | urlencode }}">
+          <span class="line-main">{{ r.title }}{% if describe_repeat(r) %}<small class="under">{{ describe_repeat(r) }}</small>{% endif %}</span>
+          <span class="line-state muted">{{ icon('bell', 's') }}{{ r.remind_at or 'horário padrão' }}</span>
+        </a></li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+  </div>
+</div>
+{{ sheet() }}
+{% endblock %}

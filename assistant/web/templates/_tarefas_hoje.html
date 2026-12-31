@@ -1,0 +1,64 @@
+{# Hoje's tasks, the same on the home tab and in Tarefas. #}
+{% from "_tasks.html" import task_row, replan_link, end_day_link, follow_up_link, undo_day_button with context %}
+{% macro rows(items, kind='hoje') %}
+<ul class="task-list">
+  {% for t in items %}
+  {% call task_row(t, tasks_today, kind, can_undo=(kind == 'feita' and t.path in undoable)) %}
+    {% if t.id %}
+    {% if kind in ('hoje', 'atrasada') and not t.invalid_fields %}{{ end_day_link(t) }}{% endif %}
+    {% if can_replan(t, tasks_today) %}{{ replan_link(t) }}{% endif %}
+    {% if kind == 'trabalhada' and undoable_days.get(t.path) %}{{ undo_day_button(t, undoable_days[t.path]) }}{% endif %}
+    {% if kind == 'verificar' %}{{ follow_up_link(t) }}{% endif %}
+    {% endif %}
+  {% endcall %}
+  {% endfor %}
+</ul>
+{% endmacro %}
+<div id="task-board" data-today="{{ tasks_today.isoformat() }}" data-tz="{{ tz_name }}">
+  {% if board.broken %}
+  <section data-group="corrigir">
+    <h3 class="task-group">{{ icon('triangle-alert', 's') }}Precisam de correção <small>{{ board.broken|length }}</small></h3>
+    {{ rows(board.broken, 'corrigir') }}
+  </section>
+  {% endif %}
+  {% if board.waiting %}
+  <section data-group="verificar">
+    <h3 class="task-group">{{ icon('hourglass', 's') }}Aguardando: verificar hoje <small>{{ board.waiting|length }}</small></h3>
+    {{ rows(board.waiting, 'verificar') }}
+  </section>
+  {% endif %}
+  {% if board.late %}
+  <section data-group="atrasados">
+    <h3 class="task-group late">Para revisar <small>{{ board.late|length }}</small></h3>
+    {{ rows(board.late, 'atrasada') }}
+  </section>
+  {% endif %}
+  <section data-group="hoje">
+    {% if board.planned %}
+    <h3 class="task-group">Planejadas para hoje <small>{{ board.planned|length }}</small></h3>
+    {{ rows(board.planned) }}
+    {% else %}
+    <p class="muted today-empty">Nada planejado para hoje.</p>
+    {% endif %}
+  </section>
+  {% if board.worked %}
+  <section data-group="trabalhadas">
+    <h3 class="task-group">{{ icon('moon', 's') }}Trabalhadas hoje <small>{{ board.worked|length }}</small></h3>
+    {{ rows(board.worked, 'trabalhada') }}
+  </section>
+  {% endif %}
+  {% if board.done %}
+  <section data-group="concluidas">
+    <h3 class="task-group">Concluídas <small>{{ board.done|length }}</small></h3>
+    {{ rows(board.done, 'feita') }}
+  </section>
+  {% endif %}
+  {% set ahead = tomorrow_count if request.url.path == '/' else 0 %}
+  {% if reminder_count or waiting_count or ahead %}
+  <p class="board-links">
+    {% if ahead %}<a href="/tarefas/amanha">{{ icon('sunrise', 's') }}Amanhã: {{ ahead }} {{ 'tarefa' if ahead == 1 else 'tarefas' }}</a>{% endif %}
+    {% if reminder_count %}<a href="/tarefas/lembretes">{{ icon('bell', 's') }}{{ reminder_count }} {{ 'lembrete' if reminder_count == 1 else 'lembretes' }} até hoje</a>{% endif %}
+    {% if waiting_count %}<a class="waiting-link" href="/tarefas/outras?f=aguardando">{{ icon('hourglass', 's') }}{{ waiting_count }} aguardando</a>{% endif %}
+  </p>
+  {% endif %}
+</div>

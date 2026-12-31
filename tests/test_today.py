@@ -20,6 +20,7 @@ def svc(logged_client):
     services = logged_client.app.state.services
     services.finance.today = lambda: TODAY
     services.checkins.today = lambda: TODAY
+    services.tasks.now = lambda: dt.datetime.combine(TODAY, dt.time(9))
     return services
 
 
@@ -50,23 +51,28 @@ def test_checkins_are_compact_rows_with_their_state(logged_client, svc):
 
 
 def test_hoje_uses_sprite_icons_instead_of_emoji(logged_client, svc):
+    svc.tasks.update("rg7pl4nt", {"quando": svc.tasks.now().date()}, actor="t")
+    one_off = svc.tasks.create("Revisar tarefa", actor="t").task_id
     html = logged_client.get("/?salvo=matinal").text
     for emoji in ("⚠", "✨", "⏳", "🔁", "✓"):
         assert emoji not in html
-    for name in ("triangle-alert", "check", "clock", "repeat", "plus"):
+    for name in ("triangle-alert", "check", "hourglass", "repeat", "plus"):
         assert f'#{name}"' in html
+    token = svc.tasks.details(one_off)["token"]
     done = logged_client.post(
-        "/t/rg7pl4nt/acao", data={"action": "done"}, headers={"HX-Request": "true"}
-    ).text
-    assert "Concluída" in done and '#check"' in done and "✓" not in done
+        f"/t/{one_off}/acao",
+        data={"action": "complete", "ocorrencia": token},
+        headers={"X-Task-Request": "1"},
+    ).json()
+    assert done["message"] == "Concluída"
+    html = logged_client.get("/").text
+    assert "Concluídas" in html and '#check"' in html and "✓" not in html
 
 
-@pytest.mark.parametrize("url", ["/", "/tarefas"])
-def test_the_new_task_button_does_not_float(logged_client, url):
+@pytest.mark.parametrize("url", ["/", "/tarefas", "/tarefas/amanha", "/tarefas/semana"])
+def test_adding_a_task_is_one_blue_button_by_the_field(logged_client, url):
     html = logged_client.get(url).text
-    assert 'class="fab"' not in html
-    link = re.search(r'<a [^>]*href="/tarefas/nova"[^>]*>', html).group(0)
-    assert "add-btn" in link and 'aria-label="Nova tarefa"' in link
+    assert html.count("primary quick-add-go") == 1 and "Nova tarefa" not in html
 
 
 def test_hoje_itself_has_no_amount_or_description(logged_client, svc):

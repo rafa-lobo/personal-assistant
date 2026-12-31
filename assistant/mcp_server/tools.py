@@ -33,13 +33,17 @@ from ..storage.base import (
     is_text_path,
     normalize_path,
 )
-from ..tasks.service import ActionResult, TaskError
-from ..vault.frontmatter import Document, FrontmatterError, to_jsonable
-from ..vault.paths import check_writable, is_hidden
+from ..tasks import board
+from ..tasks.document import TaskDocument
+from ..tasks.schedule import schedule_error
+from ..tasks.service import FILTERS, ActionResult, TaskError
+from ..tasks.transitions import row_token
+from ..vault.frontmatter import Document, FrontmatterError, normalize_newlines, to_jsonable
+from ..vault.paths import canonical, check_writable, is_hidden
+from ..web.formatting import WEEKDAYS_LONG
 
 LIST_LIMIT = 500
 READ_LIMIT_MAX = 100_000
-TASK_FILTERS = ("today", "overdue", "waiting", "upcoming", "recurring", "done", "all")
 
 
 def _err(message: str) -> ToolError:
@@ -395,6 +399,7 @@ class VaultTools:
         rel = self._path(path, writing=True)
         if not is_text_path(rel):
             raise _err(f"só arquivos de texto podem ser criados (.md, .txt...): {rel}")
+        self._check_task_note(rel, content)
         try:
             meta = self.vault.write_text(rel, content, None, actor=actor, action="create_note")
         except AlreadyExists:
@@ -436,8 +441,13 @@ class VaultTools:
         return {"path": meta.path, "version": meta.version}
 
     def _update(self, rel: str, transform, actor: str, action: str):
+        def checked(text: str) -> str:
+            new = transform(text)
+            self._check_task_note(rel, new, text)
+            return new
+
         try:
-            return self.vault.update_text(rel, transform, actor=actor, action=action)
+            return self.vault.update_text(rel, checked, actor=actor, action=action)
         except InvalidPath as exc:
             raise _err(str(exc)) from None
         except NotFound:
@@ -450,6 +460,9 @@ class VaultTools:
         if not version:
             raise _err("informe a 'version' devolvida por read_file")
         try:
+            current, found = self.vault.read_text(rel)
+            if found.version == version:  # else the write refuses it as changed
+                self._check_task_note(rel, content, current)
             meta = self.vault.write_text(rel, content, version, actor=actor, action="rewrite_note")
         except InvalidPath as exc:
             raise _err(str(exc)) from None
@@ -509,11 +522,70 @@ class VaultTools:
             raise _err(f"não foi possível ler o PDF {rel}: {exc}") from None
         return {"path": rel, "total_pages": total, "pages": text}
 
+    def _task_note_errors(self, rel: str, text: str) -> list[str]:
+        if not rel.lower().endswith(".md"):
+            return []
+        text = normalize_newlines(text)
+        doc = TaskDocument.parse(text)
+        looks_like_task = re.search(r"^\s*tipo:\s*['\"]?tarefa\b", "\n".join(doc.lines), re.M)
+        try:
+            fm = to_jsonable(doc.data())
+        except FrontmatterError as exc:
+            return [str(exc)] if looks_like_task else []
+        if fm.get("tipo") != "tarefa":
+            return []
+        task, errors = self.runtime.task_validator.validate(rel, fm)
+        if task and not errors:
+            errors = [m for found in task.field_errors.values() for m in found]
+            if problem := schedule_error(task, self.runtime.config):
+                errors.append(problem)
+            if task.id:
+                held = self.db.query_one("SELECT path FROM tasks WHERE id = ?", (task.id,))
+                if held and canonical(held["path"]) != canonical(rel):
+                    errors.append(f"id repetido ({task.id}), que é de {held['path']}")
+        try:
+            Document.parse(text).data()
+        except FrontmatterError as exc:
+            errors = errors or [str(exc)]
+        return errors
+
+    def _check_task_note(self, rel: str, new: str, old: str | None = None) -> None:
+        """A note tool may not leave a task invalid. What was already wrong may stay."""
+        if old is not None:
+            previous = TaskDocument.parse(old)
+            updated = TaskDocument.parse(normalize_newlines(new))
+            if previous.lines == updated.lines:
+                return
+            try:
+                old_fields = previous.data()
+            except FrontmatterError:
+                old_fields = {}  # let the existing validation below handle repairs
+            if old_fields.get("tipo") == "tarefa" and old_fields.get("id"):
+                try:
+                    new_fields = updated.data()
+                except FrontmatterError as exc:
+                    raise _err(f"tarefa inválida, nada foi gravado: {exc}") from None
+                if new_fields.get("tipo") != "tarefa" or new_fields.get("id") != old_fields["id"]:
+                    raise _err("o tipo e o id de uma tarefa existente devem ser preservados")
+        before = self._task_note_errors(rel, old) if old is not None else []
+        if added := [e for e in self._task_note_errors(rel, new) if e not in before]:
+            raise _err(
+                f"tarefa inválida, nada foi gravado: {'; '.join(added)};"
+                " use as ferramentas de tarefas"
+            )
+
     # ---- tasks ----------------------------------------------------------------------
 
     @staticmethod
     def _result(result: ActionResult) -> dict[str, Any]:
-        return {"id": result.task_id, "path": result.path, "result": result.message}
+        out = {"id": result.task_id, "path": result.path, "result": result.message}
+        if result.version is not None:
+            out["version"] = result.version
+        if result.plans is not None:
+            out["plans"] = result.plans
+        if result.undo is not None:
+            out["undo"] = result.undo
+        return out
 
     def _task_call(self, fn, *args, **kwargs) -> dict[str, Any]:
         try:
@@ -522,43 +594,223 @@ class VaultTools:
             raise _err(str(exc)) from None
         except VersionConflict:
             raise _err("a tarefa mudou enquanto era editada; tente de novo") from None
+        except StorageError as exc:
+            raise _err(f"não foi possível salvar, nada mudou; tente de novo ({exc})") from None
 
     def create_task(self, *, actor: str, **fields: Any) -> dict[str, Any]:
         return self._task_call(self.tasks.create, fields.pop("title", ""), actor=actor, **fields)
 
-    def list_tasks(self, filter: str = "today", limit: int = 50) -> dict[str, Any]:
-        if filter not in TASK_FILTERS:
-            raise _err(f"filtro inválido: {filter}; use um de {', '.join(TASK_FILTERS)}")
+    def _task_for_ai(self, row: dict[str, Any]) -> dict[str, Any]:
+        keys = (
+            "id", "path", "title", "status", "mode", "category", "deadline", "when_value",
+            "remind_at", "due_at", "repeat", "interval_after_done", "follow_up", "waiting_since",
+            "waiting_for", "area", "project",
+        )  # fmt: skip
+        out = {key: row.get(key) for key in keys}
+        if row["mode"] == "recorrente":
+            out["deadline"] = None
+        out["planned"] = [{"id": p["id"], "day": p["day"]} for p in board.planned(row)]
+        out["subtasks_done"], out["subtasks_total"] = row["checklist_done"], row["checklist_total"]
+        out["occurrence"] = row_token(row)
+        out["version"] = row["version"]
+        out["can_replan"] = board.can_replan(row, self.tasks.now().date())
+        if wrong := board.invalid(row):
+            out["invalid_fields"] = sorted(wrong)
+        return out
+
+    def list_tasks(self, filter: str = "today", limit: int = 50, offset: int = 0) -> dict[str, Any]:
+        if filter not in FILTERS:
+            raise _err(f"filtro inválido: {filter}; use um de {', '.join(FILTERS)}")
         try:
-            items = self.tasks.list(filter, limit=max(1, min(int(limit), 200)))
+            found = self.tasks.list(filter)
         except TaskError as exc:
             raise _err(str(exc)) from None
-        keys = (
-            "id", "path", "title", "status", "mode", "when_value", "remind_at", "due_at",
-            "repeat", "interval_after_done", "follow_up", "waiting_since", "area", "project",
-        )  # fmt: skip
-        return {"filter": filter, "tasks": [{k: t.get(k) for k in keys} for t in items]}
+        start = max(0, int(offset))
+        end = start + max(1, min(int(limit), 200))
+        return {
+            "filter": filter,
+            "today": self.tasks.now().date().isoformat(),
+            "total": len(found),
+            "next_offset": end if end < len(found) else None,
+            "tasks": [self._task_for_ai(task) for task in found[start:end]],
+        }
 
-    def complete_task(self, task: str, note: str | None = None, *, actor: str):
-        return self._task_call(self.tasks.complete, task, note, actor=actor)
+    def get_task(self, task: str) -> dict[str, Any]:
+        try:
+            found = self.tasks.details(task)
+        except (TaskError, StorageError) as exc:
+            raise _err(str(exc)) from None
+        return {
+            **self._task_for_ai(found["task"]),
+            "fields": found["fields"],
+            "plans": found["task"]["plans"],
+            "subtasks": [
+                {key: item[key] for key in ("number", "text", "done")} for item in found["subtasks"]
+            ],
+            "worked_days": found["worked_days"],
+            "suggested_next_day": found["next_day"],
+            "kept_work": found["kept_work"],
+            "can_undo_day": found["undo_day"] is not None,
+            "description": found["description"],
+            "history": found["history"],
+            "can_undo": found["can_undo"],
+            "problems": found["problems"],
+        }
+
+    def plan_task(self, task: str, days: list[str], *, actor: str):
+        return self._task_call(self.tasks.plan, task, days, actor=actor)
+
+    def move_task_plan(
+        self,
+        task: str,
+        plan: str,
+        day: str,
+        reason: str | None = None,
+        from_day: str | None = None,
+        *,
+        actor: str,
+    ):
+        return self._task_call(
+            self.tasks.move_plan, task, plan, day, reason, actor=actor, from_day=from_day
+        )
+
+    def replan_task(
+        self,
+        task: str,
+        day: str,
+        reason: str | None = None,
+        plan: str | None = None,
+        from_day: str | None = None,
+        *,
+        actor: str,
+    ):
+        return self._task_call(
+            self.tasks.replan, task, day, reason, actor=actor, plan=plan, from_day=from_day
+        )
+
+    def cancel_task_plan(self, task: str, plan: str, reason: str | None = None, *, actor: str):
+        return self._task_call(self.tasks.cancel_plan, task, plan, reason, actor=actor)
+
+    def undo_task_planning(self, task: str, undo: str, *, actor: str):
+        return self._task_call(self.tasks.undo_planning, task, undo, actor=actor)
+
+    @staticmethod
+    def _brief(row: dict[str, Any], plan: dict[str, Any] | None = None) -> dict[str, Any]:
+        """A task in a list of days: get_task has the rest."""
+        keys = ("id", "title", "category", "status", "deadline", "due_at")
+        out = {key: row[key] for key in keys}
+        out["subtasks_done"], out["subtasks_total"] = row["checklist_done"], row["checklist_total"]
+        return {**out, "plan": plan["id"]} if plan else out
+
+    def week_plan(self) -> dict[str, Any]:
+        week = self.tasks.week_board()
+        return {
+            "today": week.days[0].day.isoformat(),
+            "next_week_day": next(d.day.isoformat() for d in week.days if d.next_week),
+            "days": [
+                {
+                    "day": d.day.isoformat(),
+                    "weekday": WEEKDAYS_LONG[d.day.weekday()],
+                    "workday": d.workday,
+                    "holiday": d.holiday,
+                    "tasks": [self._brief(p.task, p.plan) for p in d.tasks],
+                }
+                for d in week.days
+            ],
+            "late": [self._brief(t) for t in week.late],
+            "unplanned": [self._brief(t) for t in week.unplanned],
+            "later": [{**self._brief(p.task, p.plan), "day": p.plan["day"]} for p in week.later],
+            "invalid": [self._brief(t) for t in week.broken],
+        }
+
+    def tomorrow_plan(self) -> dict[str, Any]:
+        shown = self.tasks.tomorrow_board()
+        return {
+            "day": shown.day.isoformat(),
+            "holiday": self.runtime.holidays.dates.get(shown.day),
+            "planned": [self._brief(t) for t in shown.planned],
+            "due_not_planned": [self._brief(t) for t in shown.due],
+            "notices": [self._brief(t) for t in shown.notices],
+            "still_open_today": [self._brief(t) for t in shown.open_today],
+        }
+
+    def end_task_day(self, task: str, *, actor: str, **fields: Any):
+        return self._task_call(self.tasks.end_day, task, actor=actor, **fields)
+
+    def undo_task_day(self, task: str, plan: str | None = None, *, actor: str):
+        return self._task_call(self.tasks.undo_day, task, plan, actor=actor)
+
+    def update_work_log(
+        self,
+        task: str,
+        plan: str,
+        minutes: int | None = None,
+        note: str | None = None,
+        *,
+        actor: str,
+    ):
+        return self._task_call(self.tasks.update_work, task, plan, minutes, note, actor=actor)
+
+    def add_subtasks(
+        self, task: str, subtasks: list[str], position: int | None = None, *, actor: str
+    ):
+        return self._task_call(
+            self.tasks.add_subtasks, task, subtasks, position=position, actor=actor
+        )
+
+    def update_subtask(self, task: str, subtask: str, *, actor: str, **fields: Any):
+        return self._task_call(self.tasks.update_subtask, task, subtask, actor=actor, **fields)
+
+    def remove_subtask(self, task: str, subtask: str, number: int | None = None, *, actor: str):
+        return self._task_call(self.tasks.remove_subtask, task, subtask, number=number, actor=actor)
+
+    def complete_task(
+        self, task: str, note: str | None = None, occurrence: str | None = None, *, actor: str
+    ):
+        return self._task_call(self.tasks.complete, task, note, token=occurrence, actor=actor)
+
+    def undo_task_completion(
+        self, task: str, occurrence: str | None = None, version: str | None = None, *, actor: str
+    ):
+        return self._task_call(
+            self.tasks.undo_completion, task, token=occurrence, version=version, actor=actor
+        )
 
     def snooze_task(self, task: str, until: str, *, actor: str):
         return self._task_call(self.tasks.snooze, task, until, actor=actor)
 
     def mark_waiting(
-        self, task: str, follow_up_in: str | None = None, note: str | None = None, *, actor: str
+        self,
+        task: str,
+        follow_up_in: str | None = None,
+        note: str | None = None,
+        *,
+        actor: str,
+        **fields: Any,
     ):
-        return self._task_call(self.tasks.mark_waiting, task, follow_up_in, note, actor=actor)
+        return self._task_call(
+            self.tasks.mark_waiting, task, follow_up_in, note, actor=actor, **fields
+        )
 
-    def resume_task(self, task: str, note: str | None = None, *, actor: str):
-        return self._task_call(self.tasks.resume, task, note, actor=actor)
+    def still_waiting(self, task: str, follow_up_on: str | None = None, *, actor: str):
+        return self._task_call(self.tasks.still_waiting, task, follow_up_on, actor=actor)
+
+    def resume_task(
+        self,
+        task: str,
+        note: str | None = None,
+        days: list[str] | None = None,
+        *,
+        actor: str,
+    ):
+        return self._task_call(self.tasks.resume, task, note, days=days, actor=actor)
 
     def update_task(self, task: str, fields: dict[str, Any], *, actor: str):
         fields = dict(fields or {})
         description = fields.pop("descricao", None)
         return self._task_call(self.tasks.update, task, fields, description, actor=actor)
 
-    def cancel_task(self, task: str, reason: str, *, actor: str):
+    def cancel_task(self, task: str, reason: str | None = None, *, actor: str):
         return self._task_call(self.tasks.cancel, task, reason, actor=actor)
 
     # ---- habits and system -------------------------------------------------------------

@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% from "_tasks.html" import assets, flashes, sections, sheet, task_row, follow_up_link with context %}
+{% block title %}Outras tarefas · Assistente{% endblock %}
+{% block head %}{{ assets() }}{% endblock %}
+{% block content %}
+<div class="tasks-page">
+  <header class="head head-row"><h1>Tarefas<span class="wide-only head-section"> · Outras</span></h1></header>
+  {{ sections('outras') }}
+  {{ flashes(msg, error) }}
+  <nav class="chips" aria-label="Filtros">
+    {% for key, (label, _) in views.items() %}
+    <a class="chip" href="/tarefas/outras?f={{ key }}" {% if key == current %}aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  {% if current == 'recorrentes' %}
+  <details class="block-section">
+    <summary>Nova tarefa recorrente</summary>
+    <form method="post" action="/tarefas/nova">
+      <input type="hidden" name="volta" value="/tarefas/outras?f=recorrentes">
+      <input type="hidden" name="recorrente" value="1">
+      <label class="field"><span>Título</span><input type="text" name="titulo" maxlength="500" required></label>
+      <label class="field"><span>Primeira execução</span><input type="date" name="quando"></label>
+      <label class="field"><span>Horário do aviso</span><input type="time" name="hora"></label>
+      <label class="field"><span>Regra de repetição (RRULE)</span><input type="text" name="repetir" placeholder="FREQ=WEEKLY;BYDAY=MO"></label>
+      <label class="field"><span>Ou intervalo após concluir</span><input type="text" name="intervalo_apos_conclusao" placeholder="6 meses"></label>
+      <button class="btn primary">Salvar</button>
+    </form>
+  </details>
+  {% endif %}
+  <div id="task-board" data-today="{{ tasks_today.isoformat() }}" data-tz="{{ tz_name }}">
+    {% if groups %}
+    {% for day, items in groups %}
+    <section data-group="{{ day.isoformat() if day else 'sem-cobranca' }}">
+      <h3 class="task-group">{{ waiting_heading(day, tasks_today) }} <small>{{ items|length }}</small></h3>
+      <ul class="task-list">
+        {% for t in items %}
+        {% call task_row(t, tasks_today, 'aguardando') %}{% if t.id %}{{ follow_up_link(t) }}{% endif %}{% endcall %}
+        {% endfor %}
+      </ul>
+    </section>
+    {% endfor %}
+    {% elif found %}
+    <ul class="task-list">
+      {% for t in found %}{{ task_row(t, tasks_today, 'outras', can_undo=(t.status == 'feita')) }}{% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted today-empty">Nenhuma tarefa aqui.</p>
+    {% endif %}
+  </div>
+</div>
+{{ sheet() }}
+{% endblock %}

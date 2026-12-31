@@ -12,6 +12,7 @@ import datetime as dt
 import logging
 import posixpath
 import re
+import threading
 from collections.abc import Callable
 
 from ..index.indexer import Indexer
@@ -28,6 +29,7 @@ from ..storage.base import (
 from .frontmatter import normalize_newlines
 from .paths import (
     ProtectedPath,
+    canonical,
     check_changeable,
     check_writable,
     in_finance_notes,
@@ -41,6 +43,7 @@ from .paths import (
 log = logging.getLogger(__name__)
 
 INVALID_NAME_CHARS = '\\/:*?"<>|'
+NAME_BYTES_MAX = 150  # leaves room for " (2).md" within the 255 bytes a file system allows
 
 
 class Vault:
@@ -49,6 +52,13 @@ class Vault:
         self.db = db
         self.indexer = indexer
         self.runtime = runtime
+        self._locks: dict[str, threading.RLock] = {}
+        self._locks_guard = threading.Lock()
+
+    def _lock(self, path: str) -> threading.RLock:
+        """One writer per file in this process: a read-modify-write never loses another's."""
+        with self._locks_guard:
+            return self._locks.setdefault(canonical(path), threading.RLock())
 
     # ---- reading -------------------------------------------------------
 
@@ -71,6 +81,19 @@ class Vault:
         action: str,
         summary: str = "",
         finance: bool = False,
+    ) -> FileMeta:
+        with self._lock(path):
+            return self._write(path, text, expected_version, actor, action, summary, finance)
+
+    def _write(
+        self,
+        path: str,
+        text: str,
+        expected_version: str | None,
+        actor: str,
+        action: str,
+        summary: str,
+        finance: bool,
     ) -> FileMeta:
         rel = check_writable(path, self.runtime.config, finance=finance)
         data = normalize_newlines(text).encode("utf-8")
@@ -125,6 +148,7 @@ class Vault:
         summary: str = "",
         create: Callable[[], str] | None = None,
         finance: bool = False,
+        expected_version: str | None = None,
     ) -> FileMeta:
         """Read-modify-write with optimistic concurrency.
 
@@ -132,9 +156,25 @@ class Vault:
         so it must only change what the operation is about. `create` builds the
         initial text when the file does not exist. `finance` is only for the
         finance service: it opens the finance data and the properties of finance
-        notes (see `paths`).
+        notes (see `paths`). With `expected_version`, a stale edit is refused.
         """
         check_writable(path, self.runtime.config, finance=finance)
+        with self._lock(path):
+            return self._update(
+                path, transform, actor, action, summary, create, finance, expected_version
+            )
+
+    def _update(
+        self,
+        path: str,
+        transform: Callable[[str], str],
+        actor: str,
+        action: str,
+        summary: str,
+        create: Callable[[], str] | None,
+        finance: bool,
+        expected_version: str | None,
+    ) -> FileMeta:
         for attempt in range(2):
             try:
                 text, meta = self.read_text(path)
@@ -143,6 +183,8 @@ class Vault:
                 if create is None:
                     raise
                 text, version = create(), None
+            if expected_version is not None and version != expected_version:
+                raise VersionConflict(f"o arquivo mudou: {path}")
             new_text = transform(text)
             if version is not None and new_text == text:
                 return meta
@@ -171,9 +213,10 @@ class Vault:
         return self._move(source, destination, actor, action)
 
     def _move(self, source: str, destination: str, actor: str, action: str) -> FileMeta:
-        meta = self.storage.move(source, destination)
-        self.indexer.remove(source)
-        self.indexer.index(meta)
+        with self._lock(source):
+            meta = self.storage.move(source, destination)
+            self.indexer.remove(source)
+            self.indexer.index(meta)
         self.audit(actor, action, meta.path, f"de {source}")
         return meta
 
@@ -234,4 +277,5 @@ def unique_path(path: str, exists: Callable[[str], bool]) -> str:
 def safe_filename(title: str) -> str:
     name = "".join("-" if c in INVALID_NAME_CHARS or ord(c) < 32 else c for c in title)
     name = name.strip(" .")  # a leading dot would make a hidden file
+    name = name.encode()[:NAME_BYTES_MAX].decode(errors="ignore").rstrip(" .")
     return name or "Sem título"

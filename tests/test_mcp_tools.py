@@ -127,7 +127,9 @@ def test_read_document(tools, vault_dir):
         parse_pages("4-2", 9)
 
 
-def test_task_tools(tools, vault_dir):
+def test_task_tools(tools, services, clock, vault_dir):
+    clock.set(2026, 12, 20, 9, 0)
+    clock.install(services)
     created = tools.create_task(
         actor=ACTOR,
         title="Ligar para a construtora",

@@ -8,80 +8,112 @@ of that operation.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import logging
 import posixpath
 import re
 import sqlite3
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from ..storage.base import InvalidPath, NotFound
-from ..vault.frontmatter import Document, FrontmatterError, to_jsonable
+from ..storage.base import AlreadyExists, InvalidPath, NotFound, VersionConflict
+from ..vault.frontmatter import FrontmatterError, normalize_newlines, to_jsonable
 from ..vault.paths import check_writable
 from ..vault.service import Vault, safe_filename, unique_path
+from . import board, transitions
+from .checklist import (
+    CHECKLIST_HEADING,
+    add_items,
+    change_item,
+    checklist_items,
+    description_of,
+    find_item,
+    has_checklist,
+    item_text,
+    progress_text,
+    remove_item,
+    removed_text,
+    with_description,
+)
+from .document import TaskDocument
 from .durations import Duration, DurationError
+from .history import (
+    HISTORY_HEADING,
+    append_history,
+    history_entries,
+    history_start,
+)
 from .model import (
     CANCELLED,
+    DATE_FIELDS,
     DONE,
+    FIELD_ORDER,
+    NO,
+    NO_FOLLOW_UP,
     ONCE,
     OPEN,
     RECURRING,
     WAITING,
     Task,
+    TaskError,
     as_date,
     format_when,
     new_id,
+    one_line,
     parse_when,
+    preceding,
+    yaml_when,
 )
-from .schedule import follow_up, next_occurrence
+from .planning import (
+    DEFAULT_CATEGORY,
+    PLAN_DONE,
+    PLANNED,
+    PLANNING_FIELDS,
+    PLANS,
+    WORKED,
+    parse_day,
+)
+from .schedule import (
+    next_follow_up,
+    occurrence_key,
+    reminder_basis,
+    schedule_error,
+)
+from .transitions import day_to_plan, new_plan_id
+from .week import Tomorrow, Week, tomorrow_board, week_board
 
-log = logging.getLogger(__name__)
-HISTORY_HEADING = "## Histórico"
-_WIKILINK = re.compile(r"^\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]$")
-FIELD_ORDER = [
-    "tipo",
-    "id",
-    "titulo",
-    "status",
-    "modo",
-    "quando",
-    "lembrar",
-    "repetir",
-    "intervalo_apos_conclusao",
-    "insistir",
-    "insistir_max",
-    "aguardando_desde",
-    "cobrar_em",
-    "ultima_conclusao",
-    "area",
-    "projeto",
-    "espaco",
-    "formulario",
-    "ignorar_silencio",
-    "criada_em",
-    "criada_por",
+__all__ = [
+    "ActionResult",
+    "TaskError",
+    "TaskService",
+    "append_history",
+    "description_of",
+    "history_entries",
+    "parse_link",
 ]
 
-
-class TaskError(ValueError):
-    pass
-
-
-DATE_FIELDS = ("quando", "aguardando_desde", "ultima_conclusao")
-
-
-def yaml_when(value: dt.date | dt.datetime | str | None):
-    """Value to write for a date field: plain YAML date when there is no time,
-    'AAAA-MM-DD HH:MM' text otherwise (matches hand-written vault files)."""
-    if isinstance(value, str):
-        try:
-            value = parse_when(value)
-        except ValueError:
-            return value
-    if isinstance(value, dt.datetime):
-        return value.strftime("%Y-%m-%d %H:%M")
-    return value
+log = logging.getLogger(__name__)
+_FIELD_NAME = re.compile(r"\w(?:[\w .-]*\w)?")
+_WIKILINK = re.compile(r"^\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]$")
+# History says what these changed from and to.
+SAID_WITH_VALUES = ("categoria", "prazo", "quando")
+FILTERS = (
+    "today",
+    "overdue",
+    "worked_today",
+    "follow_up",
+    "deadlines",
+    "reminders",
+    "waiting",
+    "upcoming",
+    "recurring",
+    "finished_today",
+    "invalid",
+    "done",
+    "all",
+)
 
 
 @dataclass
@@ -89,48 +121,40 @@ class ActionResult:
     task_id: str | None
     path: str
     message: str
+    version: str | None = None
+    plans: list[dict[str, Any]] | None = None
+    undo: str | None = None  # after a change of days: what undo_planning takes
 
 
-def append_history(body: str, stamp: str, text: str) -> str:
-    """Append '- stamp: text' at the end of the '## Histórico' section (created if missing)."""
-    line = f"- {stamp}: {text}"
-    lines = body.split("\n")
+class Quiet(str):
+    """Said to whoever asked, but not a line of the history: checking a subtask, say."""
+
+
+NOTES_EDITED = "editada (notas)"
+
+
+def text_fingerprint(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def follow_up_day(value: Any, today: dt.date) -> dt.date | str:
+    """The day to ask about a waiting task again, or 'não'."""
+    if value in NO:
+        return NO_FOLLOW_UP
     try:
-        start = next(i for i, ln in enumerate(lines) if ln.strip() == HISTORY_HEADING)
-    except StopIteration:
-        trimmed = body.rstrip("\n")
-        sep = "\n\n" if trimmed else ""
-        return f"{trimmed}{sep}{HISTORY_HEADING}\n{line}\n"
-    end = len(lines)
-    for i in range(start + 1, len(lines)):
-        if re.match(r"^#{1,2} ", lines[i]):
-            end = i
-            break
-    insert_at = end
-    while insert_at > start + 1 and not lines[insert_at - 1].strip():
-        insert_at -= 1
-    lines.insert(insert_at, line)
-    out = "\n".join(lines)
-    return out if out.endswith("\n") else out + "\n"
+        day = parse_day(value, "dia da cobrança")
+    except ValueError as exc:
+        raise TaskError(str(exc)) from None
+    if day <= today:
+        raise TaskError("o dia da cobrança deve ser depois de hoje; para hoje, retome a tarefa")
+    return day
 
 
-def history_entries(body: str) -> list[str]:
-    lines = body.split("\n")
-    out, inside = [], False
-    for ln in lines:
-        if ln.strip() == HISTORY_HEADING:
-            inside = True
-            continue
-        if inside and re.match(r"^#{1,2} ", ln):
-            break
-        if inside and ln.startswith("- "):
-            out.append(ln[2:])
-    return out
-
-
-def description_of(body: str) -> str:
-    idx = body.find(HISTORY_HEADING)
-    return (body[:idx] if idx >= 0 else body).strip()
+def _next_date(task: dict[str, Any]) -> tuple:
+    """The first of a task's dates, whichever kind it is."""
+    days = [plan["day"] for plan in board.planned(task)]
+    days += [day[:10] for day in (task["deadline"], task["due_at"]) if day]
+    return (not days, min(days, default=""), board.order(task))
 
 
 def parse_link(link: str | None) -> tuple[str, str] | None:
@@ -150,6 +174,7 @@ class TaskService:
         self.vault = vault
         self.db = vault.db
         self.runtime = vault.runtime
+        self._creating = threading.Lock()  # picking a free file name and taking it
 
     # ---- time ------------------------------------------------------------
 
@@ -170,52 +195,170 @@ class TaskService:
             raise TaskError(f"tarefa não encontrada: {ref}")
         return row
 
-    def load(self, ref: str) -> tuple[Task, Document]:
+    def load(self, ref: str) -> tuple[Task, TaskDocument]:
         row = self.resolve(ref)
         text, _ = self.vault.read_text(row["path"])
-        doc = Document.parse(text)
+        doc = TaskDocument.parse(text)
         return self._validate(row["path"], doc), doc
 
-    def _validate(self, path: str, doc: Document) -> Task:
+    def _validate(self, path: str, doc: TaskDocument) -> Task:
         try:
             fm = to_jsonable(doc.data())
         except FrontmatterError as exc:
             raise TaskError(f"{path}: {exc}") from None
         task, errors = self.runtime.task_validator.validate(path, fm)
+        if not errors and (problem := schedule_error(task, self.runtime.config)):
+            errors = [problem]
         if errors:
             raise TaskError("tarefa inválida: " + "; ".join(errors))
         return task
 
-    def list(self, filter_: str = "all", limit: int = 200) -> list[dict[str, Any]]:
-        today = self.now().date().isoformat()
-        tomorrow = (self.now().date() + dt.timedelta(days=1)).isoformat()
+    def list(self, filter_: str = "all", limit: int | None = None) -> list[dict[str, Any]]:
+        """The tasks of one view. `today` and `overdue` are what Hoje shows: plans and
+        deadlines. Reminders are their own view, `reminders`."""
+        found = self._view(filter_)
+        return found if limit is None else found[:limit]
+
+    def _view(self, name: str) -> list[dict[str, Any]]:
+        today = self.now().date()
+        if name in ("today", "overdue", "worked_today", "follow_up", "invalid", "finished_today"):
+            shown = self.today_board()
+            return {
+                "today": shown.planned,
+                "overdue": shown.late,
+                "worked_today": shown.worked,
+                "follow_up": shown.waiting,
+                "invalid": shown.broken,
+                "finished_today": shown.done,
+            }[name]
+        if name == "deadlines":
+            return [task for _, tasks in self.deadline_board() for task in tasks]
+        if name == "reminders":
+            shown = self.reminder_board()
+            return shown.past + shown.today + shown.coming
+        if name == "upcoming":
+            active = self.active_rows()
+            now_shown = board.today_board(active, today)
+            here = now_shown.late + now_shown.planned + now_shown.broken + now_shown.waiting
+            skip = {t["path"] for t in here}
+            return sorted((t for t in active if t["path"] not in skip), key=_next_date)
         where = {
-            "today": "status = 'aberta' AND due_at >= :today AND due_at < :tomorrow",
-            "overdue": "status = 'aberta' AND due_at < :today",
-            "waiting": "status = 'aguardando'",
-            "upcoming": "status = 'aberta' AND (due_at >= :tomorrow OR due_at IS NULL)",
-            "recurring": "mode = 'recorrente' AND status IN ('aberta', 'aguardando')",
-            "done": "status IN ('feita', 'cancelada')",
+            "waiting": "t.status = 'aguardando' AND t.form IS NULL",
+            "recurring": "t.mode = 'recorrente' AND t.status IN ('aberta', 'aguardando')",
+            "done": "t.status IN ('feita', 'cancelada') AND t.form IS NULL",
             "all": "1 = 1",
-        }.get(filter_)
+        }.get(name)
         if where is None:
-            raise TaskError(
-                f"filtro inválido: {filter_}"
-                " (use today, overdue, waiting, upcoming, recurring, all)"
-            )
-        if filter_ not in ("recurring", "all"):
-            where += " AND form IS NULL"
-        order = "f.modified_at DESC" if filter_ == "done" else "t.due_at IS NULL, t.due_at, t.title"
-        rows = self.db.query(
-            f"SELECT t.*, f.modified_at FROM tasks t JOIN files f ON f.path = t.path"
-            f" WHERE {where}"
-            f" ORDER BY {order} LIMIT :limit",
-            {"today": today, "tomorrow": tomorrow, "limit": limit},
+            raise TaskError(f"filtro inválido: {name} (use {', '.join(FILTERS)})")
+        found = self.rows(where)
+        if name == "done":
+            return sorted(found, key=lambda t: t["modified_at"] or "", reverse=True)
+        return sorted(found, key=lambda t: (t["due_at"] is None, t["due_at"] or "", t["title"]))
+
+    def details(self, ref: str) -> dict[str, Any]:
+        """One task with all that its screen, or an AI, needs to act on it."""
+        path = self.resolve(ref)["path"]
+        row = self.rows("t.path = ?", (path,))[0]
+        try:
+            task, doc = self.load(path)
+        except NotFound:
+            raise TaskError(f"arquivo da tarefa não encontrado: {path}") from None
+        today = self.now().date()
+        kept = transitions.kept_work(task, today, today)
+        return {
+            "task": row,
+            "fields": to_jsonable(doc.data()),
+            "description": description_of(doc.body),
+            "history": history_entries(doc.body),
+            "token": transitions.task_token(task),
+            "can_undo": transitions.undoable(task, doc.body, today)[0],
+            "can_replan": board.can_replan(row, today),
+            "subtasks": [
+                {"number": item.number, "text": item.text, "done": item.done, "depth": item.depth}
+                for item in checklist_items(doc.body)
+            ],
+            "worked_days": [
+                {
+                    "id": p.id,
+                    "day": p.day.isoformat(),
+                    "finished": p.status == PLAN_DONE,
+                    "minutes": p.minutes,
+                    "note": p.note,
+                    "checklist": p.progress,
+                }
+                for p in sorted(task.plans, key=lambda p: p.day)
+                if p.status in (WORKED, PLAN_DONE)
+            ],
+            "kept_work": {"minutes": kept.minutes, "note": kept.note} if kept else None,
+            "undo_day": getattr(transitions.day_undoable(task, doc.body, today), "plan_id", None),
+            "next_day": board.suggested_next_day(row, today).isoformat(),
+            "problems": [m for found in task.field_errors.values() for m in found],
+        }
+
+    # ---- screens ---------------------------------------------------------
+
+    def rows(self, where: str = "1 = 1", params: tuple | dict = ()) -> list[dict[str, Any]]:
+        """Indexed tasks, each with all its plans. No limit: the screens show every task."""
+        found = self.db.query(
+            "SELECT t.*, f.modified_at, f.version,"
+            " json_type(f.frontmatter, '$.planejamentos') IS NOT NULL AS has_planning"
+            f" FROM tasks t JOIN files f ON f.path = t.path WHERE {where}",
+            params,
         )
-        return [dict(r) for r in rows]
+        tasks = {r["path"]: {**dict(r), "plans": []} for r in found}
+        plans = self.db.query(
+            "SELECT p.path, p.id, p.day, p.status, p.minutes FROM task_plans p"
+            f" WHERE p.path IN (SELECT t.path FROM tasks t WHERE {where})"
+            " ORDER BY p.day, p.rowid",
+            params,
+        )
+        for p in plans:
+            if p["path"] in tasks:
+                tasks[p["path"]]["plans"].append(
+                    {k: p[k] for k in ("id", "day", "status", "minutes")}
+                )
+        return list(tasks.values())
+
+    def active_rows(self) -> list[dict[str, Any]]:
+        return self.rows("t.form IS NULL AND t.status IN ('aberta', 'aguardando')")
+
+    def today_board(self) -> board.Today:
+        today = self.now().date()
+        found = self.rows(
+            "t.form IS NULL AND (t.status IN ('aberta', 'aguardando')"
+            " OR (t.status = 'feita' AND substr(t.last_done, 1, 10) = :day))",
+            {"day": today.isoformat()},
+        )
+        return board.today_board(found, today)
+
+    def deadline_board(self) -> list[tuple[dt.date | None, list[dict[str, Any]]]]:
+        return board.deadline_board(self.active_rows())
+
+    def waiting_board(self) -> list[tuple[dt.date | None, list[dict[str, Any]]]]:
+        return board.waiting_board(self.active_rows(), self.now().date())
+
+    def week_board(self) -> Week:
+        return week_board(self.active_rows(), self.now().date(), self.runtime.holidays)
+
+    def tomorrow_board(self) -> Tomorrow:
+        return tomorrow_board(self.active_rows(), self.now().date())
+
+    def reminder_board(self) -> board.Reminders:
+        return board.reminder_board(self.active_rows(), self.now().date())
 
     def counts(self) -> dict[str, int]:
-        return {f: len(self.list(f)) for f in ("today", "overdue", "waiting")}
+        active = self.active_rows()
+        today = self.now().date()
+        shown = board.today_board(active, today)
+        return {
+            "today": len(shown.planned),
+            "overdue": len(shown.late),
+            "worked_today": len(shown.worked),
+            "waiting": sum(1 for t in active if t["status"] == WAITING),
+            "follow_up": len(shown.waiting),
+            "reminders": board.reminder_board(active, today).until_today,
+            "invalid": len(shown.broken),
+        }
 
     # ---- writing helpers -------------------------------------------------
 
@@ -224,35 +367,73 @@ class TaskService:
         ref: str,
         actor: str,
         action: str,
-        change: Callable[[Task, Document, dt.datetime], str | None],
+        change: Callable[[Task, TaskDocument, dt.datetime], str | list[str] | None],
+        *,
         resolution: str | None = None,
+        always_resolves: bool = False,
+        expect: str | None = None,
+        version: str | None = None,
     ) -> ActionResult:
+        """One read-modify-write of a task.
+
+        `change` edits the document and returns what the history says: none means nothing
+        changed. `resolution` closes the open reminder occurrence if the edit moved the
+        reminder, or in any case with `always_resolves` (answers to the reminder itself).
+        `expect` is the occurrence a notification was about.
+        """
         row = self.resolve(ref)
         path = row["path"]
-        message: dict[str, str] = {}
+        done: dict[str, Any] = {}
 
         def transform(text: str) -> str:
-            doc = Document.parse(text)
+            done.clear()
+            doc = TaskDocument.parse(text)
             task = self._validate(path, doc)
+            raw = to_jsonable(doc.data())
+            if expect is not None and occurrence_key(task, self.runtime.config) != expect:
+                raise TaskError("este aviso é de outra ocorrência ou já foi resolvido")
             now = self.now()
-            note = change(task, doc, now)
-            if note:
-                message["text"] = note
-                if not task.is_routine:
-                    doc.body = append_history(doc.body, now.strftime("%Y-%m-%d %H:%M"), note)
+            try:
+                said = change(task, doc, now)
+            except FrontmatterError as exc:
+                raise TaskError(str(exc)) from None
+            if not said:
+                return text
+            lines = [said] if isinstance(said, str) else said
+            done["message"] = lines[-1]
+            if not task.is_routine and not isinstance(said, Quiet):
+                stamp = now.strftime("%Y-%m-%d %H:%M")
+                for line in lines:
+                    doc.body = append_history(doc.body, stamp, one_line(line))
             new_text = doc.render()
-            self._validate(path, Document.parse(new_text))  # never write an invalid task
+            written = TaskDocument.parse(new_text)
+            after = self._validate(path, written)  # never write an invalid task
+            new_raw = to_jsonable(written.data())
+            for name in PLANNING_FIELDS:
+                # What was typed wrong by hand may stay; the app doesn't write more of it.
+                if name in after.field_errors and raw.get(name) != new_raw.get(name):
+                    raise TaskError("tarefa inválida: " + "; ".join(after.field_errors[name]))
+            cfg = self.runtime.config
+            moved = reminder_basis(task, cfg) != reminder_basis(after, cfg)
+            done["resolves"] = moved or always_resolves
             return new_text
 
         try:
-            self.vault.update_text(path, transform, actor=actor, action=action, summary=action)
+            meta = self.vault.update_text(
+                path,
+                transform,
+                actor=actor,
+                action=action,
+                summary=action,
+                expected_version=version,
+            )
         except NotFound:
             raise TaskError(f"arquivo da tarefa não encontrado: {path}") from None
         except InvalidPath as exc:
             raise TaskError(str(exc)) from None
-        if resolution and row["id"]:
+        if resolution and row["id"] and done.get("resolves"):
             self.resolve_occurrences(row["id"], resolution)
-        return ActionResult(row["id"], path, message.get("text", ""))
+        return ActionResult(row["id"], path, done.get("message", "sem alterações"), meta.version)
 
     def resolve_occurrences(self, task_id: str, resolution: str) -> None:
         self.db.execute(
@@ -263,31 +444,290 @@ class TaskService:
 
     @staticmethod
     def _with_note(text: str, note: str | None) -> str:
-        return f"{text} ({note.strip()})" if note and note.strip() else text
+        note = one_line(note)
+        return f"{text} ({note})" if note else text
 
     # ---- transitions -----------------------------------------------------
 
-    def complete(self, ref: str, note: str | None = None, *, actor: str) -> ActionResult:
-        def change(task: Task, doc: Document, now: dt.datetime) -> str | None:
-            if not task.active:
-                raise TaskError(f"a tarefa já está '{task.status}'")
-            if not task.recurring:
-                doc.set("status", DONE)
-                return self._with_note("concluída", note)
-            nxt = next_occurrence(task, now.date())
-            doc.set("ultima_conclusao", now.date(), after=["intervalo_apos_conclusao", "repetir"])
-            if task.status == WAITING:
-                doc.set("status", OPEN)
-                doc.delete("aguardando_desde")
-            if nxt is None:
-                doc.set("status", DONE)
-                return self._with_note("concluída (repetição encerrada)", note)
-            doc.set("quando", yaml_when(nxt), after=["modo"])
-            return self._with_note(f"concluída; próxima em {format_when(nxt)}", note)
+    def complete(
+        self,
+        ref: str,
+        note: str | None = None,
+        *,
+        actor: str,
+        token: str | None = None,
+        expect: str | None = None,
+    ) -> ActionResult:
+        """`token` (see transitions.token_of) or a notification's `expect` name the
+        occurrence, so repeating the call can't finish the next one."""
 
-        return self._edit(ref, actor, "complete_task", change, resolution="feita")
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> list[str]:
+            named = expect is not None
+            return transitions.complete(task, doc, now.date(), note, token=token, named=named)
 
-    def snooze(self, ref: str, until: str | dt.date | dt.datetime, *, actor: str) -> ActionResult:
+        return self._edit(
+            ref,
+            actor,
+            "complete_task",
+            change,
+            resolution="feita",
+            always_resolves=True,
+            expect=expect,
+        )
+
+    def undo_completion(
+        self, ref: str, *, actor: str, token: str | None = None, version: str | None = None
+    ) -> ActionResult:
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> list[str]:
+            return transitions.undo(task, doc, now.date(), token)
+
+        if version is None:
+            version = self.rows("t.path = ?", (self.resolve(ref)["path"],))[0]["version"]
+        return self._edit(
+            ref, actor, "undo_task_completion", change, resolution="alterada", version=version
+        )
+
+    def can_undo(self, ref: str) -> bool:
+        try:
+            task, doc = self.load(ref)
+        except (TaskError, NotFound):
+            return False
+        return transitions.undoable(task, doc.body, self.now().date())[0]
+
+    # ---- planning --------------------------------------------------------
+    # None of these touches a reminder. Each result says how to undo it.
+
+    def _edit_plans(
+        self,
+        ref: str,
+        actor: str,
+        action: str,
+        change: Callable[[Task, TaskDocument, dt.date], list[str]],
+    ) -> ActionResult:
+        undo: list[str | None] = [None]
+
+        def planning(task: Task, doc: TaskDocument, now: dt.datetime) -> list[str]:
+            undo[0] = None
+            lines = change(task, doc, now.date())
+            if lines:
+                after = self._validate(task.path, TaskDocument.parse(doc.render()))
+                undo[0] = transitions.planning_undo(task.plans, after.plans)
+            return lines
+
+        result = self._edit(ref, actor, action, planning)
+        result.undo = undo[0]
+        return result
+
+    def plan(self, ref: str, days: Any, *, actor: str) -> ActionResult:
+        wanted = [days] if isinstance(days, str | dt.date) else list(days or [])
+        result = self._edit_plans(
+            ref,
+            actor,
+            "plan_task",
+            lambda task, doc, today: transitions.plan_days(task, doc, wanted, today),
+        )
+        applied = {transitions.parse_plan_day(day).isoformat() for day in wanted}
+        row = self.rows("t.path = ?", (result.path,))[0]
+        result.plans = [p for p in board.planned(row) if p["day"] in applied]
+        return result
+
+    def move_plan(
+        self,
+        ref: str,
+        plan: str,
+        day: Any,
+        reason: str | None = None,
+        *,
+        actor: str,
+        from_day: Any = None,
+    ) -> ActionResult:
+        destination = transitions.parse_plan_day(day)
+        origin = transitions.parse_plan_day(from_day) if from_day is not None else None
+        before = None
+
+        def change(task: Task, doc: TaskDocument, today: dt.date) -> list[str]:
+            nonlocal before
+            affected = frozenset(
+                p
+                for p in task.plans
+                if p.id == plan or (p.day == destination and p.status == PLANNED)
+            )
+            if before is not None and affected != before:
+                raise TaskError(
+                    "o planejamento mudou enquanto salvava; confira as datas e tente de novo"
+                )
+            before = affected
+            return transitions.move_plan(
+                task, doc, plan, destination, today, reason, from_day=origin
+            )
+
+        return self._edit_plans(ref, actor, "move_task_plan", change)
+
+    def replan(
+        self,
+        ref: str,
+        day: Any,
+        reason: str | None = None,
+        *,
+        actor: str,
+        plan: str | None = None,
+        from_day: Any = None,
+    ) -> ActionResult:
+        if plan is not None:
+            return self.move_plan(ref, plan, day, reason, actor=actor, from_day=from_day)
+
+        return self._edit_plans(
+            ref,
+            actor,
+            "replan_task",
+            lambda task, doc, today: transitions.replan(task, doc, day, today, reason),
+        )
+
+    def cancel_plan(
+        self, ref: str, plan: str, reason: str | None = None, *, actor: str
+    ) -> ActionResult:
+        return self._edit_plans(
+            ref,
+            actor,
+            "cancel_task_plan",
+            lambda task, doc, today: transitions.cancel_plan(task, doc, str(plan), reason),
+        )
+
+    def undo_planning(self, ref: str, undo: str, *, actor: str) -> ActionResult:
+        """`undo` comes from the result of one of the above."""
+
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> list[str]:
+            return transitions.undo_planning(task, doc, undo)
+
+        return self._edit(ref, actor, "undo_task_planning", change)
+
+    # ---- a day's work ------------------------------------------------------
+    # Nor these.
+
+    def end_day(
+        self,
+        ref: str,
+        days: Any = (),
+        *,
+        actor: str,
+        minutes: Any = None,
+        note: str | None = None,
+        worked_on: Any = None,
+        plan: str | None = None,
+    ) -> ActionResult:
+        """Worked on it, and it goes on: `days` are added to the ones already planned."""
+        wanted = [days] if isinstance(days, str | dt.date) else list(days or [])
+
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> list[str]:
+            return transitions.end_day(
+                task,
+                doc,
+                now.date(),
+                days=wanted,
+                minutes=minutes,
+                note=note,
+                worked_on=worked_on,
+                plan=plan,
+            )
+
+        return self._edit(ref, actor, "end_task_day", change)
+
+    def undo_day(self, ref: str, plan: str | None = None, *, actor: str) -> ActionResult:
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> list[str]:
+            return transitions.undo_day(task, doc, now.date(), plan)
+
+        return self._edit(ref, actor, "undo_task_day", change)
+
+    def undoable_day(self, ref: str) -> str | None:
+        """The plan of the day's work that can be undone."""
+        try:
+            task, doc = self.load(ref)
+        except (TaskError, NotFound):
+            return None
+        last = transitions.day_undoable(task, doc.body, self.now().date())
+        return last.plan_id if last else None
+
+    def update_work(
+        self, ref: str, plan: str, minutes: Any = None, note: str | None = None, *, actor: str
+    ) -> ActionResult:
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> list[str]:
+            return transitions.update_work(task, doc, str(plan), minutes, note)
+
+        return self._edit(ref, actor, "update_work_log", change)
+
+    # ---- checklist -----------------------------------------------------------
+    # Only removing one is history: it is the only change that loses text.
+
+    @staticmethod
+    def _with_checklist(task: Task) -> None:
+        if task.is_routine:
+            raise TaskError("rotinas de check-in não têm checklist")
+
+    def add_subtasks(
+        self,
+        ref: str,
+        texts: Any,
+        *,
+        actor: str,
+        position: int | None = None,
+        done: bool = False,
+    ) -> ActionResult:
+        wanted = [texts] if isinstance(texts, str) else list(texts or [])
+
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> str:
+            self._with_checklist(task)
+            doc.body = add_items(doc.body, wanted, at=position, done=done)
+            return Quiet(f"checklist: {progress_text(doc.body)}")
+
+        return self._edit(ref, actor, "add_subtasks", change)
+
+    def update_subtask(
+        self,
+        ref: str,
+        subtask: str,
+        *,
+        actor: str,
+        number: int | None = None,
+        text: str | None = None,
+        done: bool | None = None,
+    ) -> ActionResult:
+        """`subtask` is its text as the caller saw it, `number` its place in the list."""
+
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> str | None:
+            self._with_checklist(task)
+            item = find_item(doc.body, subtask, number)
+            body = change_item(doc.body, item, text, done)
+            if body == doc.body:
+                return None
+            doc.body = body
+            return Quiet(f"checklist: {progress_text(body)}")
+
+        return self._edit(ref, actor, "update_subtask", change)
+
+    def remove_subtask(
+        self, ref: str, subtask: str, *, actor: str, number: int | None = None
+    ) -> ActionResult:
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> str:
+            self._with_checklist(task)
+            item = find_item(doc.body, subtask, number)
+            gone = removed_text(doc.body, item)
+            doc.body = remove_item(doc.body, item)
+            return f"subtarefa excluída{' (feita)' if item.done else ''}: {gone}"
+
+        return self._edit(ref, actor, "remove_subtask", change)
+
+    # ---- reminders and status --------------------------------------------
+
+    def snooze(
+        self,
+        ref: str,
+        until: str | dt.date | dt.datetime,
+        *,
+        actor: str,
+        keep_time: bool = False,
+        expect: str | None = None,
+    ) -> ActionResult:
+        """`keep_time`: a day alone keeps the time the reminder had."""
         try:
             target = parse_when(until) if not isinstance(until, dt.date) else until
         except ValueError as exc:
@@ -297,30 +737,40 @@ class TaskService:
         if as_date(target) < self.now().date():
             raise TaskError("a nova data não pode estar no passado")
 
-        def change(task: Task, doc: Document, now: dt.datetime) -> str | None:
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> str | None:
             if not task.active:
                 raise TaskError(f"a tarefa está '{task.status}'")
             if task.status == WAITING:
-                # A waiting task is due at aguardando_desde + cobrar_em: move the follow-up.
-                days = (as_date(target) - as_date(task.waiting_since)).days
-                if days < 1:
-                    raise TaskError("para cobrar hoje, use 'Ainda esperando' ou retome a tarefa")
-                doc.set("cobrar_em", f"{days} {'dia' if days == 1 else 'dias'}", after=["status"])
+                doc.set("cobrar_em", as_date(target), after=preceding("cobrar_em"))
                 if isinstance(target, dt.datetime):
-                    doc.set("lembrar", target.strftime("%H:%M"), after=["quando", "modo"])
+                    doc.set("lembrar", target.strftime("%H:%M"), after=preceding("lembrar"))
                 return f"cobrança adiada para {format_when(target)}"
-            doc.set("quando", yaml_when(target), after=["modo"])
-            return f"adiada para {format_when(target)}"
+            new = target
+            timed = isinstance(task.when, dt.datetime) and not isinstance(target, dt.datetime)
+            if keep_time and timed:
+                new = dt.datetime.combine(target, task.when.time())
+            doc.set("quando", yaml_when(new), after=preceding("quando"))
+            return f"adiada para {format_when(new)}"
 
-        return self._edit(ref, actor, "snooze_task", change, resolution="adiada")
+        return self._edit(
+            ref,
+            actor,
+            "snooze_task",
+            change,
+            resolution="adiada",
+            always_resolves=True,
+            expect=expect,
+        )
 
-    def snooze_for(self, ref: str, span: str, *, actor: str) -> ActionResult:
+    def snooze_for(
+        self, ref: str, span: str, *, actor: str, expect: str | None = None
+    ) -> ActionResult:
         try:
             d = Duration.parse(span)
         except DurationError as exc:
             raise TaskError(str(exc)) from None
         target = d.add(self.now()) if d.is_subday else d.add(self.now().date())
-        return self.snooze(ref, target, actor=actor)
+        return self.snooze(ref, target, actor=actor, keep_time=True, expect=expect)
 
     def mark_waiting(
         self,
@@ -329,95 +779,231 @@ class TaskService:
         note: str | None = None,
         *,
         actor: str,
+        waiting_for: str | None = None,
+        follow_up_on: Any = None,
+        worked_today: bool = False,
+        minutes: Any = None,
+        work_note: str | None = None,
     ) -> ActionResult:
+        """It waits for someone or something: no day is left to work on it.
+
+        The follow-up is a day (`follow_up_on`) or a wait (`follow_up_in`). With neither there
+        is none. On a task that already waits, only what is given changes.
+        """
+        if follow_up_in and follow_up_on:
+            raise TaskError("use o dia da cobrança ou o intervalo, não os dois")
         if follow_up_in:
             try:
                 Duration.parse(follow_up_in)
             except DurationError as exc:
                 raise TaskError(str(exc)) from None
 
-        def change(task: Task, doc: Document, now: dt.datetime) -> str | None:
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> list[str] | None:
             if task.status in (DONE, CANCELLED):
                 raise TaskError(f"a tarefa está '{task.status}'")
-            doc.set("status", WAITING)
-            doc.set("aguardando_desde", now.date(), after=["status"])
-            span = follow_up_in or str(follow_up(task, self.runtime.config))
-            doc.set("cobrar_em", span, after=["aguardando_desde"])
-            return self._with_note(f"aguardando; cobrar em {span}", note)
+            if task.is_routine:
+                raise TaskError("rotinas de check-in não ficam aguardando")
+            today, already = now.date(), task.status == WAITING
+            given = follow_up_in or (follow_up_on and follow_up_day(follow_up_on, today))
+            edited, lines = False, []
+            if not already:
+                lines = transitions.stop_plans(
+                    task,
+                    doc,
+                    today,
+                    worked_today=worked_today,
+                    minutes=minutes,
+                    note=work_note,
+                )
+                doc.set("status", WAITING)
+                doc.set("aguardando_desde", today, after=preceding("aguardando_desde"))
+            elif worked_today:
+                raise TaskError("a tarefa já está aguardando; retome para registrar trabalho")
+            if given or not already:
+                given = given or NO_FOLLOW_UP
+                edited |= doc.set("cobrar_em", given, after=preceding("cobrar_em"))
+            who = one_line(waiting_for)
+            if who:
+                edited |= doc.set("aguardando_por", who, after=preceding("aguardando_por"))
+            elif waiting_for is not None or not already:
+                edited |= doc.delete("aguardando_por")
+            if already and not edited:
+                return None
+            parts = ["espera alterada" if already else "aguardando"]
+            if given:
+                none = given == NO_FOLLOW_UP
+                parts.append("sem cobrança" if none else f"cobrar em {to_jsonable(given)}")
+            if who:
+                parts.append(f"por: {who}")
+            return [*lines, self._with_note("; ".join(parts), note)]
 
         return self._edit(ref, actor, "mark_waiting", change, resolution="alterada")
 
-    def still_waiting(self, ref: str, *, actor: str) -> ActionResult:
-        def change(task: Task, doc: Document, now: dt.datetime) -> str | None:
+    def still_waiting(
+        self, ref: str, follow_up_on: Any = None, *, actor: str, expect: str | None = None
+    ) -> ActionResult:
+        """Ask again on another day ('não': never). It has been waiting since the same day."""
+
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> str | None:
             if task.status != WAITING:
                 raise TaskError("a tarefa não está aguardando")
-            doc.set("aguardando_desde", now.date())
-            return "ainda esperando; contagem reiniciada"
+            today = now.date()
+            if follow_up_on:
+                new = follow_up_day(follow_up_on, today)
+            else:
+                new = next_follow_up(task, self.runtime.config, today)
+            doc.set("cobrar_em", new, after=preceding("cobrar_em"))
+            if new == NO_FOLLOW_UP:
+                return "ainda esperando; sem cobrança"
+            return f"ainda esperando; cobrar em {to_jsonable(new)}"
 
-        return self._edit(ref, actor, "still_waiting", change, resolution="adiada")
+        return self._edit(
+            ref,
+            actor,
+            "still_waiting",
+            change,
+            resolution="adiada",
+            always_resolves=True,
+            expect=expect,
+        )
 
-    def resume(self, ref: str, note: str | None = None, *, actor: str) -> ActionResult:
-        def change(task: Task, doc: Document, now: dt.datetime) -> str | None:
-            if task.status == OPEN:
-                raise TaskError("a tarefa já está aberta")
-            doc.set("status", OPEN)
-            doc.delete("aguardando_desde")
-            return self._with_note("retomada", note)
+    def resume(
+        self,
+        ref: str,
+        note: str | None = None,
+        *,
+        actor: str,
+        token: str | None = None,
+        expect: str | None = None,
+        days: Any = (),
+    ) -> ActionResult:
+        """Back to open, planned for `days`. From 'feita' it is undoing the completion."""
+        wanted = [days] if isinstance(days, str | dt.date) else list(days or [])
 
-        return self._edit(ref, actor, "resume_task", change, resolution="alterada")
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> list[str]:
+            return transitions.resume(task, doc, now.date(), note, token, wanted)
 
-    def cancel(self, ref: str, reason: str, *, actor: str) -> ActionResult:
-        if not reason or not str(reason).strip():
-            raise TaskError("informe o motivo do cancelamento")
+        return self._edit(ref, actor, "resume_task", change, resolution="alterada", expect=expect)
 
-        def change(task: Task, doc: Document, now: dt.datetime) -> str | None:
-            if task.status == CANCELLED:
-                raise TaskError("a tarefa já está cancelada")
-            doc.set("status", CANCELLED)
-            return f"cancelada: {str(reason).strip()}"
+    def cancel(self, ref: str, reason: str | None = None, *, actor: str) -> ActionResult:
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> list[str]:
+            return transitions.cancel(task, doc, reason)
 
         return self._edit(ref, actor, "cancel_task", change, resolution="alterada")
 
     def update(
-        self, ref: str, fields: dict[str, Any], description: str | None = None, *, actor: str
+        self,
+        ref: str,
+        fields: dict[str, Any],
+        description: str | None = None,
+        *,
+        actor: str,
+        seen_description: str | None = None,
     ) -> ActionResult:
-        """Set frontmatter fields (Portuguese names); None removes a field."""
+        """Set frontmatter fields (Portuguese names); None removes a field.
+
+        `seen_description` fingerprints the notes the new ones were typed over: notes that
+        save themselves must not overwrite an edit made elsewhere in the meantime.
+        """
         if not isinstance(fields, dict):
             raise TaskError("'fields' deve ser um dicionário de campos do frontmatter")
         if "tipo" in fields and fields["tipo"] != "tarefa":
             raise TaskError("não é possível mudar o 'tipo' de uma tarefa")
         if "id" in fields:
             raise TaskError("o 'id' de uma tarefa não pode ser alterado")
+        if "status" in fields:
+            raise TaskError(
+                "'status' muda só pelas ações: complete_task, undo_task_completion,"
+                " cancel_task, mark_waiting ou resume_task"
+            )
+        if PLANS in fields:
+            raise TaskError(
+                "'planejamentos' muda só pelas ações: plan_task, move_task_plan,"
+                " replan_task, cancel_task_plan ou end_task_day"
+            )
+        for key, value in fields.items():
+            if not _FIELD_NAME.fullmatch(str(key)):
+                raise TaskError(f"nome de campo inválido: {key!r}")
+            if value is not None and not isinstance(value, str | int | float | dt.date):
+                raise TaskError(f"campo '{key}': use texto, número, data ou null")
+        if description is not None:
+            description = normalize_newlines(str(description)).strip()
+            if history_start(description) >= 0:
+                raise TaskError(f"a descrição não pode ter uma linha '{HISTORY_HEADING}'")
+            if has_checklist(description):
+                raise TaskError(
+                    f"as notas não podem ter uma linha '{CHECKLIST_HEADING}':"
+                    " adicione as subtarefas na checklist (add_subtasks)"
+                )
 
-        def change(task: Task, doc: Document, now: dt.datetime) -> str | None:
+        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> list[str] | None:
+            changed = []
+            was = to_jsonable(doc.data())
             for key, value in fields.items():
-                if value is None or value == "":
-                    doc.delete(key)
+                if key == "titulo" and isinstance(value, str):
+                    value = value.strip()
+                if key == "prazo" and value is None and key in was:
+                    edited = doc.set(key, None)
+                elif value is None or value == "":
+                    edited = doc.delete(key)
                 else:
                     if key in DATE_FIELDS:
                         value = yaml_when(value)
-                    doc.set(key, value, after=_preceding(key))
-            if description is not None:
-                hist = doc.body.find(HISTORY_HEADING)
-                tail = doc.body[hist:] if hist >= 0 else ""
-                doc.body = description.strip() + ("\n\n" + tail if tail else "\n")
-            changed = ", ".join(fields) or "descrição"
-            return f"editada ({changed})"
+                    edited = doc.set(key, value, after=preceding(key))
+                if not edited:
+                    continue
+                if key in SAID_WITH_VALUES:
+                    unset = DEFAULT_CATEGORY if key == "categoria" else "nenhum"
+                    new = to_jsonable(value) if value not in (None, "") else unset
+                    changed.append(f"{key}: {was.get(key) or unset} → {new}")
+                else:
+                    changed.append(key)
+            if description is not None and description != description_of(doc.body):
+                seen = text_fingerprint(description_of(doc.body))
+                if seen_description is not None and seen_description != seen:
+                    raise TaskError(
+                        "as notas mudaram em outro lugar; copie o que escreveu e reabra a tarefa"
+                    )
+                doc.body = with_description(doc.body, description)
+                if not changed:
+                    entries = history_entries(doc.body)
+                    again = f"{now:%Y-%m-%d} "
+                    if (
+                        entries
+                        and entries[-1].startswith(again)
+                        and (entries[-1].endswith(f": {NOTES_EDITED}"))
+                    ):
+                        return Quiet(NOTES_EDITED)  # saved as typed: one line is enough
+                changed.append("notas")
+            if not changed:
+                return None
+            history = []
+            if fields and not task.is_routine:
+                after = self._validate(task.path, TaskDocument.parse(doc.render()))
+                if after.recurring and "prazo" in fields and after.deadline is not None:
+                    raise TaskError("o prazo é para tarefas únicas; use 'quando' para recorrências")
+                if after.recurring and not task.recurring:
+                    history = transitions.close_plans(task, doc, "tarefa virou recorrente")
+            return [*history, f"editada ({', '.join(changed)})"]
 
         return self._edit(ref, actor, "update_task", change, resolution="alterada")
 
-    def apply_action(self, ref: str, action: str, *, actor: str) -> ActionResult:
-        """One-tap actions from notifications and the Hoje screen."""
+    def apply_action(
+        self, ref: str, action: str, *, actor: str, occurrence: str | None = None
+    ) -> ActionResult:
+        """One-tap actions. `occurrence` is what a notification was about: a stale one
+        changes nothing."""
+        known = {"actor": actor, "expect": occurrence}
         if action in ("done", "resolved"):
-            return self.complete(ref, actor=actor)
+            return self.complete(ref, **known)
         if action == "snooze1h":
-            return self.snooze_for(ref, "1 hora", actor=actor)
+            return self.snooze_for(ref, "1 hora", **known)
         if action == "tomorrow":
-            return self.snooze_for(ref, "1 dia", actor=actor)
+            return self.snooze_for(ref, "1 dia", **known)
         if action == "still_waiting":
-            return self.still_waiting(ref, actor=actor)
+            return self.still_waiting(ref, **known)
         if action == "resume":
-            return self.resume(ref, actor=actor)
+            return self.resume(ref, days=[self.now().date()], **known)
         raise TaskError(f"ação desconhecida: {action}")
 
     # ---- creation --------------------------------------------------------
@@ -451,7 +1037,12 @@ class TaskService:
         nag_every: str | None = None,
         nag_max: int | None = None,
         ignore_silence: bool = False,
+        due: str | dt.date | None = None,
+        category: str | None = None,
+        planned_days: Any = None,
+        subtasks: Any = None,
     ) -> ActionResult:
+        """`when` reminds, `due` is the deadline, `planned_days` are days to work on it."""
         title = (title or "").strip()
         if not title:
             raise TaskError("informe o título da tarefa")
@@ -459,12 +1050,27 @@ class TaskService:
             raise TaskError("use 'repeat' ou 'interval_after_done', não os dois")
         if when is not None and isinstance(when, dt.date):
             when = format_when(when)
+        if isinstance(due, dt.date):
+            due = format_when(due)
+        if isinstance(planned_days, str | dt.date):
+            planned_days = [planned_days]
+        items = [subtasks] if isinstance(subtasks, str) else list(subtasks or [])
+        items = [item_text(item) for item in items]
+        today = self.now().date()
+        recurring = bool(repeat or interval_after_done)
+        if recurring and (planned_days or due):
+            raise TaskError("tarefas recorrentes usam 'when', sem prazo ou planejamentos")
+        if not recurring and planned_days is None and not when:
+            planned_days = [today]
+        days = sorted({day_to_plan(day, today) for day in planned_days or []})
         fm: dict[str, Any] = {
             "tipo": "tarefa",
             "id": self._unique_id(),
             "titulo": title,
             "status": OPEN,
-            "modo": RECURRING if (repeat or interval_after_done) else ONCE,
+            "modo": RECURRING if recurring else ONCE,
+            "categoria": category or DEFAULT_CATEGORY,
+            "prazo": due or None,
             "quando": when or None,
             "lembrar": remind_at or None,
             "repetir": repeat or None,
@@ -477,10 +1083,18 @@ class TaskService:
             "criada_em": self.stamp(),
             "criada_por": actor,
         }
-        if fm["modo"] == RECURRING and not fm["quando"]:
-            fm["quando"] = self.now().date().isoformat()
         fm = {k: v for k, v in fm.items() if v is not None}
+        plans: list[dict[str, Any]] = []
+        for day in days:
+            plan_id = new_plan_id(fm["id"], str(plans))
+            plans.append({"id": plan_id, "dia": day, "status": PLANNED})
+        if not recurring:
+            fm[PLANS] = to_jsonable(plans)
         task, errors = self.runtime.task_validator.validate("(nova)", fm)
+        if not errors and (problem := schedule_error(task, self.runtime.config)):
+            errors = [problem]
+        if not errors:
+            errors = [m for found in task.field_errors.values() for m in found]
         if errors:
             raise TaskError("tarefa inválida: " + "; ".join(errors))
 
@@ -490,17 +1104,39 @@ class TaskService:
             wanted = check_writable(f"{base}/{safe_filename(title)}.md", self.runtime.config)
         except InvalidPath as exc:
             raise TaskError(str(exc)) from None
-        path = unique_path(wanted, self.vault.exists)
-        doc = Document(has_frontmatter=True)
+        doc = TaskDocument(has_frontmatter=True)
         for key in FIELD_ORDER:
-            if key in fm:
+            if key == PLANS:
+                if not recurring and not plans:
+                    doc.lines.append(f"{PLANS}: []")
+                for plan in plans:
+                    doc.add_item(PLANS, plan, after=preceding(PLANS))
+            elif key in fm:
                 doc.set(key, yaml_when(fm[key]) if key in DATE_FIELDS else fm[key])
-        body = (description or "").strip()
-        doc.body = append_history(body + "\n" if body else "", self.stamp(), "criada")
-        meta = self.vault.write_text(
-            path, doc.render(), None, actor=actor, action="create_task", summary=title
-        )
-        return ActionResult(fm["id"], meta.path, "criada")
+        body = normalize_newlines(description or "").strip()
+        if history_start(body) >= 0:
+            raise TaskError(f"a descrição não pode ter uma linha '{HISTORY_HEADING}'")
+        if items:
+            body = add_items(body, items).rstrip("\n")
+        stamp = self.stamp()
+        doc.body = append_history(body + "\n" if body else "", stamp, "criada")
+        for plan in plans:
+            line = f"planejada para {plan['dia'].isoformat()} ({plan['id']})"
+            doc.body = append_history(doc.body, stamp, line)
+        taken: set[str] = set()  # names the storage refused though the index didn't know them
+        with self._creating:
+            while True:
+                path = unique_path(wanted, lambda p: p in taken or self.vault.exists(p))
+                try:
+                    meta = self.vault.write_text(
+                        path, doc.render(), None, actor=actor, action="create_task", summary=title
+                    )
+                    break
+                except AlreadyExists:
+                    if len(taken) >= 20:
+                        raise
+                    taken.add(path)
+        return ActionResult(fm["id"], meta.path, "criada", meta.version)
 
     def _unique_id(self) -> str:
         while True:
@@ -509,13 +1145,13 @@ class TaskService:
                 return candidate
 
     def ensure_ids(self) -> int:
-        """Write an id into indexed tasks that lack one (hand-made or copied files)."""
+        """Keep assigning task IDs to hand-made and copied notes as before."""
         rows = self.db.query("SELECT path FROM tasks WHERE id IS NULL")
         for row in rows:
             new = self._unique_id()
 
             def transform(text: str, new=new) -> str:
-                doc = Document.parse(text)
+                doc = TaskDocument.parse(text)
                 doc.set("id", new, after=["tipo"])
                 data = doc.data()
                 if not data.get("criada_por"):
@@ -526,16 +1162,15 @@ class TaskService:
 
             try:
                 self.vault.update_text(
-                    row["path"], transform, actor="app", action="assign_id", summary=new
+                    row["path"],
+                    transform,
+                    actor="app",
+                    action="assign_id",
+                    summary=new,
                 )
             except NotFound:
                 continue
-            except InvalidPath as exc:  # one unwritable file must not stop the sync
+            except (InvalidPath, VersionConflict, FrontmatterError) as exc:
+                # one unwritable file must not stop the sync
                 log.warning("cannot write an id into %s: %s", row["path"], type(exc).__name__)
         return len(rows)
-
-
-def _preceding(key: str) -> list[str]:
-    if key in FIELD_ORDER:
-        return FIELD_ORDER[: FIELD_ORDER.index(key)]
-    return FIELD_ORDER

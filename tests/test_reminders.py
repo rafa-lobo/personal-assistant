@@ -98,7 +98,7 @@ def test_hourly_limit_folds_into_summary(services, engine):
         services.tasks.create(f"Tarefa {i}", actor="t", when="2026-10-25 15:00")
     sent = eng.run(at(DAY, 15, 0))
     assert len(sent) == 6  # max_por_hora: 6 -> 5 single pushes + 1 summary
-    assert sent[-1]["title"] == "3 lembretes pendentes" and sent[-1]["url"] == "/"
+    assert sent[-1]["title"] == "3 lembretes pendentes" and sent[-1]["url"] == "/tarefas/lembretes"
     assert eng.run(at(DAY, 15, 1)) == []  # budget used up this hour
 
 
@@ -107,8 +107,8 @@ def test_waiting_task_follow_up_on_fifth_day(services, engine):
     only_tasks(services, {"m4rc3nar"})  # aguardando since 2026-12-08, cobrar_em 5 dias, 09:30
     assert eng.run(at(dt.date(2026, 12, 13), 9, 29)) == []
     sent = eng.run(at(dt.date(2026, 12, 13), 9, 30))
-    assert sent[0]["body"] == "Aguardando há 5 dias"
-    assert [a["action"] for a in sent[0]["actions"]] == ["resolved", "still_waiting"]
+    assert sent[0]["body"] == "Aguardando resposta da marcenaria há 5 dias"
+    assert [a["action"] for a in sent[0]["actions"]] == ["resume", "still_waiting"]
 
 
 def test_completing_or_snoozing_resolves_occurrence(services, engine):

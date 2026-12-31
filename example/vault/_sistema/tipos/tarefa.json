@@ -2,6 +2,21 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$comment": "Default schema of the 'tarefa' type. A vault can override it at _sistema/tipos/tarefa.json. Dates are validated after YAML parsing, as text.",
   "title": "tarefa",
+  "examples": [
+    {
+      "tipo": "tarefa",
+      "id": "curso123",
+      "titulo": "Estudar a seção 3",
+      "status": "aberta",
+      "modo": "unica",
+      "categoria": "prioritario",
+      "prazo": "2027-01-08",
+      "planejamentos": [
+        { "id": "curso123-plano001", "dia": "2027-01-05", "status": "planejado" },
+        { "id": "curso123-plano002", "dia": "2027-01-06", "status": "planejado" }
+      ]
+    }
+  ],
   "type": "object",
   "required": ["tipo", "titulo", "status", "modo"],
   "properties": {
@@ -10,6 +25,28 @@
     "titulo": { "type": "string", "minLength": 1 },
     "status": { "enum": ["aberta", "aguardando", "feita", "cancelada"] },
     "modo": { "enum": ["unica", "recorrente"] },
+    "categoria": {
+      "$comment": "Absent or null means 'geral'.",
+      "enum": ["prioritario", "importante", "desejavel", "rotina_casa", "obrigacao_pagamento", "geral", null]
+    },
+    "prazo": {
+      "$comment": "The day the task is due, without a time. It never schedules a reminder: that is 'quando'.",
+      "type": ["string", "null"],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "planejamentos": {
+      "$comment": "Days to work on the task. The app also checks what a schema can't: unique ids, days that exist, one 'planejado' per day. An id is added when missing. 'trabalhado': worked on that day and the task went on. A worked day may have 'minutos' (a whole number), 'nota' and 'checklist' ('3/8'); written in another way they are ignored.",
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "required": ["id", "dia", "status"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$" },
+          "dia": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "status": { "enum": ["planejado", "concluido", "cancelado", "trabalhado"] }
+        }
+      }
+    },
     "quando": {
       "type": ["string", "null"],
       "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{1,2}:\\d{2})?$"
@@ -23,7 +60,11 @@
       "type": ["string", "null"],
       "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{1,2}:\\d{2})?$"
     },
-    "cobrar_em": { "type": ["string", "null"] },
+    "aguardando_por": { "type": ["string", "null"] },
+    "cobrar_em": {
+      "$comment": "When to follow up: a day (AAAA-MM-DD), a duration counted from aguardando_desde ('3 dias') or 'não'. Absent: the default duration of the config.",
+      "type": ["string", "null"]
+    },
     "ultima_conclusao": {
       "type": ["string", "null"],
       "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{1,2}:\\d{2})?$"

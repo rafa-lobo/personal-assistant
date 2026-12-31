@@ -7,7 +7,10 @@ A personal assistant that runs as a PWA on your phone and uses a markdown vault
 - **Habit dashboards**: streaks, 8-week maps, 30-day trends.
 - **Hoje**: check-ins, tasks, a preview of finances and the last 7 days of up to 5 habits.
 - **Light or dark**, following the device unless one is chosen in *Ajustes → Aparência*.
-- **Tasks and nagging reminders** with web push (one-off, recurring, waiting-for).
+- **Task planner**: the days to work on a task, its deadline and its reminder are
+  independent, with *Hoje*, *Amanhã*, *Semana* and *Prazos* screens. A task has notes and a checklist (3/8), and
+  a day's work can end without finishing it.
+- **Nagging reminders** with web push (one-off, recurring, waiting-for).
 - **OneDrive** storage and Microsoft sign-in (the vault stays editable in Obsidian).
 - *(in progress)* An **MCP server** so AI assistants (Claude, Codex…) can read and
   manage the vault, tasks and reminders.
@@ -40,7 +43,7 @@ vault (local folder or OneDrive)
         └─ index/    SQLite: files, full-text search, check-ins, problems
         └─ vault/    the single write path: version check, reindex, audit log, trash
              └─ checkin/  schema → form → daily file merge; habit stats
-             └─ tasks/    task files (`tipo: tarefa`), validation, schedules
+             └─ tasks/    task files (`tipo: tarefa`), planning, validation, schedules
              └─ reminders/ due occurrences, nagging, quiet hours, web push
              └─ web/      FastAPI + Jinja + Alpine.js (no build step)
 ```
@@ -383,13 +386,31 @@ Set `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET` and `PLUGGY_ITEM_IDS`, then open
 
 ### Tasks
 
-A task is any note with `tipo: tarefa`. Modes: `unica` (one-off, `quando`),
-`recorrente` (`repetir` as an RRULE, or `intervalo_apos_conclusao` such as
-`6 meses`) and `rotina` (check-in routines). Status `aguardando` tracks
-waiting-for items with `aguardando_desde` and `cobrar_em`. Reminders repeat every
-`insistir` (default `3 horas`) up to `insistir_max` times, never during quiet
-hours unless `ignorar_silencio: true`. Tasks created in Obsidian without an `id`
-get one on the next sync.
+A task is any note with `tipo: tarefa`. It has three dates that never stand in for one
+another:
+
+- `planejamentos`: the days to work on it (*Tarefas > Hoje*, also on the home tab);
+- `prazo`: the day it is due (*Tarefas > Prazos*);
+- `quando`: when to be notified (*Tarefas > Lembretes*). Only this one sends pushes.
+
+`categoria` is the colored circle, which finishes the task with a tap: `prioritario`,
+`importante`, `desejavel`, `rotina_casa`, `obrigacao_pagamento` or `geral` (the default).
+Subtasks are the checkboxes under `## Checklist`. *Encerrar por hoje* (the half moon on Hoje)
+marks the day as `trabalhado`, with optional time and note, and the task stays open.
+Typing a title is enough to add a one-off task: Geral, planned for today, no reminder.
+A quick capture can also use a selected day or explicitly remain unscheduled.
+Use the plan ID and the last read day when moving or replanning an existing plan.
+The format, every rule, and how to migrate or roll back are in
+[`docs/tasks.md`](docs/tasks.md).
+
+Modes: `unica` (one-off), `recorrente` (`repetir` as an RRULE, or
+`intervalo_apos_conclusao` such as `6 meses`) and `rotina` (check-in routines). Status
+`aguardando` tracks what depends on someone or something, with `aguardando_desde`,
+`aguardando_por` and `cobrar_em` (a day, a duration or `não`). It has no planned days until
+it is resumed. Reminders
+repeat every `insistir` (default `3 horas`) up to `insistir_max` times, never during quiet
+hours unless `ignorar_silencio: true`. Recurring tasks still use `quando`. Legacy task
+notes without an `id` get one on the next sync. New plan entries require their own ID.
 
 ## Push notifications
 
@@ -438,8 +459,12 @@ write goes through the same code as the web app (validation, eTag checks, audit
 log with the connection's name), deletes move files to `_sistema/lixeira/`, and
 protected paths (see *How it works*) are never writable. Tools: `list_files`, `read_file`,
 `search`, `read_document` (PDF text), `create_note`, `edit_note`, `append`,
-`rewrite_note`, `move`, `delete`; `create_task`, `list_tasks`, `update_task`,
-`complete_task`, `snooze_task`, `mark_waiting`, `resume_task`, `cancel_task`;
+`rewrite_note`, `move`, `delete`; `create_task`, `list_tasks`, `get_task`, `update_task`,
+`plan_task`, `move_task_plan`, `replan_task`, `cancel_task_plan`, `undo_task_planning`,
+`week_plan`, `tomorrow_plan`, `end_task_day`,
+`undo_task_day`, `update_work_log`, `add_subtasks`, `update_subtask`, `remove_subtask`, `complete_task`,
+`undo_task_completion`, `snooze_task`, `mark_waiting`, `still_waiting`, `resume_task`,
+`cancel_task`;
 `record_checkin`, `get_checkins`, `habits_summary`, `status`; finance:
 `finance_guide`, `list_accounts`, `save_account`, `record_balance`, `list_categories`,
 `save_category`, `list_transactions`, `create_transaction`, `update_transaction`,
@@ -529,6 +554,7 @@ read/write round trip byte for byte (after LF normalization), and with
 
 ```bash
 uv run pytest
+uv run --with playwright pytest tests/test_task_browser.py   # clicks and keys, needs Chromium
 uv run ruff check . && uv run ruff format --check .
 pre-commit install            # gitleaks + ruff on every commit
 ```
