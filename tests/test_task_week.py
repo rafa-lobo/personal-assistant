@@ -130,22 +130,22 @@ def test_friday_is_followed_by_saturday():
 
 
 @pytest.mark.parametrize(
-    ("plans", "change"),
+    ("plans", "change", "guards"),
     [
-        ([(TUE, P)], ("move_plan", "p1", THU)),
-        ([(TUE, P), (THU, P)], ("move_plan", "p1", THU)),  # the two had become one
-        ([(SUN, P), (MON, P), (FRI, P)], ("replan", THU)),
-        ([(SUN, P), (MON, P), (FRI, P)], ("replan", FRI)),
-        ([(TUE, P)], ("plan", [THU, FRI])),
-        ([(TUE, P), (THU, P)], ("cancel_plan", "p2")),
-        ([(MON, W), (TUE, P)], ("cancel_plan", "p2")),
+        ([(TUE, P)], ("move_plan", "p1", THU), {}),
+        ([(TUE, P), (THU, P)], ("move_plan", "p1", THU), {}),  # the two had become one
+        ([(SUN, P), (MON, P), (FRI, P)], ("replan", THU), {"plan": "p1", "from_day": SUN}),
+        ([(SUN, P), (MON, P), (FRI, P)], ("replan", FRI), {"plan": "p1", "from_day": SUN}),
+        ([(TUE, P)], ("plan", [THU, FRI]), {}),
+        ([(TUE, P), (THU, P)], ("cancel_plan", "p2"), {}),
+        ([(MON, W), (TUE, P)], ("cancel_plan", "p2"), {}),
     ],
 )
-def test_undo_puts_the_days_back(box, plans, change):
+def test_undo_puts_the_days_back(box, plans, change, guards):
     ref = box.note(plans)
     before = {p for p in box.plans}
     name, *args = change
-    done = getattr(box.tasks, name)(ref, *args, actor="app")
+    done = getattr(box.tasks, name)(ref, *args, actor="app", **guards)
     assert {p for p in box.plans} != before
     box.tasks.undo_planning(ref, done.undo, actor="app")
     after = {p for p in box.plans}
@@ -300,8 +300,8 @@ def test_amanha_passes_what_is_left_of_today(web):
     existing = set(web.groups("/tarefas/amanha").get("abertas", []))
     today, late = web.note("Hoje", [TUE]), web.note("Atrasada", [SUN, MON])
     assert set(web.groups("/tarefas/amanha")["abertas"]) - existing == {today, late}
-    assert web.act(today, "move", plano="p1", dia=WED).json()["ok"]
-    assert web.act(late, "replan", dia=WED).json()["ok"]
+    assert web.act(today, "move", plano="p1", dia_origem=TUE, dia=WED).json()["ok"]
+    assert web.act(late, "replan", plano="p1", dia_origem=SUN, dia=WED).json()["ok"]
     groups = web.groups("/tarefas/amanha")
     assert set(groups["amanha"]) == {today, late}
     assert set(groups["abertas"]) == existing | {late}  # the other past plan remains
