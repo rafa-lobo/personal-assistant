@@ -158,10 +158,10 @@ def test_only_active_tasks_are_planned(box, status):
     box.refuses(lambda: box.tasks.cancel_plan(ref, "p1", actor="app"))
 
 
-def test_a_waiting_task_can_be_planned(box):
-    ref = box.note(status="aguardando", extra="aguardando_desde: 2027-01-04")
-    box.tasks.plan(ref, WED, actor="app")
-    assert box.plans[0][1] == WED and box.fm["status"] == "aguardando"
+def test_a_waiting_task_is_not_planned(box):
+    ref = box.note([(TUE, P)], status="aguardando", extra="aguardando_desde: 2027-01-04")
+    box.refuses(lambda: box.tasks.plan(ref, WED, actor="app"), "retome")
+    box.refuses(lambda: box.tasks.move_plan(ref, "p1", WED, actor="app"), "retome")
 
 
 def test_routines_are_not_planned(box):

@@ -131,7 +131,7 @@ def test_deadline_heading(day, text):
 
 def test_day_buttons():
     labels = [label for _, label, _ in task_view.day_choices(TODAY)]
-    assert labels == ["Hoje", "Amanhã", "Qui 07", "Sex 08", "Sáb 09", "Dom 10", "Seg 11"]
+    assert labels == ["Hoje", "Amanhã", "Qui 07", "Sex 08", "Sáb 09", "Dom 10", "Seg 11", "Ter 12"]
 
 
 # ---- screens --------------------------------------------------------------------
@@ -200,7 +200,8 @@ def test_navigation_marks_the_section_in_both_layouts(web, url, current):
     for block in ('class="sections task-sections"', 'class="side-sub"'):
         part = html[html.index(block) :]
         part = part[: part.index("</nav>" if "sections" in block else "</div>")]
-        assert re.findall(r'href="([^"]+)" aria-current="page"', part) == [current]
+        found = re.findall(r'href="([^"]+)" aria-current="page"', part)
+        assert [link.partition("?")[0] for link in found] == [current]
 
 
 @pytest.mark.parametrize(
@@ -420,6 +421,153 @@ def test_the_date_of_a_waiting_task_moves_its_follow_up(web):
     ref = web.note("Espera", status="aguardando", extra=f"aguardando_desde: {MON}\n")
     assert web.act(ref, "lembrete", data=FRI, hora="15:00").json()["ok"]
     fm = web.fm(ref)
-    assert (fm["cobrar_em"], fm["lembrar"]) == ("4 dias", "15:00") and "quando" not in fm
+    assert (fm["cobrar_em"], fm["lembrar"]) == (FRI, "15:00") and "quando" not in fm
     assert web.tasks.resolve(ref)["due_at"] == f"{FRI} 15:00"
     assert f'name="data" value="{FRI}"' in web.client.get(f"/t/{ref}/painel").text
+
+
+# ---- progress, the day's work and waiting ------------------------------------------
+
+
+def test_the_half_moon_is_only_on_hoje(web):
+    today = web.note("Hoje", [TUE], extra=f"prazo: {FRI}\n")
+    late = web.note("Atrasada", [MON])
+    link = 'href="/t/{}/encerrar"'
+    for url in ("/", "/tarefas"):
+        html = web.client.get(url).text
+        assert link.format(today) in html and link.format(late) in html
+    for url in ("/tarefas/prazos", "/tarefas/outras", "/tarefas/lembretes"):
+        assert "/encerrar" not in web.client.get(url).text
+
+
+def test_ending_the_day_offers_the_next_day_planned_else_tomorrow(web):
+    def chips(ref):
+        html = web.client.get(f"/t/{ref}/encerrar/painel").text
+        return {
+            value: rest
+            for value, rest in re.findall(r'name="dias" value="([^"]+)"([^>]*)>', html)
+            if "checked" in rest
+        }
+
+    alone = web.note("Só hoje", [TUE])
+    assert list(chips(alone)) == [WED] and "disabled" not in chips(alone)[WED]
+    assert "sem planejar outro dia" in web.client.get(f"/t/{alone}/encerrar/painel").text
+    far = "2027-02-20"
+    more = web.note("Mais dias", [TUE, FRI, far])
+    assert list(chips(more)) == [FRI, far] and "disabled" in chips(more)[FRI]
+
+
+def test_ending_the_day_and_undoing_from_the_toast(web):
+    ref = web.note("Estudar", [TUE])
+    data = {"plano": "p1", "trabalhou": TUE, "dias": [WED, FRI], "outro_dia": "2027-01-20"}
+    out = web.act(ref, "end_day", **data, horas="1", minutos="30", nota="li").json()
+    assert out["ok"] and out["undo"]["plano"] == "p1"
+    assert web.groups("/tarefas")["trabalhadas"] == [ref]
+    assert "1h30" in web.row("/tarefas", ref)
+    plans = web.fm(ref)["planejamentos"]
+    assert [p["dia"] for p in plans] == [TUE, WED, FRI, "2027-01-20"]
+    assert plans[0]["minutos"] == 90
+    assert not web.act(ref, "end_day", **data).json()["ok"]
+    assert web.act(ref, out["undo"]["action"], plano="p1").json()["ok"]
+    assert ref in web.groups("/tarefas")["hoje"]
+
+
+def test_ending_with_no_other_day(web):
+    ref = web.note("Estudar", [TUE])
+    data = {"plano": "p1", "trabalhou": TUE, "dias": [WED], "outro_dia": FRI, "sem_dias": "1"}
+    assert web.act(ref, "end_day", **data).json()["ok"]
+    assert [p["dia"] for p in web.fm(ref)["planejamentos"]] == [TUE]
+
+
+def test_a_screen_left_open_past_midnight_ends_the_day_it_showed(web):
+    ref = web.note("Estudar", [TUE])
+    web.clock.set(2027, 1, 6, 0, 10)
+    out = web.act(ref, "end_day", plano="p1", trabalhou=TUE, dias=[WED]).json()
+    assert out["ok"]
+    plans = [(p["dia"], p["status"]) for p in web.fm(ref)["planejamentos"]]
+    assert plans == [(TUE, "trabalhado"), (WED, "planejado")]
+
+
+@pytest.mark.parametrize("time", [{"horas": "1,5"}, {"minutos": "-1"}, {"horas": "25"}])
+def test_a_time_that_makes_no_sense_is_refused(web, time):
+    ref = web.note("Estudar", [TUE])
+    assert not web.act(ref, "end_day", plano="p1", **time).json()["ok"]
+    assert web.fm(ref)["planejamentos"][0]["status"] == "planejado"
+
+
+def test_the_checklist_without_script(web):
+    ref = web.note("Curso", [TUE])
+    for text in ("Um", "Dois <b>"):
+        web.act(ref, "add_item", texto=text)
+    web.act(ref, "check_item", numero="1", texto="Um", feito="1")
+    for url in ("/tarefas", "/tarefas/prazos", f"/t/{ref}"):
+        assert "1/2" in web.client.get(url).text
+    assert "Dois &lt;b&gt;" in web.client.get(f"/t/{ref}").text
+    web.act(ref, "edit_item", numero="2", texto="Dois <b>", novo="Dois")
+    out = web.act(ref, "remove_item", numero="1", texto="Um", feito="1").json()
+    back = {k: v for k, v in out["undo"].items() if k not in ("url", "action")}
+    web.act(ref, out["undo"]["action"], **back)
+    items = [(i["text"], i["done"]) for i in web.tasks.details(ref)["subtasks"]]
+    assert items == [("Um", True), ("Dois", False)]
+
+
+def test_waiting_from_the_screen(web):
+    ref = web.note("Depende", [TUE, FRI])
+    assert web.act(ref, "waiting", por="Resposta", trabalhei="1", dia=THU).json()["ok"]
+    assert [p["status"] for p in web.fm(ref)["planejamentos"]] == ["trabalhado", "cancelado"]
+    assert ref not in str(web.groups("/tarefas"))
+    assert web.row("/tarefas/outras", ref) == "Depende Inbox desde hoje (aguardando) Resposta"
+    assert ref in web.groups("/tarefas/outras")[THU]
+    web.clock.set(2027, 1, 7, 8, 0)
+    assert ref in web.groups("/tarefas")["verificar"]
+    assert ref in web.groups("/tarefas/outras")[THU]
+    assert "Verificar hoje" in web.client.get("/tarefas/outras").text
+    assert web.row("/tarefas", ref) == "Depende Inbox há 2 dias (aguardando) Resposta"
+    assert f'href="/t/{ref}/verificar"' in web.client.get("/tarefas").text
+    assert web.act(ref, "still_waiting", dia="não").json()["ok"]
+    assert ref in web.groups("/tarefas/outras")["sem-cobranca"]
+    assert web.fm(ref)["cobrar_em"] == "não"
+    assert web.act(ref, "resume", dia=THU).json()["ok"]
+    assert ref in web.groups("/tarefas")["hoje"]
+
+
+def test_notes_come_right_after_the_checklist(web):
+    html = web.client.get(f"/t/{web.note('Curso')}/painel").text
+    places = [html.index(mark) for mark in ("<h3>Checklist", 'id="notas"', "<h3>Planejamento")]
+    assert places == sorted(places)
+
+
+def test_the_bell_opens_both_answers_and_only_for_a_waiting_task(web):
+    extra = f"aguardando_desde: {MON}\naguardando_por: Alguém <b>\nprazo: {TUE}\n"
+    ref = web.note("Espera", status="aguardando", extra=extra)
+    for url in (f"/t/{ref}/verificar", f"/t/{ref}/verificar/painel"):
+        html = web.client.get(url).text
+        assert 'value="resume"' in html and 'value="still_waiting"' in html
+        assert "Alguém &lt;b&gt;" in html and "O prazo já chegou" in html
+    for url in ("/tarefas", "/tarefas/outras", "/tarefas/lembretes"):
+        assert f"/t/{ref}/verificar" in web.client.get(url).text
+    assert "Alguém" not in web.row("/tarefas/prazos", ref)
+    assert web.client.get(f"/t/{web.note('Aberta')}/verificar/painel").status_code == 404
+
+
+def test_a_full_checklist_is_green(web):
+    ref = web.note("Curso", [TUE])
+    web.tasks.add_subtasks(ref, ["A"], actor="t")
+    assert "pill green" not in web.client.get("/tarefas").text
+    web.tasks.update_subtask(ref, "A", done=True, actor="t")
+    for url in ("/tarefas", "/tarefas/prazos", f"/t/{ref}/painel", f"/t/{ref}/encerrar/painel"):
+        assert "pill green" in web.client.get(url).text
+
+
+def test_worked_today_is_crossed_out_only_on_hoje(web):
+    ref = web.note("Curso", [TUE, WED])
+    web.act(ref, "end_day", plano="p1", horas="1", minutos="30", nota="li")
+    closed = f'<li class="task-row closed" data-row="{ref}">'
+    assert closed in web.client.get("/tarefas").text
+    assert closed not in web.client.get("/tarefas/prazos").text
+    web.act(ref, "undo_day", plano="p1")
+    html = web.client.get(f"/t/{ref}/encerrar/painel").text
+    assert re.search(r'name="horas"[^>]*value="1"', html)
+    assert re.search(r'name="minutos"[^>]*value="30"', html) and ">li</textarea>" in html
+    web.act(ref, "end_day", plano="p1", horas="", minutos="", nota="")  # cleared on screen
+    assert "minutos" not in web.fm(ref)["planejamentos"][0]

@@ -91,6 +91,12 @@ def test_the_course_example_over_http(logged_client, clock, vault_dir):
         "cancel_task_plan",
         "undo_task_completion",
         "still_waiting",
+        "end_task_day",
+        "undo_task_day",
+        "update_work_log",
+        "add_subtasks",
+        "update_subtask",
+        "remove_subtask",
     ):
         assert reading[name] is False
     cancel = next(t for t in listed if t["name"] == "cancel_task")
@@ -140,7 +146,79 @@ def test_replan_retry_targets_the_original_plan(tools, clock, destination_alread
 
 def test_still_waiting_has_a_tool(tools):
     tools.still_waiting("m4rc3nar", actor=ACTOR)
-    assert tools.get_task("m4rc3nar")["waiting_since"] == TUE
+    got = tools.get_task("m4rc3nar")
+    assert (got["waiting_since"], got["follow_up"]) == ("2026-12-08", "2027-01-10")  # 5 days on
+    tools.still_waiting("m4rc3nar", FRI, actor=ACTOR)
+    assert tools.get_task("m4rc3nar")["due_at"] == f"{FRI} 09:30"
+
+
+def test_a_study_day_over_http(logged_client, clock):
+    client = logged_client
+    clock.install(client.app.state.services)
+    reg, verifier, query = connect(client)
+    token = exchange(client, reg, verifier, query["code"][0]).json()["access_token"]
+    initialize(client, token)
+
+    def tool(name: str, **arguments) -> dict:
+        result = call(client, token, name, **arguments)
+        assert not result.get("isError"), result
+        return result["structuredContent"]
+
+    chapters = ["Capítulo 1", "Capítulo 2"]
+    ref = tool("create_task", title="Estudar", planned_days=[TUE], subtasks=chapters)["id"]
+    tool("add_subtasks", task=ref, subtasks=["Capítulo 3", "Sobra"])
+    tool("update_subtask", task=ref, subtask="Capítulo 1", done=True)
+    tool("update_subtask", task=ref, subtask="Capítulo 3", new_text="Capítulo três")
+    tool("remove_subtask", task=ref, subtask="Sobra")
+    (today,) = [t for t in tool("list_tasks")["tasks"] if t["id"] == ref]
+    assert (today["subtasks_done"], today["subtasks_total"]) == (1, 3)
+    got = tool("get_task", task=ref)
+    assert got["suggested_next_day"] == WED and got["description"] == ""
+    assert got["subtasks"][2] == {"number": 3, "text": "Capítulo três", "done": False}
+
+    plan = today["planned"][0]["id"]
+    tool("end_task_day", task=ref, days=[WED], minutes=90, note="cap. 1", plan=plan)
+    repeated = call(client, token, "end_task_day", task=ref, days=[THU], plan=plan)
+    assert repeated["isError"] and "já foi encerrado" in repeated["content"][0]["text"]
+    assert ids(tool("list_tasks", filter="worked_today")) == [ref]
+    got = tool("get_task", task=ref)
+    assert got["can_undo_day"] and [p["day"] for p in got["planned"]] == [WED]
+    assert got["worked_days"] == [
+        {
+            "id": plan,
+            "day": TUE,
+            "finished": False,
+            "minutes": 90,
+            "note": "cap. 1",
+            "checklist": "1/3",
+        }
+    ]
+    tool("update_work_log", task=ref, plan=plan, minutes=60)
+    tool("undo_task_day", task=ref)
+    assert ref in ids(tool("list_tasks"))
+
+    tool("mark_waiting", task=ref, waiting_for="material", follow_up_on=THU, worked_today=True)
+    got = tool("get_task", task=ref)
+    assert (got["status"], got["waiting_for"], got["follow_up"]) == ("aguardando", "material", THU)
+    assert got["planned"] == [] and len(got["worked_days"]) == 1
+    refused = call(client, token, "plan_task", task=ref, days=[FRI])
+    assert refused["isError"] and "resume_task" in refused["content"][0]["text"]
+    clock.set(2027, 1, 7, 8, 0)
+    assert ref in ids(tool("list_tasks", filter="follow_up"))
+    tool("still_waiting", task=ref, follow_up_on=FRI)
+    tool("resume_task", task=ref, days=[THU])
+    assert ref in ids(tool("list_tasks"))
+
+
+def test_an_edited_note_is_never_the_wrong_subtask(tools, services, vault_dir):
+    made = tools.create_task(title="Lista", subtasks=["A", "B", "A"], actor=ACTOR)
+    with pytest.raises(ToolError, match="mais de uma"):
+        tools.update_subtask(made["id"], "A", done=True, actor=ACTOR)
+    tools.update_subtask(made["id"], "A", number=3, done=True, actor=ACTOR)
+    with pytest.raises(ToolError, match="não está mais"):
+        tools.remove_subtask(made["id"], "C", actor=ACTOR)
+    done = [item["done"] for item in tools.get_task(made["id"])["subtasks"]]
+    assert done == [False, False, True]
 
 
 def test_a_reminder_call_stays_a_pure_reminder(tools):
@@ -243,6 +321,7 @@ def test_note_tools_may_edit_the_text_of_a_task_already_wrong(tools, services, v
 
 
 def test_instructions_explain_the_dates_and_what_to_do_when_in_doubt(vault_dir):
-    for word in ("prazo", "planejamentos", "quando", "planned_days=[]", "ask the user"):
+    words = ("prazo", "planejamentos", "quando", "planned_days=[]", "ask the user")
+    for word in (*words, "end_task_day", "add_subtasks", "mark_waiting"):
         assert word in DEFAULT_INSTRUCTIONS
     assert "ask me right away" in (vault_dir / "_sistema/instrucoes-ia.md").read_text()

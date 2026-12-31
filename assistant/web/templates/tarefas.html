@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% from "_tasks.html" import assets, add_task, quick_add, flashes, sections, sheet with context %}
+{% from "_tasks.html" import assets, quick_add, flashes, sections, sheet with context %}
 {% block title %}Tarefas · Assistente{% endblock %}
 {% block head %}{{ assets() }}{% endblock %}
 {% block content %}
 <div class="tasks-page">
-  <header class="head head-row"><h1>Tarefas<span class="wide-only head-section"> · Hoje</span></h1>{{ add_task() }}</header>
+  <header class="head head-row"><h1>Tarefas<span class="wide-only head-section"> · Hoje</span></h1></header>
   {{ sections('hoje') }}
   {{ flashes(msg, error) }}
   {{ quick_add() }}

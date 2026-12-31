@@ -1,5 +1,7 @@
 {# A task's details, in the sheet or on its own page. Each section saves by itself. #}
-{% from "_tasks.html" import category_mark, context_badge, pill with context %}
+{% from "_tasks.html" import category_mark, context_badge, pill, progress_pill with context %}
+{% from "_encerrar_form.html" import end_day_form, time_fields with context %}
+{% from "_espera_form.html" import resume_form, still_waiting_form with context %}
 {% set active = t.status in ('aberta', 'aguardando') %}
 {% set url = '/t/' ~ (t.id or '') | urlencode %}
 {% macro start(action, key=none, close=false) %}
@@ -14,7 +16,7 @@
   <div class="pick-days">
     {% for value, label, spoken in days %}
     {% if value != current %}
-    <button class="option" name="dia" value="{{ value }}" aria-label="{{ label }}, {{ spoken }}" {% if value in taken %}disabled title="Já planejado"{% endif %}>{{ label }}</button>
+    <button class="option{% if value == next_week %} next-week{% endif %}" name="dia" value="{{ value }}" aria-label="{{ label }}, {{ spoken }}{% if value == next_week %}, próxima semana{% endif %}" {% if value in taken %}disabled title="Já planejado"{% endif %}>{{ label }}{% if value == next_week %}<small>próxima semana</small>{% endif %}</button>
     {% endif %}
     {% endfor %}
   </div>
@@ -24,6 +26,7 @@
   </div>
   {% if reason %}<input type="text" name="motivo" placeholder="Motivo (opcional)" aria-label="Motivo (opcional)" autocomplete="off">{% endif %}
 {% endmacro %}
+{% macro seen(item) %}<input type="hidden" name="volta" value="{{ url }}"><input type="hidden" name="numero" value="{{ item.number }}"><input type="hidden" name="texto" value="{{ item.text }}">{% endmacro %}
 <article class="task-panel" data-panel="{{ t.id }}" data-today="{{ tasks_today.isoformat() }}" data-tz="{{ tz_name }}">
   <header class="panel-title">
     {{ start('titulo') }}
@@ -35,10 +38,11 @@
       {{ context_badge(t, where) }}
       <span class="pill gray">{{ category_labels.get(t.category, 'Geral') }}</span>
       {% set due = deadline_badge(t, tasks_today) %}{% if due %}{{ pill(due) }}{% endif %}
-      {% if active and t.mode != 'recorrente' %}
+      {% if t.status == 'aberta' and t.mode != 'recorrente' %}
       {% for badge in plans_badges(t, tasks_today) %}{{ pill(badge) }}{% endfor %}
       {% endif %}
-      {% if t.status == 'aguardando' %}<span class="pill gray">{{ icon('clock', 's') }}Aguardando</span>{% endif %}
+      {{ progress_pill(t) }}
+      {% if t.status == 'aguardando' %}{{ pill(waiting_badge(t, tasks_today)) }}{% endif %}
       {% if t.status == 'feita' %}<span class="pill gray">{{ icon('check', 's') }}Feita</span>{% endif %}
       {% if t.status == 'cancelada' %}<span class="pill gray">{{ icon('x', 's') }}Cancelada</span>{% endif %}
     </p>
@@ -49,6 +53,25 @@
     <b>Corrija na nota:</b>
     <ul class="problem-list">{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul>
   </div>
+  {% endif %}
+
+  {% if t.status == 'aguardando' %}
+  <section class="block-section waiting-box">
+    <h3>{{ icon('hourglass', 's') }}Aguardando</h3>
+    {{ start('waiting_for') }}
+      <textarea class="reason" name="por" rows="2" maxlength="500" autocomplete="off" enterkeyhint="done" aria-label="Quem ou o quê" placeholder="Quem ou o quê (opcional)" data-one-line>{{ t.waiting_for or '' }}</textarea>
+      <noscript><button class="btn">Salvar</button></noscript>
+    </form>
+    <p class="muted small">{% if t.waiting_since %}Desde {{ readable_history(t.waiting_since) }} · {% endif %}{{ reminder_label(t, tasks_today) or 'sem cobrança' }}</p>
+    <details data-key="retomar" id="retomar">
+      <summary>{{ icon('undo-2', 's') }}Retomar</summary>
+      {{ resume_form(t, days, url) }}
+    </details>
+    <details data-key="ainda" id="ainda">
+      <summary>{{ icon('hourglass', 's') }}Ainda esperando</summary>
+      {{ still_waiting_form(t, days, url, close=true) }}
+    </details>
+  </section>
   {% endif %}
 
   <div class="main-actions">
@@ -69,6 +92,21 @@
     {% endif %}
   </div>
 
+  {% if t.status == 'aberta' and 'planejamentos' not in (t.invalid_fields or '') %}
+  {% if undo_day %}
+  <div class="day-ended">
+    <span>{{ icon('moon', 's') }}Encerrada por hoje</span>
+    {{ start('undo_day') }}<input type="hidden" name="plano" value="{{ undo_day }}"><button class="btn small">Desfazer</button></form>
+  </div>
+  {% endif %}
+  {% if ending.plan or not worked_today %}
+  <details class="block-section" data-key="encerrar" id="encerrar">
+    <summary>{{ icon('moon', 's') }}Encerrar por hoje</summary>
+    {{ end_day_form(t, ending, tasks_today, url, kept_work) }}
+  </details>
+  {% endif %}
+  {% endif %}
+
   {% if active and replannable %}
   <details class="block-section attention-section" id="replanejar" data-key="replanejar">
     <summary>{{ icon('calendar-clock', 's') }}Replanejar</summary>
@@ -82,7 +120,49 @@
   </details>
   {% endif %}
 
-  {% if active and t.mode != 'recorrente' and 'planejamentos' not in (t.invalid_fields or '') %}
+  <section class="block-section" data-checklist>
+    <h3>Checklist</h3>
+    <ul class="checklist" data-check-list>
+      {% for item in subtasks %}
+      <li class="check-item{% if item.done %} done{% endif %}" data-number="{{ item.number }}" style="--depth: {{ [item.depth // 2, 3] | min }}">
+        <form method="post" action="{{ url }}/acao" data-check>
+          {{ seen(item) }}<input type="hidden" name="action" value="check_item">
+          <input type="hidden" name="feito" value="{{ '0' if item.done else '1' }}">
+          <button class="check-btn" role="checkbox" aria-checked="{{ 'true' if item.done else 'false' }}" aria-label="{{ item.text }}"><span class="check-box" aria-hidden="true">{{ icon('check', 's') }}</span></button>
+        </form>
+        <form class="check-text" method="post" action="{{ url }}/acao" data-check data-autosave>
+          {{ seen(item) }}<input type="hidden" name="action" value="edit_item">
+          <textarea name="novo" rows="1" required maxlength="500" autocomplete="off" enterkeyhint="done" aria-label="Texto da subtarefa {{ item.number }}">{{ item.text }}</textarea>
+          <noscript><button class="btn small">Salvar</button></noscript>
+        </form>
+        <form method="post" action="{{ url }}/acao" data-check>
+          {{ seen(item) }}<input type="hidden" name="action" value="remove_item">
+          <input type="hidden" name="feito" value="{{ '1' if item.done else '0' }}">
+          <button class="icon-btn check-remove" aria-label="Excluir: {{ item.text }}" title="Excluir">{{ icon('x', 's') }}</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    <form class="check-add" method="post" action="{{ url }}/acao" data-check data-key="add_item">
+      <input type="hidden" name="volta" value="{{ url }}">
+      <input type="hidden" name="action" value="add_item">
+      <input type="text" name="texto" required maxlength="500" autocomplete="off" enterkeyhint="done" placeholder="Adicionar subtarefa" aria-label="Nova subtarefa">
+      <button class="btn quick-add-go" aria-label="Adicionar subtarefa">{{ icon('plus') }}</button>
+    </form>
+  </section>
+
+  <section class="block-section notes">
+    <h3 id="notas">Notas <small class="muted" data-notes-state role="status"></small></h3>
+    <form method="post" action="{{ url }}/acao" data-key="descricao" data-autosave data-notes>
+      <input type="hidden" name="action" value="descricao">
+      <input type="hidden" name="volta" value="{{ url }}">
+      <input type="hidden" name="visto" value="{{ notes_seen }}">
+      <textarea name="descricao" rows="3" aria-labelledby="notas" placeholder="Escreva livremente">{{ description }}</textarea>
+      <noscript><button class="btn">Salvar notas</button></noscript>
+    </form>
+  </section>
+
+  {% if t.status == 'aberta' and t.mode != 'recorrente' and 'planejamentos' not in (t.invalid_fields or '') %}
   <section class="block-section">
     <h3>Planejamento</h3>
     {% set taken = active_plans | map(attribute='day') | list %}
@@ -121,6 +201,31 @@
       {{ start('plan') }}{{ day_picker(taken=taken) }}</form>
     </details>
   </section>
+  {% endif %}
+
+  {% if worked_days %}
+  <details class="block-section" data-key="trabalhados" {% if worked_days|length <= 3 %}open{% endif %}>
+    <summary>Dias trabalhados <small>{{ worked_days|length }}</small></summary>
+    <ul class="plan-list">
+      {% for d in worked_days %}
+      <li>
+        <span class="plan-day">{% set name = plan_day_name(d.date, tasks_today) %}{% set date = short_date(d.date) %}{{ name }} <small>{% if not name.lower().startswith(date) %}{{ date }}{% endif %}{% if d.finished %} · concluída{% endif %}{% if d.minutes %} · {{ minutes_text(d.minutes) }}{% endif %}{% if d.checklist %} · {{ d.checklist }}{% endif %}</small></span>
+        {% if d.note %}<p class="work-note">{{ d.note }}</p>{% endif %}
+        {% if d.id %}
+        <details data-key="log-{{ d.id }}">
+          <summary>Editar<span class="sr-only"> o registro de {{ short_date(d.date) }}</span></summary>
+          {{ start('work_log', 'log-' ~ d.id) }}
+            <input type="hidden" name="plano" value="{{ d.id }}">
+            {{ time_fields(d.minutes) }}
+            <label class="field"><span>O que avancei</span><textarea name="nota" rows="2" maxlength="1000">{{ d.note or '' }}</textarea></label>
+            <button class="btn">Salvar registro</button>
+          </form>
+        </details>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
   {% endif %}
 
   <section class="block-section">
@@ -165,14 +270,6 @@
       </div>
       {% endif %}
       {% endfor %}
-    </form>
-  </details>
-
-  <details class="block-section" data-key="descricao" {% if description %}open{% endif %}>
-    <summary>Descrição</summary>
-    {{ start('descricao') }}
-      <textarea name="descricao" rows="4" aria-label="Descrição">{{ description }}</textarea>
-      <button class="btn">Salvar descrição</button>
     </form>
   </details>
 
@@ -255,25 +352,26 @@
     {% endif %}
   </details>
 
-  {% if active %}
-  <details class="block-section" data-key="aguardando">
-    <summary>{{ 'Aguardando alguém' if t.status == 'aguardando' else 'Estou esperando alguém' }}</summary>
-    {% if t.status == 'aguardando' %}
-    <div class="action-row">
-      {{ start('still_waiting') }}<button class="btn">Ainda esperando</button></form>
-      {{ start('resume') }}<button class="btn">Retomar</button></form>
-    </div>
-    {% else %}
-    {{ start('waiting') }}
+  {% if t.status == 'aberta' and 'planejamentos' not in (t.invalid_fields or '') %}
+  <details class="block-section" data-key="aguardando" id="aguardando">
+    <summary>{{ icon('hourglass', 's') }}Aguardar dependência</summary>
+    {{ start('waiting', close=true) }}
       {{ no_implicit_submit() }}
-      <input type="text" name="note" placeholder="Observação (opcional)" aria-label="Observação" autocomplete="off">
+      <p class="muted small">A tarefa sai dos dias planejados e fica em Outras › Aguardando até você retomar.</p>
+      <label class="field"><span>Quem ou o quê <small class="muted">(opcional)</small></span><textarea class="reason" name="por" rows="2" maxlength="500" autocomplete="off" placeholder="Resposta de alguém, uma data, um evento"></textarea></label>
+      {% if active_plans | selectattr('day', 'equalto', tasks_today.isoformat()) | list %}
+      <label class="check-line"><input type="checkbox" name="trabalhei" value="1"> Trabalhei nela hoje</label>
+      {% endif %}
+      <h4>Cobrar em</h4>
       <div class="pick-days">
-        {% for value, label in (('', 'Cobrar no tempo padrão'), ('1 dia', '1 dia'), ('3 dias', '3 dias'), ('5 dias', '5 dias'), ('1 semana', '1 semana'), ('2 semanas', '2 semanas')) %}
-        <button class="option" name="follow_up" value="{{ value }}">{{ label }}</button>
-        {% endfor %}
+        <button class="option" name="dia" value="não">Sem cobrança</button>
+        {% for value, label, spoken in days[1:] %}<button class="option" name="dia" value="{{ value }}" aria-label="{{ label }}, {{ spoken }}">{{ label }}</button>{% endfor %}
+      </div>
+      <div class="other-date">
+        <input type="date" name="outro_dia" min="{{ days[1][0] }}" aria-label="Outra data para cobrar">
+        <button class="btn" name="dia" value="outro">Usar data</button>
       </div>
     </form>
-    {% endif %}
   </details>
   {% endif %}
 

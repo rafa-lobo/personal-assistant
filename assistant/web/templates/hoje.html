@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_tasks.html" import assets, add_task, quick_add, flashes, sheet with context %}
+{% from "_tasks.html" import assets, quick_add, flashes, sheet with context %}
 {% block title %}Hoje · Assistente{% endblock %}
 {% block head %}{{ assets() }}{% endblock %}
 {% block content %}
@@ -8,7 +8,6 @@
     <h1>Hoje</h1>
     <p class="muted head-date" data-today-label>{{ long_date(today) }}</p>
   </div>
-  {{ add_task() }}
 </header>
 {% if connection_problem %}
 <p class="flash warn">{{ connection_problem }} <a href="/auth/login">Entrar de novo</a></p>

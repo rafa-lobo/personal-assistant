@@ -11,17 +11,23 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import json
 from collections.abc import Iterable
 from typing import Any
 
+from .checklist import check_only, checklist_items, fingerprint, progress_text
 from .document import TaskDocument
 from .history import (
+    DAY_UNDONE,
     Completion,
+    WorkedDay,
     completion_line,
     history_entries,
     last_completion,
-    one_line,
+    last_worked_day,
+    minutes_text,
     with_reason,
+    worked_line,
 )
 from .model import (
     CANCELLED,
@@ -32,10 +38,24 @@ from .model import (
     TaskError,
     format_when,
     new_id,
+    one_line,
     preceding,
     yaml_when,
 )
-from .planning import DEADLINE, PLAN_CANCELLED, PLAN_DONE, PLANNED, PLANS, Plan, parse_day
+from .planning import (
+    DEADLINE,
+    MAX_MINUTES,
+    MINUTES,
+    PLAN_CANCELLED,
+    PLAN_DONE,
+    PLANNED,
+    PLANS,
+    PROGRESS,
+    WORK_NOTE,
+    WORKED,
+    Plan,
+    parse_day,
+)
 from .schedule import next_occurrence
 
 
@@ -99,6 +119,8 @@ def _plannable(task: Task) -> None:
         raise TaskError("tarefas recorrentes continuam sendo agendadas pelo campo 'quando'")
     if not task.active:
         raise TaskError(f"a tarefa está '{task.status}'; reabra antes de planejar")
+    if task.status == WAITING:
+        raise TaskError("a tarefa está aguardando; retome antes de planejar (resume_task)")
     _plans_readable(task)
 
 
@@ -130,11 +152,11 @@ def _named(plan: Plan) -> str:
 # ---- one plan -------------------------------------------------------------------
 
 
-def _add(task: Task, doc: TaskDocument, day: dt.date) -> str:
+def _add(task: Task, doc: TaskDocument, day: dt.date, status: str = PLANNED) -> str:
     if not task.id:
         raise TaskError("a tarefa ainda não tem id; espere a próxima sincronização")
     plan_id = new_plan_id(task.id, doc.render())
-    item = {"id": plan_id, "dia": day, "status": PLANNED}
+    item = {"id": plan_id, "dia": day, "status": status}
     doc.add_item(PLANS, item, after=preceding(PLANS))
     return plan_id
 
@@ -147,6 +169,21 @@ def _close(
     return with_reason(f"planejamento de {plan.day.isoformat()} {verb}{_named(plan)}", reason)
 
 
+def kept_work(task: Task, day: dt.date, today: dt.date) -> Plan | None:
+    """The plan with the time and note of a day's work that was undone, to end it again."""
+    late = sorted((p for p in task.planned if p.day < today), key=lambda p: p.day)
+    own = [p for p in task.planned if p.day == day]
+    undone = [p for p in reversed(task.plans) if p.status == PLAN_CANCELLED and p.day == day]
+    return next((p for p in (*own, *late, *undone) if p.minutes or p.note), None)
+
+
+def _drop_kept_work(doc: TaskDocument, index: int, plan: Plan) -> None:
+    """Only what an undo left there, which the history has. A note typed by hand stays."""
+    if plan.id and f"{DAY_UNDONE} ({plan.id})" in doc.body:
+        for name in (MINUTES, WORK_NOTE):
+            doc.unset_item(PLANS, index, name)
+
+
 def _move(
     task: Task, doc: TaskDocument, index: int, plan: Plan, day: dt.date, reason: str | None
 ) -> str:
@@ -155,6 +192,7 @@ def _move(
     text = f"planejamento movido de {plan.day.isoformat()} para {day.isoformat()}"
     if target is None:
         doc.set_item(PLANS, index, "dia", day)
+        _drop_kept_work(doc, index, plan)  # moved: it wasn't worked that day
         return with_reason(text + _named(plan), reason)
     doc.remove_item(PLANS, index)  # last: it shifts the items after it
     merged = f"{text}; unido a {target.id or day.isoformat()}"
@@ -237,6 +275,297 @@ def cancel_plan(task: Task, doc: TaskDocument, ref: str, reason: str | None) -> 
     ]
 
 
+# ---- undoing a change of days -----------------------------------------------------
+
+
+def _facts(plan: Plan) -> list:
+    return [plan.id, plan.day.isoformat(), plan.status, plan.minutes, plan.note]
+
+
+def _plans_mark(plans: Iterable[Plan]) -> str:
+    return hashlib.sha256(json.dumps([_facts(p)[:3] for p in plans]).encode()).hexdigest()[:12]
+
+
+def planning_undo(before: Iterable[Plan], after: Iterable[Plan]) -> str | None:
+    """What it takes to put the plans back as they were, for whoever asked for the change.
+
+    It is only good while the plans stay as that change left them.
+    """
+    before, after = list(before), list(after)
+    if any(not p.id for p in (*before, *after)):
+        return None
+    now = {p.id: p for p in after}
+    changed = [_facts(p) for p in before if now.get(p.id) != p]
+    old = {p.id for p in before}
+    added = [p.id for p in after if p.id not in old]
+    if not changed and not added:
+        return None
+    data = {"antes": changed, "novos": added, "marca": _plans_mark(after)}
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+
+def undo_planning(task: Task, doc: TaskDocument, undo: str) -> list[str]:
+    """Back to the days of before, also past ones. The days that were added are cancelled."""
+    _plannable(task)
+    try:
+        data = json.loads(undo)
+        mark, added = data["marca"], set(data["novos"])
+        before = [
+            Plan(str(ref), parse_day(day), status, minutes_of(minutes), one_line(note) or None)
+            for ref, day, status, minutes, note in data["antes"]
+        ]
+    except (ValueError, KeyError, TypeError):
+        raise TaskError("não há o que desfazer") from None
+    if mark != _plans_mark(task.plans):
+        raise TaskError("os dias desta tarefa mudaram desde então; não dá mais para desfazer")
+    if any(p.status not in (PLANNED, PLAN_CANCELLED) for p in before):
+        raise TaskError("não há o que desfazer")
+    lines = [
+        _close(doc, index, plan, PLAN_CANCELLED, "mudança desfeita")
+        for index, plan in enumerate(task.plans)
+        if plan.id in added and plan.status == PLANNED
+    ]
+    place = {plan.id: index for index, plan in enumerate(task.plans)}
+    total = len(task.plans)
+    for plan in before:
+        if plan.id in place:
+            index = place[plan.id]
+            doc.set_item(PLANS, index, "status", plan.status)
+            doc.set_item(PLANS, index, "dia", plan.day)
+        else:  # it had been joined to another
+            item = {"id": plan.id, "dia": plan.day, "status": plan.status}
+            doc.add_item(PLANS, item, after=preceding(PLANS))
+            index, total = total, total + 1
+        for name, value in ((MINUTES, plan.minutes), (WORK_NOTE, plan.note)):
+            if value:
+                doc.set_item(PLANS, index, name, value)
+    days = ", ".join(p.day.isoformat() for p in before if p.status == PLANNED)
+    return [*lines, f"mudança de dias desfeita; de volta a {days or 'antes'}"]
+
+
+# ---- ending a day's work ----------------------------------------------------------
+
+
+def minutes_of(value: Any) -> int | None:
+    """Minutes worked, as typed. None: not said."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool) or not str(value).strip().isdecimal():
+        raise TaskError("informe o tempo em minutos, um número inteiro")
+    minutes = int(value)
+    if minutes > MAX_MINUTES:
+        raise TaskError("o tempo trabalhado num dia vai até 24 horas")
+    return minutes or None
+
+
+def _past_or_today(value: Any, today: dt.date) -> dt.date:
+    if value is None or value == "":
+        return today
+    try:
+        day = parse_day(value, "dia trabalhado")
+    except ValueError as exc:
+        raise TaskError(str(exc)) from None
+    if day > today:
+        raise TaskError("o dia trabalhado não pode estar no futuro")
+    return day
+
+
+def end_day(
+    task: Task,
+    doc: TaskDocument,
+    today: dt.date,
+    *,
+    days: Iterable[Any] = (),
+    minutes: Any = None,
+    note: str | None = None,
+    worked_on: Any = None,
+    plan: str | None = None,
+) -> list[str]:
+    """The day counts as worked and the task stays open.
+
+    A plan of that day is the one worked, else the oldest late plan is brought to today;
+    other late ones are cancelled. `days` are added to those planned, which stay. `plan`
+    is the one the caller saw, so that repeating the call can't end another. Without
+    `minutes` or `note`, what an undo kept is used; 0 or '' is none.
+    """
+    _plannable(task)
+    day, spent = _past_or_today(worked_on, today), minutes_of(minutes)
+    if plan and not any(plan in (p.id, p.day.isoformat()) for p in task.planned):
+        raise TaskError("esse dia já foi encerrado ou mudou; atualize e tente de novo")
+    following = sorted({day_to_plan(value, today) for value in days})
+    if day in following:
+        raise TaskError("para continuar, escolha um dia depois do que foi trabalhado")
+
+    active = [(i, p) for i, p in enumerate(task.plans) if p.status == PLANNED]
+    late = sorted(((i, p) for i, p in active if p.day < today), key=lambda pair: pair[1].day)
+    chosen = next(((i, p) for i, p in active if p.day == day), None)
+    if chosen is None and day == today and late:
+        chosen = late[0]
+    if chosen is None and any(p.day == day and p.status == WORKED for p in task.plans):
+        raise TaskError(
+            f"{day.isoformat()} já está como trabalhado; para corrigir o tempo ou a nota,"
+            " use Dias trabalhados (update_work_log)"
+        )
+
+    kept = kept_work(task, day, today)
+    if minutes is None and kept:
+        spent = kept.minutes
+    note = one_line(kept.note if note is None and kept else note)
+
+    lines, dropped = [], []
+    for index, other in late:
+        if chosen is None or index != chosen[0]:
+            why = f"trabalhada em {day.isoformat()}"
+            lines.append(_close(doc, index, other, PLAN_CANCELLED, why))
+            dropped.append(other.id or "")
+            _drop_kept_work(doc, index, other)
+    if chosen:
+        index, worked = chosen
+        plan_id, planned_for = worked.id, worked.day
+        if not plan_id:
+            raise TaskError("o planejamento ainda não tem id; espere a próxima sincronização")
+        doc.set_item(PLANS, index, "status", WORKED)
+        if worked.day != day:
+            doc.set_item(PLANS, index, "dia", day)
+    else:
+        plan_id, planned_for, index = _add(task, doc, day, WORKED), None, len(task.plans)
+    done = progress_text(doc.body)
+    for name, value in ((MINUTES, spent), (WORK_NOTE, note), (PROGRESS, done)):
+        if value:
+            doc.set_item(PLANS, index, name, value)
+        elif chosen:
+            doc.unset_item(PLANS, index, name)
+
+    taken, added = {p.day for _, p in active}, []
+    for new in following:
+        if new not in taken:
+            added.append(_add(task, doc, new))
+            lines.append(f"planejada para {new.isoformat()} ({added[-1]})")
+    return [
+        *lines,
+        worked_line(
+            day,
+            plan_id,
+            planned_for=planned_for,
+            minutes=spent,
+            progress=done,
+            added=added,
+            dropped=[ref for ref in dropped if ref],
+            note=note,
+        ),
+    ]
+
+
+def day_undoable(task: Task, body: str, today: dt.date) -> WorkedDay | None:
+    """The day's work ended today, while nothing else happened to it or to its days."""
+    if task.is_routine or task.status != OPEN or PLANS in task.field_errors:
+        return None
+    last = last_worked_day(body)
+    if not last or last.said_on != today:
+        return None
+    worked = next((p for p in task.plans if p.id == last.plan_id), None)
+    if worked is None or worked.status != WORKED:
+        return None
+    back = last.planned_for or worked.day
+    if not last.unplanned and any(p.day == back for p in task.planned):
+        return None  # planned again since
+    return last
+
+
+def undo_day(task: Task, doc: TaskDocument, today: dt.date, plan: str | None = None) -> list[str]:
+    """The plans are as before ending the day, and the days it added are cancelled.
+
+    The time and the note stay in the plan, for when the day is ended again or finished."""
+    last = day_undoable(task, doc.body, today)
+    if last is None or (plan and plan != last.plan_id):
+        raise TaskError("só dá para desfazer o último encerramento, no mesmo dia e sem mudanças")
+    why, lines = "encerramento desfeito", []
+    # What was typed by hand since keeps one active plan a day.
+    taken = {p.day for p in task.planned if p.id not in last.added}
+    for index, item in enumerate(task.plans):
+        if item.id == last.plan_id:
+            doc.unset_item(PLANS, index, PROGRESS)
+            if last.unplanned:
+                doc.set_item(PLANS, index, "status", PLAN_CANCELLED)
+                continue
+            back = last.planned_for or item.day
+            doc.set_item(PLANS, index, "status", PLANNED)
+            doc.set_item(PLANS, index, "dia", back)
+            taken.add(back)
+        elif item.id in last.added and item.status == PLANNED:
+            lines.append(_close(doc, index, item, PLAN_CANCELLED, why))
+    for index, item in enumerate(task.plans):
+        if item.id in last.dropped and item.status == PLAN_CANCELLED and item.day not in taken:
+            doc.set_item(PLANS, index, "status", PLANNED)
+            lines.append(f"planejamento de {item.day.isoformat()} retomado{_named(item)}")
+            taken.add(item.day)
+    return [*lines, f"{DAY_UNDONE} ({last.plan_id})"]
+
+
+def update_work(
+    task: Task, doc: TaskDocument, ref: str, minutes: Any = None, note: str | None = None
+) -> list[str]:
+    """Correct a worked day, also of a finished task. None keeps, 0 or '' removes."""
+    _plans_readable(task)
+    kinds = (WORKED, PLAN_DONE)
+    found = [(i, p) for i, p in enumerate(task.plans) if p.status in kinds and p.id == ref]
+    found = found or [
+        (i, p) for i, p in enumerate(task.plans) if p.status in kinds and p.day.isoformat() == ref
+    ]
+    if not found:
+        raise TaskError(f"dia trabalhado não encontrado nesta tarefa: {ref}")
+    if len(found) > 1:
+        ids = ", ".join(p.id or "sem id" for _, p in found)
+        raise TaskError(f"há mais de um registro em {ref}; informe o id ({ids})")
+    index, plan = found[0]
+    changed = []
+    if minutes is not None:
+        spent = minutes_of(minutes)
+        if spent != plan.minutes:
+            if spent:
+                doc.set_item(PLANS, index, MINUTES, spent)
+            else:
+                doc.unset_item(PLANS, index, MINUTES)
+            old, new = (minutes_text(m) if m else "nenhum" for m in (plan.minutes, spent))
+            changed.append(f"tempo: {old} → {new}")
+    said = ""
+    if note is not None:
+        said = one_line(note)
+        if said != (plan.note or ""):
+            if said:
+                doc.set_item(PLANS, index, WORK_NOTE, said)
+            else:
+                doc.unset_item(PLANS, index, WORK_NOTE)
+            changed.append(f"observação: {said or 'nenhuma'}")
+    if not changed:
+        return []
+    return [f"registro de {plan.day.isoformat()} alterado{_named(plan)}; {'; '.join(changed)}"]
+
+
+# ---- waiting for someone or something ------------------------------------------------
+
+
+def stop_plans(
+    task: Task,
+    doc: TaskDocument,
+    today: dt.date,
+    *,
+    worked_today: bool = False,
+    minutes: Any = None,
+    note: str | None = None,
+) -> list[str]:
+    """A task that waits has no days to work on it. Today may have been worked all the same."""
+    _plans_readable(task)
+    lines, left = [], task.planned
+    if worked_today:
+        lines = end_day(task, doc, today, minutes=minutes, note=note)
+        left = [p for p in left if p.day > today]
+    for index, plan in enumerate(task.plans):
+        if plan in left:
+            lines.append(_close(doc, index, plan, PLAN_CANCELLED, "aguardando"))
+    return lines
+
+
 # ---- finishing ------------------------------------------------------------------
 
 
@@ -312,6 +641,11 @@ def complete(
     if task.last_done != today:
         doc.set("ultima_conclusao", today, after=["intervalo_apos_conclusao", "repetir"])
         changes["ultima_conclusao"] = (format_when(task.last_done), today.isoformat())
+    unchecked = [item.number for item in checklist_items(doc.body) if item.done]
+    if following is None or task.is_routine:
+        unchecked = []
+    mark = fingerprint(doc.body)
+    doc.body = check_only(doc.body, unchecked, False)
     moved = any(old != new for old, new in changes.values())
     if not moved and following is not None:
         raise TaskError("já foi concluída hoje")
@@ -321,6 +655,8 @@ def complete(
             following=format_when(following),
             ended=following is None,
             changes=changes,
+            unchecked=unchecked,
+            checklist=mark,
             note=note,
         )
     ]
@@ -386,6 +722,8 @@ def undo(task: Task, doc: TaskDocument, today: dt.date, token: str | None = None
     if status == WAITING and not waiting_since:
         status = OPEN
     doc.set("status", status)
+    if last and last.unchecked and last.checklist == fingerprint(doc.body):
+        doc.body = check_only(doc.body, last.unchecked, True)
 
     lines: list[str] = []
     restore = {}
@@ -424,17 +762,35 @@ def resume(
     today: dt.date,
     note: str | None,
     token: str | None = None,
+    days: Iterable[Any] = (),
 ) -> list[str]:
+    """`days` to work on it from now on. The days cancelled when it stopped don't return."""
+    wanted = sorted({day_to_plan(day, today) for day in days})
     if task.status == OPEN:
         raise TaskError("a tarefa já está aberta")
     if task.status == DONE and not task.is_routine:
+        if wanted:
+            raise TaskError("desfaça a conclusão primeiro e depois planeje os dias")
         return undo(task, doc, today, token)
+    if wanted:
+        if task.is_routine:
+            raise TaskError("rotinas de check-in não são planejadas")
+        _plans_readable(task)
     lines = []
+    kept = {p.day for p in task.planned if p.day >= today} if task.status == WAITING else set()
+    if task.status == WAITING and not task.is_routine:
+        for index, plan in enumerate(task.plans):  # planned by an older app, or by hand
+            if plan.status == PLANNED and plan.day < today:
+                lines.append(_close(doc, index, plan, PLAN_CANCELLED, "tarefa estava aguardando"))
     if task.status == CANCELLED and not task.is_routine:
         for index, plan in enumerate(task.plans):  # cancelled by hand, with plans left
             if plan.status == PLANNED:
                 lines.append(_close(doc, index, plan, PLAN_CANCELLED, "tarefa estava cancelada"))
     doc.set("status", OPEN)
-    doc.delete("aguardando_desde")
+    for name in ("aguardando_desde", "aguardando_por", "cobrar_em"):
+        doc.delete(name)
+    for day in wanted:
+        if day not in kept:
+            lines.append(f"planejada para {day.isoformat()} ({_add(task, doc, day)})")
     text = f"retomada ({one_line(note)})" if one_line(note) else "retomada"
     return [*lines, text]

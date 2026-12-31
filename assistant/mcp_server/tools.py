@@ -40,6 +40,7 @@ from ..tasks.service import FILTERS, ActionResult, TaskError
 from ..tasks.transitions import row_token
 from ..vault.frontmatter import Document, FrontmatterError, normalize_newlines, to_jsonable
 from ..vault.paths import canonical, check_writable, is_hidden
+from ..web.formatting import WEEKDAYS_LONG
 
 LIST_LIMIT = 500
 READ_LIMIT_MAX = 100_000
@@ -580,6 +581,8 @@ class VaultTools:
             out["version"] = result.version
         if result.plans is not None:
             out["plans"] = result.plans
+        if result.undo is not None:
+            out["undo"] = result.undo
         return out
 
     def _task_call(self, fn, *args, **kwargs) -> dict[str, Any]:
@@ -599,12 +602,13 @@ class VaultTools:
         keys = (
             "id", "path", "title", "status", "mode", "category", "deadline", "when_value",
             "remind_at", "due_at", "repeat", "interval_after_done", "follow_up", "waiting_since",
-            "area", "project",
+            "waiting_for", "area", "project",
         )  # fmt: skip
         out = {key: row.get(key) for key in keys}
         if row["mode"] == "recorrente":
             out["deadline"] = None
         out["planned"] = [{"id": p["id"], "day": p["day"]} for p in board.planned(row)]
+        out["subtasks_done"], out["subtasks_total"] = row["checklist_done"], row["checklist_total"]
         out["occurrence"] = row_token(row)
         out["version"] = row["version"]
         out["can_replan"] = board.can_replan(row, self.tasks.now().date())
@@ -638,6 +642,13 @@ class VaultTools:
             **self._task_for_ai(found["task"]),
             "fields": found["fields"],
             "plans": found["task"]["plans"],
+            "subtasks": [
+                {key: item[key] for key in ("number", "text", "done")} for item in found["subtasks"]
+            ],
+            "worked_days": found["worked_days"],
+            "suggested_next_day": found["next_day"],
+            "kept_work": found["kept_work"],
+            "can_undo_day": found["undo_day"] is not None,
             "description": found["description"],
             "history": found["history"],
             "can_undo": found["can_undo"],
@@ -678,6 +689,79 @@ class VaultTools:
     def cancel_task_plan(self, task: str, plan: str, reason: str | None = None, *, actor: str):
         return self._task_call(self.tasks.cancel_plan, task, plan, reason, actor=actor)
 
+    def undo_task_planning(self, task: str, undo: str, *, actor: str):
+        return self._task_call(self.tasks.undo_planning, task, undo, actor=actor)
+
+    @staticmethod
+    def _brief(row: dict[str, Any], plan: dict[str, Any] | None = None) -> dict[str, Any]:
+        """A task in a list of days: get_task has the rest."""
+        keys = ("id", "title", "category", "status", "deadline", "due_at")
+        out = {key: row[key] for key in keys}
+        out["subtasks_done"], out["subtasks_total"] = row["checklist_done"], row["checklist_total"]
+        return {**out, "plan": plan["id"]} if plan else out
+
+    def week_plan(self) -> dict[str, Any]:
+        week = self.tasks.week_board()
+        return {
+            "today": week.days[0].day.isoformat(),
+            "next_week_day": next(d.day.isoformat() for d in week.days if d.next_week),
+            "days": [
+                {
+                    "day": d.day.isoformat(),
+                    "weekday": WEEKDAYS_LONG[d.day.weekday()],
+                    "workday": d.workday,
+                    "holiday": d.holiday,
+                    "tasks": [self._brief(p.task, p.plan) for p in d.tasks],
+                }
+                for d in week.days
+            ],
+            "late": [self._brief(t) for t in week.late],
+            "unplanned": [self._brief(t) for t in week.unplanned],
+            "later": [{**self._brief(p.task, p.plan), "day": p.plan["day"]} for p in week.later],
+            "invalid": [self._brief(t) for t in week.broken],
+        }
+
+    def tomorrow_plan(self) -> dict[str, Any]:
+        shown = self.tasks.tomorrow_board()
+        return {
+            "day": shown.day.isoformat(),
+            "holiday": self.runtime.holidays.dates.get(shown.day),
+            "planned": [self._brief(t) for t in shown.planned],
+            "due_not_planned": [self._brief(t) for t in shown.due],
+            "notices": [self._brief(t) for t in shown.notices],
+            "still_open_today": [self._brief(t) for t in shown.open_today],
+        }
+
+    def end_task_day(self, task: str, *, actor: str, **fields: Any):
+        return self._task_call(self.tasks.end_day, task, actor=actor, **fields)
+
+    def undo_task_day(self, task: str, plan: str | None = None, *, actor: str):
+        return self._task_call(self.tasks.undo_day, task, plan, actor=actor)
+
+    def update_work_log(
+        self,
+        task: str,
+        plan: str,
+        minutes: int | None = None,
+        note: str | None = None,
+        *,
+        actor: str,
+    ):
+        return self._task_call(self.tasks.update_work, task, plan, minutes, note, actor=actor)
+
+    def add_subtasks(
+        self, task: str, subtasks: list[str], position: int | None = None, *, actor: str
+    ):
+        return self._task_call(
+            self.tasks.add_subtasks, task, subtasks, position=position, actor=actor
+        )
+
+    def update_subtask(self, task: str, subtask: str, *, actor: str, **fields: Any):
+        return self._task_call(self.tasks.update_subtask, task, subtask, actor=actor, **fields)
+
+    def remove_subtask(self, task: str, subtask: str, number: int | None = None, *, actor: str):
+        return self._task_call(self.tasks.remove_subtask, task, subtask, number=number, actor=actor)
+
     def complete_task(
         self, task: str, note: str | None = None, occurrence: str | None = None, *, actor: str
     ):
@@ -694,15 +778,30 @@ class VaultTools:
         return self._task_call(self.tasks.snooze, task, until, actor=actor)
 
     def mark_waiting(
-        self, task: str, follow_up_in: str | None = None, note: str | None = None, *, actor: str
+        self,
+        task: str,
+        follow_up_in: str | None = None,
+        note: str | None = None,
+        *,
+        actor: str,
+        **fields: Any,
     ):
-        return self._task_call(self.tasks.mark_waiting, task, follow_up_in, note, actor=actor)
+        return self._task_call(
+            self.tasks.mark_waiting, task, follow_up_in, note, actor=actor, **fields
+        )
 
-    def still_waiting(self, task: str, *, actor: str):
-        return self._task_call(self.tasks.still_waiting, task, actor=actor)
+    def still_waiting(self, task: str, follow_up_on: str | None = None, *, actor: str):
+        return self._task_call(self.tasks.still_waiting, task, follow_up_on, actor=actor)
 
-    def resume_task(self, task: str, note: str | None = None, *, actor: str):
-        return self._task_call(self.tasks.resume, task, note, actor=actor)
+    def resume_task(
+        self,
+        task: str,
+        note: str | None = None,
+        days: list[str] | None = None,
+        *,
+        actor: str,
+    ):
+        return self._task_call(self.tasks.resume, task, note, days=days, actor=actor)
 
     def update_task(self, task: str, fields: dict[str, Any], *, actor: str):
         fields = dict(fields or {})

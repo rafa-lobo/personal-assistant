@@ -7,7 +7,7 @@
   <header class="back-row"><a class="icon-btn" href="/tarefas" aria-label="Voltar para Tarefas">{{ icon('chevron-left') }}</a><h1>Tarefa</h1></header>
   {{ flashes(msg, error) }}
   <p class="sheet-said" data-said role="status" aria-live="polite"></p>
-  <div id="task-page-panel">{% include "_tarefa_painel.html" %}</div>
+  <div id="task-page-panel">{% include part or "_tarefa_painel.html" %}</div>
 </div>
 <div id="task-toast" class="toast" role="status" aria-live="polite" hidden></div>
 {% endblock %}

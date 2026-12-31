@@ -1,0 +1,48 @@
+{# Ending a day's work: the same form in its own sheet and in a task's details. #}
+{% macro time_fields(minutes=none) %}
+<fieldset class="time-fields">
+  <legend>Tempo trabalhado <small class="muted">(opcional)</small></legend>
+  <label><input type="number" name="horas" min="0" max="24" step="1" inputmode="numeric" value="{{ minutes // 60 if minutes and minutes >= 60 else '' }}"> h<span class="sr-only">oras</span></label>
+  <label><input type="number" name="minutos" min="0" max="1440" step="1" inputmode="numeric" value="{{ minutes % 60 if minutes and minutes % 60 else '' }}"> min<span class="sr-only">utos</span></label>
+</fieldset>
+{% endmacro %}
+
+{% macro end_day_form(t, ending, today, back, kept=none) %}
+<form class="end-day-form" method="post" action="/t/{{ t.id | urlencode }}/acao" data-task data-key="end_day" data-close>
+  <input type="hidden" name="action" value="end_day">
+  <input type="hidden" name="volta" value="{{ back }}">
+  <input type="hidden" name="plano" value="{{ ending.plan }}">
+  {% if ending.late_days %}
+  <fieldset class="days-field">
+    <legend>Quando você trabalhou?</legend>
+    <div class="pick-days">
+      <label class="option"><input type="radio" name="trabalhou" value="{{ today.isoformat() }}" checked>Hoje</label>
+      {% for day in ending.late_days %}
+      <label class="option"><input type="radio" name="trabalhou" value="{{ day.isoformat() }}" data-earlier>{{ 'Ontem' if (today - day).days == 1 else short_date(day) | capitalize }}</label>
+      {% endfor %}
+    </div>
+  </fieldset>
+  {% else %}
+  <input type="hidden" name="trabalhou" value="{{ today.isoformat() }}">
+  {% endif %}
+  <fieldset class="days-field">
+    <legend>Continuar em</legend>
+    <div class="pick-days">
+      {% if ending.late_days %}
+      <label class="option only-earlier"><input type="checkbox" name="dias" value="{{ today.isoformat() }}">Hoje</label>
+      {% endif %}
+      {% for day in ending.days %}
+      <label class="option{% if day.planned %} kept{% elif day.value == next_week %} next-week{% endif %}"><input type="checkbox" name="dias" value="{{ day.value }}" aria-label="{{ day.label }}, {{ day.spoken }}{% if day.planned %}, já planejado{% endif %}" {% if day.planned %}checked disabled{% elif day.value == ending.default %}checked{% endif %}>{{ day.label }}{% if day.planned %}<small>já planejado</small>{% elif day.value == next_week %}<small>próxima semana</small>{% endif %}</label>
+      {% endfor %}
+    </div>
+    <label class="field other-day-field"><span>Outra data <small class="muted">(opcional)</small></span><input type="date" name="outro_dia" min="{{ today.isoformat() }}"></label>
+  </fieldset>
+  {% if kept %}<p class="muted small kept-work">O tempo e a nota abaixo são do encerramento desfeito. Ajuste o total do dia.</p>{% endif %}
+  {{ time_fields(kept.minutes if kept else none) }}
+  <label class="field"><span>O que avancei <small class="muted">(opcional)</small></span><textarea name="nota" rows="2" maxlength="1000">{{ (kept.note or '') if kept else '' }}</textarea></label>
+  <div class="end-day-go">
+    <button class="btn primary">{{ icon('moon', 's') }}Encerrar por hoje</button>
+    {% if not ending.has_next %}<button class="btn" name="sem_dias" value="1">Encerrar sem planejar outro dia</button>{% endif %}
+  </div>
+</form>
+{% endmacro %}

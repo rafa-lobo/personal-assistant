@@ -5,6 +5,7 @@ titulo: Orçamento da marcenaria
 status: aguardando
 modo: unica
 aguardando_desde: 2026-12-08
+aguardando_por: resposta da marcenaria
 cobrar_em: 5 dias
 lembrar: "09:30"
 projeto: "[[1. Projects/Reforma da cozinha/_Reforma da cozinha|Reforma da cozinha]]"

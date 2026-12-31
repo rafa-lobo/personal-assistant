@@ -18,6 +18,12 @@ criada_por: app
 ---
 Prazo na sexta; a ideia é sentar para estudar na terça e na quarta.
 
+## Checklist
+- [x] Capítulo 1: busca por palavras
+- [ ] Capítulo 2: busca por significado
+- [ ] Capítulo 3: juntar as duas
+- [ ] Exercícios da seção
+
 ## Histórico
 - 2027-01-04 20:00: criada
 - 2027-01-04 20:00: planejada para 2027-01-12 (rag3estd-plano001)

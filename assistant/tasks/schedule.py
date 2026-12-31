@@ -20,10 +20,22 @@ def remind_time(task: Task, cfg: VaultConfig) -> dt.time:
     return task.remind or default_time(cfg)
 
 
-def follow_up(task: Task, cfg: VaultConfig) -> Duration:
-    if task.follow_up:
-        return task.follow_up
+def default_follow_up(cfg: VaultConfig) -> Duration:
     return Duration.parse(cfg.data["acompanhamento"]["cobrar_em_padrao"])
+
+
+def follow_up(task: Task, cfg: VaultConfig) -> Duration | dt.date | None:
+    """When to ask about a waiting task. None: never."""
+    if task.follow_up_off:
+        return None
+    return task.follow_up or default_follow_up(cfg)
+
+
+def next_follow_up(task: Task, cfg: VaultConfig, today: dt.date) -> dt.date:
+    """The day to ask again when none was chosen: the same wait, counted from today."""
+    span = task.follow_up if isinstance(task.follow_up, Duration) else default_follow_up(cfg)
+    tomorrow = today + dt.timedelta(days=1)
+    return tomorrow if span.is_subday else max(tomorrow, span.add(today))
 
 
 def nag_settings(task: Task, cfg: VaultConfig) -> tuple[Duration | None, int]:
@@ -47,6 +59,10 @@ def due_moment(task: Task, cfg: VaultConfig) -> dt.datetime | None:
         return at_time(task.when, remind_time(task, cfg))
     if task.status == WAITING and task.waiting_since is not None:
         span = follow_up(task, cfg)
+        if span is None:
+            return None
+        if isinstance(span, dt.date):
+            return at_time(span, remind_time(task, cfg))
         since = task.waiting_since
         if span.is_subday:
             base = (

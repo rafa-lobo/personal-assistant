@@ -8,7 +8,8 @@ A personal assistant that runs as a PWA on your phone and uses a markdown vault
 - **Hoje**: check-ins, tasks, a preview of finances and the last 7 days of up to 5 habits.
 - **Light or dark**, following the device unless one is chosen in *Ajustes → Aparência*.
 - **Task planner**: the days to work on a task, its deadline and its reminder are
-  independent, with *Hoje* and *Prazos* screens.
+  independent, with *Hoje*, *Amanhã*, *Semana* and *Prazos* screens. A task has notes and a checklist (3/8), and
+  a day's work can end without finishing it.
 - **Nagging reminders** with web push (one-off, recurring, waiting-for).
 - **OneDrive** storage and Microsoft sign-in (the vault stays editable in Obsidian).
 - *(in progress)* An **MCP server** so AI assistants (Claude, Codex…) can read and
@@ -308,6 +309,8 @@ another:
 
 `categoria` is the colored circle, which finishes the task with a tap: `prioritario`,
 `importante`, `desejavel`, `rotina_casa`, `obrigacao_pagamento` or `geral` (the default).
+Subtasks are the checkboxes under `## Checklist`. *Encerrar por hoje* (the half moon on Hoje)
+marks the day as `trabalhado`, with optional time and note, and the task stays open.
 Typing a title is enough to add a one-off task: Geral, planned for today, no reminder.
 A quick capture can also use a selected day or explicitly remain unscheduled.
 Use the plan ID and the last read day when moving or replanning an existing plan.
@@ -316,7 +319,9 @@ The format, every rule, and how to migrate or roll back are in
 
 Modes: `unica` (one-off), `recorrente` (`repetir` as an RRULE, or
 `intervalo_apos_conclusao` such as `6 meses`) and `rotina` (check-in routines). Status
-`aguardando` tracks waiting-for items with `aguardando_desde` and `cobrar_em`. Reminders
+`aguardando` tracks what depends on someone or something, with `aguardando_desde`,
+`aguardando_por` and `cobrar_em` (a day, a duration or `não`). It has no planned days until
+it is resumed. Reminders
 repeat every `insistir` (default `3 horas`) up to `insistir_max` times, never during quiet
 hours unless `ignorar_silencio: true`. Recurring tasks still use `quando`. Legacy task
 notes without an `id` get one on the next sync. New plan entries require their own ID.
@@ -369,7 +374,9 @@ log with the connection's name), deletes move files to `_sistema/lixeira/`, and
 protected paths (see *How it works*) are never writable. Tools: `list_files`, `read_file`,
 `search`, `read_document` (PDF text), `create_note`, `edit_note`, `append`,
 `rewrite_note`, `move`, `delete`; `create_task`, `list_tasks`, `get_task`, `update_task`,
-`plan_task`, `move_task_plan`, `replan_task`, `cancel_task_plan`, `complete_task`,
+`plan_task`, `move_task_plan`, `replan_task`, `cancel_task_plan`, `undo_task_planning`,
+`week_plan`, `tomorrow_plan`, `end_task_day`,
+`undo_task_day`, `update_work_log`, `add_subtasks`, `update_subtask`, `remove_subtask`, `complete_task`,
 `undo_task_completion`, `snooze_task`, `mark_waiting`, `still_waiting`, `resume_task`,
 `cancel_task`;
 `record_checkin`, `get_checkins`, `habits_summary`, `status`; finance:

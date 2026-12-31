@@ -93,6 +93,16 @@ class TaskDocument(Document):
         self._apply(key, wanted, lambda: self._write_field(key, index, name, value))
         return True
 
+    def unset_item(self, key: str, index: int, name: str) -> bool:
+        """Remove one field of one item."""
+        items = self._items(key)
+        if name not in items[index]:
+            return False
+        wanted = [dict(item) for item in items]
+        del wanted[index][name]
+        self._apply(key, wanted, lambda: self._write_without_field(key, index, name))
+        return True
+
     def add_item(self, key: str, item: dict[str, Any], after: Sequence[str] = ()) -> None:
         items = self._items(key)
         self._apply(key, [*items, item], lambda: self._write_new(key, item, bool(items), after))
@@ -203,6 +213,18 @@ class TaskDocument(Document):
         last = max(n for n in range(start, end) if _substantive(self.lines[n]))
         self.lines.insert(last + 1, f"{' ' * column}{name}: {_inline(value)}")
         return True
+
+    def _write_without_field(self, key: str, index: int, name: str) -> bool:
+        found = self._blocks(key)
+        if not found or index >= len(found[1]):
+            return False
+        start, end = found[1][index]
+        field = re.compile(rf" *(['\"]?){re.escape(name)}\1:(?:[ \t].*|$)")
+        for n in range(start + 1, end):  # the line with the dash holds the item
+            if field.match(self.lines[n]):
+                del self.lines[n]
+                return True
+        return False
 
     def _write_new(self, key: str, item: dict, has_items: bool, after: Sequence[str]) -> bool:
         span = self._span(key)
