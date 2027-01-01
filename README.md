@@ -397,6 +397,7 @@ another:
 `importante`, `desejavel`, `rotina_casa`, `obrigacao_pagamento` or `geral` (the default).
 Subtasks are the checkboxes under `## Checklist`. *Encerrar por hoje* (the half moon on Hoje)
 marks the day as `trabalhado`, with optional time and note, and the task stays open.
+*Notas* edits the opening text or the `## Notas` block and preserves other sections of the note.
 Typing a title is enough to add a one-off task: Geral, planned for today, no reminder.
 A quick capture can also use a selected day or explicitly remain unscheduled.
 Use the plan ID and the last read day when moving or replanning an existing plan.
@@ -471,6 +472,9 @@ protected paths (see *How it works*) are never writable. Tools: `list_files`, `r
 `split_transaction`, `undo_split`, `set_transaction_space`, `list_statements`, `accept_difference`, `list_recurrences`, `save_recurrence`, `finance_sync_status`, `sync_finance_now`, `export_shared_finances`, `shared_finances_export_status`, `map_account`, `review_queue`,
 `suggest_categories`, `flag_doubt`, `confirm_transactions`, `categorize_transactions`, `undo_confirmation`,
 `link_transactions`, `unlink_transactions`.
+
+Use the versions returned by `get_task` to edit the notes or checklist and to end a specific
+plan. Read the task again if a version conflict occurs, and check whether the edit still applies.
 
 - **Claude (web, desktop, mobile):** add a custom connector with the URL
   `<BASE_URL>/mcp`. The app is its own OAuth authorization server (dynamic client

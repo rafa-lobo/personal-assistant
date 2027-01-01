@@ -55,6 +55,7 @@ from .planning import (
     WORKED,
     Plan,
     parse_day,
+    read_planning,
 )
 from .schedule import next_occurrence
 
@@ -282,7 +283,7 @@ def _facts(plan: Plan) -> list:
     return [plan.id, plan.day.isoformat(), plan.status, plan.minutes, plan.note]
 
 
-def _plans_mark(plans: Iterable[Plan]) -> str:
+def plans_version(plans: Iterable[Plan]) -> str:
     return hashlib.sha256(json.dumps([_facts(p)[:3] for p in plans]).encode()).hexdigest()[:12]
 
 
@@ -300,7 +301,7 @@ def planning_undo(before: Iterable[Plan], after: Iterable[Plan]) -> str | None:
     added = [p.id for p in after if p.id not in old]
     if not changed and not added:
         return None
-    data = {"antes": changed, "novos": added, "marca": _plans_mark(after)}
+    data = {"antes": changed, "novos": added, "marca": plans_version(after)}
     return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -316,7 +317,7 @@ def undo_planning(task: Task, doc: TaskDocument, undo: str) -> list[str]:
         ]
     except (ValueError, KeyError, TypeError):
         raise TaskError("não há o que desfazer") from None
-    if mark != _plans_mark(task.plans):
+    if mark != plans_version(task.plans):
         raise TaskError("os dias desta tarefa mudaram desde então; não dá mais para desfazer")
     if any(p.status not in (PLANNED, PLAN_CANCELLED) for p in before):
         raise TaskError("não há o que desfazer")
@@ -380,17 +381,18 @@ def end_day(
     note: str | None = None,
     worked_on: Any = None,
     plan: str | None = None,
+    seen_plans: str | None = None,
 ) -> list[str]:
     """The day counts as worked and the task stays open.
 
     A plan of that day is the one worked, else the oldest late plan is brought to today;
     other late ones are cancelled. `days` are added to those planned, which stay. `plan`
-    is the one the caller saw, so that repeating the call can't end another. Without
+    is the one the caller saw; `seen_plans` verifies the displayed schedule. Without
     `minutes` or `note`, what an undo kept is used; 0 or '' is none.
     """
     _plannable(task)
     day, spent = _past_or_today(worked_on, today), minutes_of(minutes)
-    if plan and not any(plan in (p.id, p.day.isoformat()) for p in task.planned):
+    if seen_plans is not None and seen_plans != plans_version(task.plans):
         raise TaskError("esse dia já foi encerrado ou mudou; atualize e tente de novo")
     following = sorted({day_to_plan(value, today) for value in days})
     if day in following:
@@ -401,6 +403,8 @@ def end_day(
     chosen = next(((i, p) for i, p in active if p.day == day), None)
     if chosen is None and day == today and late:
         chosen = late[0]
+    if plan and (chosen is None or plan not in (chosen[1].id, chosen[1].day.isoformat())):
+        raise TaskError("esse dia já foi encerrado ou mudou; atualize e tente de novo")
     if chosen is None and any(p.day == day and p.status == WORKED for p in task.plans):
         raise TaskError(
             f"{day.isoformat()} já está como trabalhado; para corrigir o tempo ou a nota,"
@@ -451,6 +455,9 @@ def end_day(
             progress=done,
             added=added,
             dropped=[ref for ref in dropped if ref],
+            plans_version=plans_version(read_planning(doc.data()).plans)
+            if added or dropped
+            else None,
             note=note,
         ),
     ]
@@ -463,8 +470,18 @@ def day_undoable(task: Task, body: str, today: dt.date) -> WorkedDay | None:
     last = last_worked_day(body)
     if not last or last.said_on != today:
         return None
+    if last.plans_version is None:
+        # Older history only names affected plans, without recording their resulting dates.
+        if any(
+            (p.id in last.added and p.status == PLANNED)
+            or (p.id in last.dropped and p.status == PLAN_CANCELLED)
+            for p in task.plans
+        ):
+            return None
+    elif last.plans_version != plans_version(task.plans):
+        return None
     worked = next((p for p in task.plans if p.id == last.plan_id), None)
-    if worked is None or worked.status != WORKED:
+    if worked is None or worked.status != WORKED or worked.day != last.day:
         return None
     back = last.planned_for or worked.day
     if not last.unplanned and any(p.day == back for p in task.planned):
@@ -775,6 +792,8 @@ def resume(
     if wanted:
         if task.is_routine:
             raise TaskError("rotinas de check-in não são planejadas")
+        if task.recurring:
+            raise TaskError("tarefas recorrentes continuam sendo agendadas pelo campo 'quando'")
         _plans_readable(task)
     lines = []
     kept = {p.day for p in task.planned if p.day >= today} if task.status == WAITING else set()

@@ -12,12 +12,14 @@
   <input type="hidden" name="action" value="end_day">
   <input type="hidden" name="volta" value="{{ back }}">
   <input type="hidden" name="plano" value="{{ ending.plan }}">
-  {% if ending.late_days %}
+  <input type="hidden" name="versao_planos" value="{{ plans_version }}">
+  {% if ending.late_plans %}
   <fieldset class="days-field">
     <legend>Quando você trabalhou?</legend>
     <div class="pick-days">
       <label class="option"><input type="radio" name="trabalhou" value="{{ today.isoformat() }}" checked>Hoje</label>
-      {% for day in ending.late_days %}
+      {% for day, plan in ending.late_plans %}
+      <input type="hidden" name="plano_{{ day.isoformat() }}" value="{{ plan }}">
       <label class="option"><input type="radio" name="trabalhou" value="{{ day.isoformat() }}" data-earlier>{{ 'Ontem' if (today - day).days == 1 else short_date(day) | capitalize }}</label>
       {% endfor %}
     </div>
@@ -28,7 +30,7 @@
   <fieldset class="days-field">
     <legend>Continuar em</legend>
     <div class="pick-days">
-      {% if ending.late_days %}
+      {% if ending.late_plans %}
       <label class="option only-earlier"><input type="checkbox" name="dias" value="{{ today.isoformat() }}">Hoje</label>
       {% endif %}
       {% for day in ending.days %}

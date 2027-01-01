@@ -19,7 +19,11 @@
 
 {% macro resume_form(t, days, back, close=false) %}
 {{ _start(t, 'resume', back, close) }}
+{% if t.mode == 'recorrente' %}
+  <button class="btn primary">Retomar</button>
+{% else %}
   {{ _days(days, days[0][0], '', 'Sem planejar', 'Outra data para continuar', next_week) }}
+{% endif %}
 </form>
 {% endmacro %}
 

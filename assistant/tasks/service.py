@@ -28,6 +28,7 @@ from .checklist import (
     add_items,
     change_item,
     checklist_items,
+    checklist_version,
     description_of,
     find_item,
     has_checklist,
@@ -124,6 +125,7 @@ class ActionResult:
     version: str | None = None
     plans: list[dict[str, Any]] | None = None
     undo: str | None = None  # after a change of days: what undo_planning takes
+    checklist_version: str | None = None
 
 
 class Quiet(str):
@@ -265,12 +267,20 @@ class TaskService:
             raise TaskError(f"arquivo da tarefa não encontrado: {path}") from None
         today = self.now().date()
         kept = transitions.kept_work(task, today, today)
+        row["plans"] = [
+            {"id": p.id, "day": p.day.isoformat(), "status": p.status, "minutes": p.minutes}
+            for p in sorted(task.plans, key=lambda p: p.day)
+        ]
+        description = description_of(doc.body)
         return {
             "task": row,
             "fields": to_jsonable(doc.data()),
-            "description": description_of(doc.body),
+            "description": description,
+            "notes_version": text_fingerprint(description),
+            "checklist_version": checklist_version(doc.body),
             "history": history_entries(doc.body),
             "token": transitions.task_token(task),
+            "plans_version": transitions.plans_version(task.plans),
             "can_undo": transitions.undoable(task, doc.body, today)[0],
             "can_replan": board.can_replan(row, today),
             "subtasks": [
@@ -371,7 +381,7 @@ class TaskService:
         *,
         resolution: str | None = None,
         always_resolves: bool = False,
-        expect: str | None = None,
+        expect: tuple[str, str] | None = None,
         version: str | None = None,
     ) -> ActionResult:
         """One read-modify-write of a task.
@@ -379,7 +389,7 @@ class TaskService:
         `change` edits the document and returns what the history says: none means nothing
         changed. `resolution` closes the open reminder occurrence if the edit moved the
         reminder, or in any case with `always_resolves` (answers to the reminder itself).
-        `expect` is the occurrence a notification was about.
+        `expect` is the status and due minute a notification action was about.
         """
         row = self.resolve(ref)
         path = row["path"]
@@ -390,7 +400,10 @@ class TaskService:
             doc = TaskDocument.parse(text)
             task = self._validate(path, doc)
             raw = to_jsonable(doc.data())
-            if expect is not None and occurrence_key(task, self.runtime.config) != expect:
+            if (
+                expect is not None
+                and (task.status, occurrence_key(task, self.runtime.config)) != expect
+            ):
                 raise TaskError("este aviso é de outra ocorrência ou já foi resolvido")
             now = self.now()
             try:
@@ -456,7 +469,7 @@ class TaskService:
         *,
         actor: str,
         token: str | None = None,
-        expect: str | None = None,
+        expect: tuple[str, str] | None = None,
     ) -> ActionResult:
         """`token` (see transitions.token_of) or a notification's `expect` name the
         occurrence, so repeating the call can't finish the next one."""
@@ -614,11 +627,15 @@ class TaskService:
         note: str | None = None,
         worked_on: Any = None,
         plan: str | None = None,
+        seen_plans: str | None = None,
     ) -> ActionResult:
         """Worked on it, and it goes on: `days` are added to the ones already planned."""
         wanted = [days] if isinstance(days, str | dt.date) else list(days or [])
 
         def change(task: Task, doc: TaskDocument, now: dt.datetime) -> list[str]:
+            nonlocal seen_plans
+            if seen_plans is None:
+                seen_plans = transitions.plans_version(task.plans)
             return transitions.end_day(
                 task,
                 doc,
@@ -628,6 +645,7 @@ class TaskService:
                 note=note,
                 worked_on=worked_on,
                 plan=plan,
+                seen_plans=seen_plans,
             )
 
         return self._edit(ref, actor, "end_task_day", change)
@@ -663,6 +681,33 @@ class TaskService:
         if task.is_routine:
             raise TaskError("rotinas de check-in não têm checklist")
 
+    def _edit_checklist(
+        self,
+        ref: str,
+        actor: str,
+        action: str,
+        change: Callable[[TaskDocument], str | None],
+        seen: str | None,
+    ) -> ActionResult:
+        version = None
+
+        def checked(task: Task, doc: TaskDocument, now: dt.datetime) -> str | None:
+            nonlocal seen, version
+            self._with_checklist(task)
+            current = checklist_version(doc.body)
+            if seen is not None and seen != current:
+                raise TaskError("a checklist mudou; atualize e tente de novo")
+            seen = (
+                current  # A vault retry must see the same checklist even without a caller version.
+            )
+            said = change(doc)
+            version = checklist_version(doc.body)
+            return said
+
+        result = self._edit(ref, actor, action, checked)
+        result.checklist_version = version
+        return result
+
     def add_subtasks(
         self,
         ref: str,
@@ -671,15 +716,15 @@ class TaskService:
         actor: str,
         position: int | None = None,
         done: bool = False,
+        seen_checklist: str | None = None,
     ) -> ActionResult:
         wanted = [texts] if isinstance(texts, str) else list(texts or [])
 
-        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> str:
-            self._with_checklist(task)
+        def change(doc: TaskDocument) -> str:
             doc.body = add_items(doc.body, wanted, at=position, done=done)
             return Quiet(f"checklist: {progress_text(doc.body)}")
 
-        return self._edit(ref, actor, "add_subtasks", change)
+        return self._edit_checklist(ref, actor, "add_subtasks", change, seen_checklist)
 
     def update_subtask(
         self,
@@ -690,31 +735,36 @@ class TaskService:
         number: int | None = None,
         text: str | None = None,
         done: bool | None = None,
+        seen_checklist: str | None = None,
     ) -> ActionResult:
         """`subtask` is its text as the caller saw it, `number` its place in the list."""
 
-        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> str | None:
-            self._with_checklist(task)
-            item = find_item(doc.body, subtask, number)
+        def change(doc: TaskDocument) -> str | None:
+            item = find_item(doc.body, subtask, number, exact=seen_checklist is not None)
             body = change_item(doc.body, item, text, done)
             if body == doc.body:
                 return None
             doc.body = body
             return Quiet(f"checklist: {progress_text(body)}")
 
-        return self._edit(ref, actor, "update_subtask", change)
+        return self._edit_checklist(ref, actor, "update_subtask", change, seen_checklist)
 
     def remove_subtask(
-        self, ref: str, subtask: str, *, actor: str, number: int | None = None
+        self,
+        ref: str,
+        subtask: str,
+        *,
+        actor: str,
+        number: int | None = None,
+        seen_checklist: str | None = None,
     ) -> ActionResult:
-        def change(task: Task, doc: TaskDocument, now: dt.datetime) -> str:
-            self._with_checklist(task)
-            item = find_item(doc.body, subtask, number)
+        def change(doc: TaskDocument) -> str:
+            item = find_item(doc.body, subtask, number, exact=seen_checklist is not None)
             gone = removed_text(doc.body, item)
             doc.body = remove_item(doc.body, item)
             return f"subtarefa excluída{' (feita)' if item.done else ''}: {gone}"
 
-        return self._edit(ref, actor, "remove_subtask", change)
+        return self._edit_checklist(ref, actor, "remove_subtask", change, seen_checklist)
 
     # ---- reminders and status --------------------------------------------
 
@@ -725,7 +775,7 @@ class TaskService:
         *,
         actor: str,
         keep_time: bool = False,
-        expect: str | None = None,
+        expect: tuple[str, str] | None = None,
     ) -> ActionResult:
         """`keep_time`: a day alone keeps the time the reminder had."""
         try:
@@ -763,7 +813,7 @@ class TaskService:
         )
 
     def snooze_for(
-        self, ref: str, span: str, *, actor: str, expect: str | None = None
+        self, ref: str, span: str, *, actor: str, expect: tuple[str, str] | None = None
     ) -> ActionResult:
         try:
             d = Duration.parse(span)
@@ -840,7 +890,12 @@ class TaskService:
         return self._edit(ref, actor, "mark_waiting", change, resolution="alterada")
 
     def still_waiting(
-        self, ref: str, follow_up_on: Any = None, *, actor: str, expect: str | None = None
+        self,
+        ref: str,
+        follow_up_on: Any = None,
+        *,
+        actor: str,
+        expect: tuple[str, str] | None = None,
     ) -> ActionResult:
         """Ask again on another day ('não': never). It has been waiting since the same day."""
 
@@ -874,14 +929,17 @@ class TaskService:
         *,
         actor: str,
         token: str | None = None,
-        expect: str | None = None,
+        expect: tuple[str, str] | None = None,
         days: Any = (),
+        plan_today: bool = False,
     ) -> ActionResult:
         """Back to open, planned for `days`. From 'feita' it is undoing the completion."""
         wanted = [days] if isinstance(days, str | dt.date) else list(days or [])
 
         def change(task: Task, doc: TaskDocument, now: dt.datetime) -> list[str]:
-            return transitions.resume(task, doc, now.date(), note, token, wanted)
+            today = now.date()
+            planned = [today] if plan_today and not (task.recurring or task.is_routine) else wanted
+            return transitions.resume(task, doc, today, note, token, planned)
 
         return self._edit(ref, actor, "resume_task", change, resolution="alterada", expect=expect)
 
@@ -937,6 +995,7 @@ class TaskService:
                 )
 
         def change(task: Task, doc: TaskDocument, now: dt.datetime) -> list[str] | None:
+            nonlocal seen_description
             changed = []
             was = to_jsonable(doc.data())
             for key, value in fields.items():
@@ -958,12 +1017,14 @@ class TaskService:
                     changed.append(f"{key}: {was.get(key) or unset} → {new}")
                 else:
                     changed.append(key)
-            if description is not None and description != description_of(doc.body):
-                seen = text_fingerprint(description_of(doc.body))
+            current_notes = description_of(doc.body) if description is not None else None
+            if description is not None and description != current_notes:
+                seen = text_fingerprint(current_notes)
                 if seen_description is not None and seen_description != seen:
                     raise TaskError(
                         "as notas mudaram em outro lugar; copie o que escreveu e reabra a tarefa"
                     )
+                seen_description = seen
                 doc.body = with_description(doc.body, description)
                 if not changed:
                     entries = history_entries(doc.body)
@@ -993,7 +1054,10 @@ class TaskService:
     ) -> ActionResult:
         """One-tap actions. `occurrence` is what a notification was about: a stale one
         changes nothing."""
-        known = {"actor": actor, "expect": occurrence}
+        # Old pushes identify a minute only. The action also identifies the kind of
+        # reminder: a follow-up can come due at the same minute as the old reminder.
+        status = WAITING if action in ("resolved", "still_waiting", "resume") else OPEN
+        known = {"actor": actor, "expect": (status, occurrence) if occurrence else None}
         if action in ("done", "resolved"):
             return self.complete(ref, **known)
         if action == "snooze1h":
@@ -1003,7 +1067,7 @@ class TaskService:
         if action == "still_waiting":
             return self.still_waiting(ref, **known)
         if action == "resume":
-            return self.resume(ref, days=[self.now().date()], **known)
+            return self.resume(ref, plan_today=True, **known)
         raise TaskError(f"ação desconhecida: {action}")
 
     # ---- creation --------------------------------------------------------

@@ -145,7 +145,9 @@ def work_day_choices(task: dict[str, Any], today: dt.date) -> dict[str, Any]:
     asks = today.isoformat() not in days and late
     return {
         "plan": (ref["id"] or ref["day"]) if ref else "",
-        "late_days": [dt.date.fromisoformat(p["day"]) for p in late] if asks else [],
+        "late_plans": [(dt.date.fromisoformat(p["day"]), p["id"] or p["day"]) for p in late]
+        if asks
+        else [],
         "days": [
             {"value": value, "label": label, "spoken": spoken, "planned": value in days}
             for value, label, spoken in offered

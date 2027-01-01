@@ -26,7 +26,7 @@
   </div>
   {% if reason %}<input type="text" name="motivo" placeholder="Motivo (opcional)" aria-label="Motivo (opcional)" autocomplete="off">{% endif %}
 {% endmacro %}
-{% macro seen(item) %}<input type="hidden" name="volta" value="{{ url }}"><input type="hidden" name="numero" value="{{ item.number }}"><input type="hidden" name="texto" value="{{ item.text }}">{% endmacro %}
+{% macro seen(item) %}<input type="hidden" name="volta" value="{{ url }}"><input type="hidden" name="numero" value="{{ item.number }}"><input type="hidden" name="texto" value="{{ item.text }}"><input type="hidden" name="visto_checklist" value="{{ checklist_version }}">{% endmacro %}
 <article class="task-panel" data-panel="{{ t.id }}" data-today="{{ tasks_today.isoformat() }}" data-tz="{{ tz_name }}">
   <header class="panel-title">
     {{ start('titulo') }}
@@ -92,7 +92,7 @@
     {% endif %}
   </div>
 
-  {% if t.status == 'aberta' and 'planejamentos' not in (t.invalid_fields or '') %}
+  {% if t.status == 'aberta' and t.mode != 'recorrente' and 'planejamentos' not in (t.invalid_fields or '') %}
   {% if undo_day %}
   <div class="day-ended">
     <span>{{ icon('moon', 's') }}Encerrada por hoje</span>
@@ -122,7 +122,7 @@
 
   <section class="block-section" data-checklist>
     <h3>Checklist</h3>
-    <ul class="checklist" data-check-list>
+    <ul class="checklist" data-check-list data-version="{{ checklist_version }}">
       {% for item in subtasks %}
       <li class="check-item{% if item.done %} done{% endif %}" data-number="{{ item.number }}" style="--depth: {{ [item.depth // 2, 3] | min }}">
         <form method="post" action="{{ url }}/acao" data-check>
@@ -156,7 +156,7 @@
     <form method="post" action="{{ url }}/acao" data-key="descricao" data-autosave data-notes>
       <input type="hidden" name="action" value="descricao">
       <input type="hidden" name="volta" value="{{ url }}">
-      <input type="hidden" name="visto" value="{{ notes_seen }}">
+      <input type="hidden" name="visto" value="{{ notes_version }}">
       <textarea name="descricao" rows="3" aria-labelledby="notas" placeholder="Escreva livremente">{{ description }}</textarea>
       <noscript><button class="btn">Salvar notas</button></noscript>
     </form>

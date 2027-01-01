@@ -109,13 +109,35 @@ def test_an_item_is_found_by_what_was_seen_or_refused():
         checklist.find_item(same, "C", 1)
 
 
-def test_notes_are_what_is_neither_checklist_nor_history():
+def test_notes_edit_leaves_manual_sections_in_place():
     notes = checklist.description_of(BODY)
-    assert notes == "Texto livre.\n- [ ] isto é só texto\n\n## Links\n- [ ] outro texto"
+    assert notes == "Texto livre.\n- [ ] isto é só texto"
     changed = checklist.with_description(BODY, "Novo")
-    assert changed.startswith("Novo\n\n## Checklist\nUma frase minha.\n")
-    assert checklist.checklist_items(changed)[2].text == "Capítulo 2"
-    assert changed.endswith("## Histórico\n- 2027-01-04 20:00: criada\n")
+    assert changed == BODY.replace(notes, "Novo", 1)
+
+
+@pytest.mark.parametrize(
+    "manual",
+    [
+        "## Links\n[[Material]]\n",
+        "[[Material]]\n",
+        "%% comentário\n## Notas\n%%\n",
+        "<!-- guardado -->\n",
+    ],
+)
+def test_notes_edit_preserves_manual_links_and_comments(manual):
+    suffix = f"\n{manual}\n## Checklist\n- [ ] Conferir\n"
+    before = "Uma nota.\n" + suffix
+    assert checklist.description_of(before) == "Uma nota."
+    assert checklist.with_description(before, "Nova nota.") == "Nova nota.\n" + suffix
+
+
+def test_an_explicit_notes_section_keeps_the_text_outside_it():
+    before = "Preâmbulo.\n\n## Notas\n\nUma nota.\n\n## Outras informações\n[[Material]]\n"
+    assert checklist.description_of(before) == "Uma nota."
+    assert checklist.with_description(before, "Nova nota.") == before.replace(
+        "Uma nota.", "Nova nota."
+    )
 
 
 # ---- the checklist of a task -------------------------------------------------------
@@ -418,6 +440,13 @@ def test_undo_is_refused_once_something_else_happened(box):
     box.refuses(lambda: box.tasks.undo_day(ref, actor="app"))
 
 
+def test_legacy_undo_keeps_a_following_day_that_was_already_changed(box):
+    history = f"## Histórico\n- {TUE} 08:00: trabalhada em {TUE} (p1); dias acrescentados: p2\n"
+    ref = box.note([(TUE, W), (WED, X)], body=history)
+    box.tasks.undo_day(ref, actor="app")
+    assert days(box) == [(TUE, P), (WED, X)]
+
+
 def test_time_and_note_come_back_when_the_day_is_ended_again(box):
     ref = box.note([(TUE, P)], body=BODY)
     box.tasks.end_day(ref, minutes=90, note="li 1", actor="app")
@@ -643,6 +672,30 @@ def test_a_follow_up_notifies_once_per_day_asked(box):
     box.clock.set(2027, 1, 9, 8, 5)
     box.tasks.apply_action(ref, "resume", occurrence=sent["occurrence"], actor="app")
     assert box.fm["status"] == "aberta" and days(box) == [("2027-01-09", P)]
+
+
+def test_old_reminder_cannot_complete_a_follow_up_at_the_same_minute(box):
+    ref = box.note(extra=f"quando: {TUE} 10:00")
+    (sent,) = engine(box).run(at(TUE, 10))
+    box.clock.set(2027, 1, 5, 10, 1)
+    box.tasks.mark_waiting(ref, follow_up_in="1 hora", actor="app")
+    due = sent["occurrence"]
+    assert box.tasks.resolve(ref)["due_at"] == due
+    box.refuses(
+        lambda: box.tasks.apply_action(ref, "done", occurrence=due, actor="app"),
+        "outra ocorrência",
+    )
+    box.tasks.apply_action(ref, "still_waiting", occurrence=due, actor="app")
+    assert box.fm["status"] == "aguardando"
+
+
+def test_follow_up_can_resume_an_old_series_on_its_original_schedule(box):
+    extra = f"aguardando_desde: {MON}\ncobrar_em: {TUE}\nquando: {WED}\nrepetir: FREQ=WEEKLY"
+    ref = box.note(status="aguardando", extra=extra, mode="recorrente")
+    (sent,) = engine(box).run(at(TUE, 9))
+    box.tasks.apply_action(ref, "resume", occurrence=sent["occurrence"], actor="app")
+    assert box.fm["status"] == "aberta" and box.fm["quando"] == WED
+    assert "planejamentos" not in box.fm
 
 
 def test_without_a_follow_up_nothing_notifies(box):

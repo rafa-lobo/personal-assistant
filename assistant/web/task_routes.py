@@ -23,6 +23,7 @@ from ..auth.microsoft import safe_next
 from ..storage.base import StorageError, VersionConflict
 from ..tasks import board
 from ..tasks.history import minutes_text
+from ..tasks.model import RECURRING
 from ..tasks.planning import CATEGORIES, parse_day
 from ..tasks.service import TaskError, TaskService, text_fingerprint
 from ..tasks.transitions import row_token
@@ -441,7 +442,6 @@ def _panel_context(request: Request, task_id: str) -> dict[str, Any]:
         ],
         "worked_today": board.worked_on(found["task"], today),
         "referer": request.headers.get("referer") or "",
-        "notes_seen": text_fingerprint(found["description"]),
         "active_plans": [
             {**plan, "date": dt.date.fromisoformat(plan["day"])}
             for plan in board.planned(found["task"])
@@ -495,6 +495,8 @@ def _short_form(
         ctx = _panel_context(request, task_id)
         if ctx["t"]["status"] != status or ctx["t"]["form"]:
             raise TaskError(refusal)
+        if template == "_tarefa_encerrar.html" and ctx["t"]["mode"] == RECURRING:
+            raise TaskError("tarefas recorrentes continuam sendo agendadas pelo campo 'quando'")
         ctx.update(_moving(ctx, plan))
     except WRITE_ERRORS as exc:
         if alone:
@@ -638,6 +640,9 @@ def _minutes(hours: str, minutes: str) -> int | None:
 
 def _end_day(svc: TaskService, task_id: str, form, value):
     worked = value("trabalhou")
+    seen_plans = value("versao_planos")
+    if not seen_plans:
+        raise TaskError("atualize a tarefa antes de encerrar o dia")
     days = [] if value("sem_dias") else [str(day) for day in form.getlist("dias") if day]
     if value("outro_dia") and not value("sem_dias"):
         days.append(value("outro_dia"))
@@ -651,7 +656,8 @@ def _end_day(svc: TaskService, task_id: str, form, value):
         minutes=(_minutes(value("horas"), value("minutos")) or 0) if timed else None,
         note=value("nota") if "nota" in form else None,
         worked_on=worked or None,
-        plan=value("plano") or None,
+        plan=value(f"plano_{worked}") or value("plano") or None,
+        seen_plans=seen_plans,
         actor="app",
     )
 
@@ -660,15 +666,19 @@ def _act_on_checklist(svc: TaskService, task_id: str, action: str, value):
     def number(name: str) -> int | None:
         return int(value(name)) if value(name).isdecimal() else None
 
+    version = value("visto_checklist")
+    if not version and (action != "add_item" or number("posicao") is not None):
+        raise TaskError("atualize a checklist e tente de novo")
     if action == "add_item":
         return svc.add_subtasks(
             task_id,
             [value("texto")],
             position=number("posicao"),
             done=value("feito") == "1",
+            seen_checklist=version or None,
             actor="app",
         )
-    seen = {"number": number("numero"), "actor": "app"}
+    seen = {"number": number("numero"), "actor": "app", "seen_checklist": version}
     if action == "remove_item":
         return svc.remove_subtask(task_id, value("texto"), **seen)
     if action == "check_item":
@@ -767,6 +777,8 @@ async def task_action(request: Request, task_id: str):
     def work() -> dict[str, Any]:
         result = _act(svc, task_id, action, form)
         out: dict[str, Any] = {"ok": True, "message": MESSAGES.get(action, "Salvo")}
+        if result.checklist_version is not None:
+            out["visto_checklist"] = result.checklist_version
         if result.message == "sem alterações":
             out["message"] = "Esse dia já estava planejado" if action == "plan" else "Nada mudou"
         elif action in ("plan", "move", "replan", "cancel_plan"):
@@ -789,6 +801,7 @@ async def task_action(request: Request, task_id: str):
                 "texto": str(form.get("texto") or ""),
                 "posicao": str(form.get("numero") or ""),
                 "feito": str(form.get("feito") or ""),
+                "visto_checklist": result.checklist_version,
             }
         elif action == "complete" and svc.can_undo(task_id):
             row = svc.rows("t.path = ?", (result.path,))

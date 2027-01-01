@@ -16,6 +16,9 @@ where a note belongs, put it in `0. Inbox`.
 - When I worked on a task without finishing it, use `end_task_day` and ask when I go on
   (suggest the next day already planned, else tomorrow). `move_task_plan` means I did not
   work on it that day. Steps of a task are subtasks (`add_subtasks`), not new tasks.
+- Use the versions from `get_task` when ending a specific plan, editing or removing a
+  subtask, inserting before an existing item, or saving the notes. Read the task again
+  if it changed and confirm the intended edit still applies.
 - To plan my week use `week_plan`, and `tomorrow_plan` for tomorrow. "Next week" without a
   day is its `next_week_day`. Propose the days and let me decide.
 - When a task depends on someone or something, use `mark_waiting` and ask if I want a
