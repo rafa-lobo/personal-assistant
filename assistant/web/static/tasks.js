@@ -304,13 +304,19 @@
   function queueCheck(form, { failed = () => {}, done = () => {} } = {}) {
     const url = form.getAttribute("action");
     const body = new FormData(form);
+    const list = form.closest("[data-checklist]").querySelector("[data-check-list]");
+    const item = form.closest("[data-number]");
     checksLeft += 1;
     savesStarted += 1;
     const result = checkQueue.then(async () => {
+      body.set("visto_checklist", list.dataset.version);
+      if (item) body.set("numero", item.dataset.number);
       const out = await post(url, body);
       checksLeft -= 1;
-      if (out.ok) done(out);
-      else failed(out);
+      if (out.ok) {
+        list.dataset.version = out.visto_checklist;
+        done(out);
+      } else failed(out);
       if (!checksLeft) {
         refreshBoard();
         await refreshChecklist();
@@ -423,7 +429,14 @@
         item.hidden = false;
         say(out.message, { error: true });
       },
-      done: (out) => say(out.message, { button: { label: "Desfazer", run: () => undo(out.undo) } }),
+      done: (out) => {
+        const removed = Number(item.dataset.number);
+        for (const following of item.parentElement.querySelectorAll("[data-number]")) {
+          if (Number(following.dataset.number) > removed) following.dataset.number -= 1;
+        }
+        item.remove();
+        say(out.message, { button: { label: "Desfazer", run: () => undo(out.undo) } });
+      },
     });
     const next = item.nextElementSibling || item.previousElementSibling;
     (next?.querySelector(".check-remove") || item.closest("[data-checklist]").querySelector(".check-add input[name=texto]")).focus({ preventScroll: true });

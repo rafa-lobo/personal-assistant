@@ -5,7 +5,7 @@
   {% for t in items %}
   {% call task_row(t, tasks_today, kind, can_undo=(kind == 'feita' and t.path in undoable)) %}
     {% if t.id %}
-    {% if kind in ('hoje', 'atrasada') and not t.invalid_fields %}{{ end_day_link(t) }}{% endif %}
+    {% if kind in ('hoje', 'atrasada') and t.mode != 'recorrente' and not t.invalid_fields %}{{ end_day_link(t) }}{% endif %}
     {% if can_replan(t, tasks_today) %}{{ replan_link(t) }}{% endif %}
     {% if kind == 'trabalhada' and undoable_days.get(t.path) %}{{ undo_day_button(t, undoable_days[t.path]) }}{% endif %}
     {% if kind == 'verificar' %}{{ follow_up_link(t) }}{% endif %}

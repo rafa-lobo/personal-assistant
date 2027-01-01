@@ -4,9 +4,9 @@
     - [x] Capítulo 1
     - [ ] Capítulo 2
 
-Only this section counts: checkboxes anywhere else in a note are just text. An item has
-no id. Whoever changes one says its number and the text they saw, so an item that was
-moved or edited elsewhere is found again or refused, never mistaken for another.
+Only this section counts: checkboxes anywhere else in a note are just text. Items
+have no IDs. A checklist version keeps a number and label tied to the list the
+caller saw, even when multiple items have the same label.
 
 Pure functions over a note's body. Each edit changes only the lines it is about.
 """
@@ -28,6 +28,11 @@ _ITEM = re.compile(
 )
 _HEADING = re.compile(r"^#{1,2} ")
 _FENCE = re.compile(r"^\s*(```|~~~)")
+_NOTES_HEADING = "## notas"
+_NOTES_BOUNDARY = re.compile(
+    r"^[ \t]*(?:#{1,6}[ \t]+|<!--|%%|!?\[\[|\[[^]]+\]:|!?\[[^]]+\]\([^)]+\)\s*$)"
+)
+_COMMENT = re.compile(r"<!--|%%")
 
 
 @dataclass(frozen=True)
@@ -110,11 +115,13 @@ def progress_text(body: str) -> str | None:
     return f"{done}/{total}" if total else None
 
 
-def find_item(body: str, text: str, number: int | None = None) -> Item:
+def find_item(body: str, text: str, number: int | None = None, *, exact: bool = False) -> Item:
     """The item the caller saw: the number tells repeated texts apart."""
     items, wanted = checklist_items(body), one_line(text)
     if number is not None and 1 <= number <= len(items) and items[number - 1].text == wanted:
         return items[number - 1]
+    if exact and number is not None:
+        raise TaskError("a subtarefa mudou; atualize a checklist e tente de novo")
     same = [item for item in items if item.text == wanted]
     if len(same) == 1:
         return same[0]
@@ -228,6 +235,14 @@ def fingerprint(body: str) -> str:
     return hashlib.sha256(texts.encode()).hexdigest()[:6]
 
 
+def checklist_version(body: str) -> str:
+    """Includes item order, checkbox state and the text between items."""
+    lines = body.split("\n")
+    span = _span(lines)
+    section = "\n".join(lines[span[0] : span[1]]).rstrip("\n") if span else ""
+    return hashlib.sha256(section.encode()).hexdigest()[:16]
+
+
 def check_only(body: str, numbers: Iterable[int], done: bool) -> str:
     wanted = set(numbers)
     for item in checklist_items(body):
@@ -236,27 +251,57 @@ def check_only(body: str, numbers: Iterable[int], done: bool) -> str:
     return body
 
 
-# ---- the notes: what is neither checklist nor history ---------------------------------
+# ---- the editable notes block ---------------------------------------------------------
 
 
-def _split(body: str) -> tuple[str, str, str]:
-    """(notes, checklist, from the history on)."""
-    start = history_start(body)
-    head, tail = (body, "") if start < 0 else (body[:start], body[start:])
-    lines = head.split("\n")
-    span = _span(lines)
-    if span is None:
-        return head.strip(), "", tail
-    around = ["\n".join(lines[: span[0]]).strip(), "\n".join(lines[span[1] :]).strip()]
-    checklist = "\n".join(lines[span[0] : span[1]]).strip("\n")
-    return "\n\n".join(part for part in around if part), checklist, tail
+def _notes_span(body: str) -> tuple[int, int]:
+    """The opening prose, or the text under an explicit '## Notas' heading."""
+    lines = body.splitlines(keepends=True)
+    plain = _outside_fences(lines)
+    comment_end = None
+    for i, line in enumerate(lines):
+        if comment_end:
+            plain[i] = False
+            if comment_end in line:
+                comment_end = None
+        elif plain[i] and (start_comment := _COMMENT.search(line)):
+            end_marker = "-->" if start_comment.group() == "<!--" else "%%"
+            if end_marker not in line[start_comment.end() :]:
+                comment_end = end_marker
+    start = next(
+        (
+            i + 1
+            for i, line in enumerate(lines)
+            if plain[i] and line.strip().casefold() == _NOTES_HEADING
+        ),
+        0,
+    )
+    end = next(
+        (i for i in range(start, len(lines)) if plain[i] and _NOTES_BOUNDARY.match(lines[i])),
+        len(lines),
+    )
+    while start < end and not lines[start].strip():
+        start += 1
+    while end > start and not lines[end - 1].strip():
+        end -= 1
+    return sum(map(len, lines[:start])), sum(map(len, lines[:end]))
 
 
 def description_of(body: str) -> str:
-    return _split(body)[0]
+    start, end = _notes_span(body)
+    return body[start:end].strip()
 
 
 def with_description(body: str, description: str) -> str:
-    _, checklist, tail = _split(body)
-    out = "\n\n".join(part for part in (description, checklist, tail) if part)
-    return out if not out or out.endswith("\n") else out + "\n"
+    if description and description_of(description) != description:
+        raise TaskError(
+            "edite títulos, links soltos e comentários diretamente no arquivo da tarefa"
+        )
+    start, end = _notes_span(body)
+    before, after = body[:start], body[end:]
+    if not description:
+        return before + after
+    if before and not before.endswith("\n"):
+        before += "\n"
+    separator = "\n\n" if start == end and after and not after.startswith("\n") else "\n"
+    return before + description + separator + after

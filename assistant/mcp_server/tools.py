@@ -585,6 +585,8 @@ class VaultTools:
             out["plans"] = result.plans
         if result.undo is not None:
             out["undo"] = result.undo
+        if result.checklist_version is not None:
+            out["checklist_version"] = result.checklist_version
         return out
 
     def _task_call(self, fn, *args, **kwargs) -> dict[str, Any]:
@@ -648,10 +650,13 @@ class VaultTools:
                 {key: item[key] for key in ("number", "text", "done")} for item in found["subtasks"]
             ],
             "worked_days": found["worked_days"],
+            "plans_version": found["plans_version"],
+            "checklist_version": found["checklist_version"],
             "suggested_next_day": found["next_day"],
             "kept_work": found["kept_work"],
             "can_undo_day": found["undo_day"] is not None,
             "description": found["description"],
+            "notes_version": found["notes_version"],
             "history": found["history"],
             "can_undo": found["can_undo"],
             "problems": found["problems"],
@@ -735,6 +740,10 @@ class VaultTools:
         }
 
     def end_task_day(self, task: str, *, actor: str, **fields: Any):
+        if fields.get("plan") and not fields.get("seen_plans"):
+            raise _err(
+                "consulte get_task e informe 'plans_version' para encerrar esse planejamento"
+            )
         return self._task_call(self.tasks.end_day, task, actor=actor, **fields)
 
     def undo_task_day(self, task: str, plan: str | None = None, *, actor: str):
@@ -752,17 +761,49 @@ class VaultTools:
         return self._task_call(self.tasks.update_work, task, plan, minutes, note, actor=actor)
 
     def add_subtasks(
-        self, task: str, subtasks: list[str], position: int | None = None, *, actor: str
+        self,
+        task: str,
+        subtasks: list[str],
+        position: int | None = None,
+        checklist_version: str | None = None,
+        *,
+        actor: str,
     ):
+        if position is not None and not checklist_version:
+            raise _err("consulte get_task e informe 'checklist_version' para inserir nessa posição")
         return self._task_call(
-            self.tasks.add_subtasks, task, subtasks, position=position, actor=actor
+            self.tasks.add_subtasks,
+            task,
+            subtasks,
+            position=position,
+            seen_checklist=checklist_version,
+            actor=actor,
         )
 
     def update_subtask(self, task: str, subtask: str, *, actor: str, **fields: Any):
+        if not fields.get("seen_checklist"):
+            raise _err("consulte get_task e informe 'checklist_version' para editar a subtarefa")
         return self._task_call(self.tasks.update_subtask, task, subtask, actor=actor, **fields)
 
-    def remove_subtask(self, task: str, subtask: str, number: int | None = None, *, actor: str):
-        return self._task_call(self.tasks.remove_subtask, task, subtask, number=number, actor=actor)
+    def remove_subtask(
+        self,
+        task: str,
+        subtask: str,
+        number: int | None = None,
+        checklist_version: str | None = None,
+        *,
+        actor: str,
+    ):
+        if not checklist_version:
+            raise _err("consulte get_task e informe 'checklist_version' para remover a subtarefa")
+        return self._task_call(
+            self.tasks.remove_subtask,
+            task,
+            subtask,
+            number=number,
+            seen_checklist=checklist_version,
+            actor=actor,
+        )
 
     def complete_task(
         self, task: str, note: str | None = None, occurrence: str | None = None, *, actor: str
@@ -805,10 +846,21 @@ class VaultTools:
     ):
         return self._task_call(self.tasks.resume, task, note, days=days, actor=actor)
 
-    def update_task(self, task: str, fields: dict[str, Any], *, actor: str):
+    def update_task(
+        self, task: str, fields: dict[str, Any], notes_version: str | None = None, *, actor: str
+    ):
         fields = dict(fields or {})
         description = fields.pop("descricao", None)
-        return self._task_call(self.tasks.update, task, fields, description, actor=actor)
+        if description is not None and not notes_version:
+            raise _err("consulte get_task e informe 'notes_version' para editar as notas")
+        return self._task_call(
+            self.tasks.update,
+            task,
+            fields,
+            description,
+            actor=actor,
+            seen_description=notes_version,
+        )
 
     def cancel_task(self, task: str, reason: str | None = None, *, actor: str):
         return self._task_call(self.tasks.cancel, task, reason, actor=actor)

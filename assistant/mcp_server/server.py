@@ -49,6 +49,9 @@ end_task_day, never move_task_plan, which means the work didn't happen that day.
 go on: offer get_task's suggested_next_day (the next day already planned, else tomorrow), and
 record time or notes only if the user says them. The steps of a task are its subtasks
 (add_subtasks), not separate tasks; all of them done doesn't finish the task.
+From get_task, pass plans_version when ending a specific plan, checklist_version when
+editing or removing a subtask or inserting it at a position, and notes_version when
+replacing the notes. If a version conflict occurs, read the task again and verify the edit.
 To plan the week call week_plan. "Next week", with no day said, is its next_week_day.
 A task that depends on someone or something is mark_waiting: it leaves the planned days until
 resume_task. Ask whether and when to follow up if the user didn't say.
@@ -273,7 +276,8 @@ class AssistantMCP:
         async def get_task(task: str) -> dict[str, Any]:
             """One task (id or path): its fields, every plan with id and status, subtasks,
             worked days (minutes, note), suggested_next_day to go on, description (notes),
-            history, problems, and whether it can be replanned or its completion undone."""
+            history, problems, and whether it can be replanned or its completion undone.
+            Use the returned plans_version, checklist_version and notes_version when editing."""
             return await run(t.get_task, task)
 
         @tool(annotations=WRITE)
@@ -341,6 +345,7 @@ class AssistantMCP:
             note: str | None = None,
             worked_on: str | None = None,
             plan: str | None = None,
+            plans_version: str | None = None,
         ) -> dict[str, Any]:
             """Worked on the task and it isn't finished: the day becomes "trabalhado" and the
             task stays open. days: more days to go on ("AAAA-MM-DD"), besides those already
@@ -348,8 +353,8 @@ class AssistantMCP:
             are optional and are the day's total. Without them the ones kept by undo_task_day
             (get_task's kept_work) are used again; 0 or "" is none. worked_on: a
             past day instead of today. A late plan is brought to the day worked and other late
-            ones are cancelled. plan (an id from `planned`) makes a retry safe. Due date and
-            reminder don't change."""
+            ones are cancelled. Send the chosen plan ID and `plans_version` from get_task
+            to guard against changes since that read. Due date and reminder don't change."""
             return await writing(
                 t.end_task_day,
                 task,
@@ -358,6 +363,7 @@ class AssistantMCP:
                 note=note,
                 worked_on=worked_on,
                 plan=plan,
+                seen_plans=plans_version,
             )
 
         @tool(annotations=WRITE)
@@ -376,11 +382,15 @@ class AssistantMCP:
 
         @tool(annotations=WRITE)
         async def add_subtasks(
-            task: str, subtasks: list[str], position: int | None = None
+            task: str,
+            subtasks: list[str],
+            position: int | None = None,
+            checklist_version: str | None = None,
         ) -> dict[str, Any]:
             """Add items to a task's checklist, in order, at the end or before the item with
-            number `position`. Repeating the call adds them again."""
-            return await writing(t.add_subtasks, task, subtasks, position)
+            number `position`. Include `checklist_version` from get_task when inserting at
+            a position. Repeating an append adds the items again."""
+            return await writing(t.add_subtasks, task, subtasks, position, checklist_version)
 
         @tool(annotations=WRITE)
         async def update_subtask(
@@ -389,21 +399,31 @@ class AssistantMCP:
             done: bool | None = None,
             new_text: str | None = None,
             number: int | None = None,
+            checklist_version: str | None = None,
         ) -> dict[str, Any]:
             """Check (done=true), uncheck or rename one item. subtask: its current text, from
-            get_task. number: only needed when two have the same text. Checking them all
-            doesn't finish the task."""
+            get_task. Pass `checklist_version` from the same read, and `number` when items
+            have the same text. Checking them all doesn't finish the task."""
             return await writing(
-                t.update_subtask, task, subtask, done=done, text=new_text, number=number
+                t.update_subtask,
+                task,
+                subtask,
+                done=done,
+                text=new_text,
+                number=number,
+                seen_checklist=checklist_version,
             )
 
         @tool(annotations=WRITE)
         async def remove_subtask(
-            task: str, subtask: str, number: int | None = None
+            task: str,
+            subtask: str,
+            number: int | None = None,
+            checklist_version: str | None = None,
         ) -> dict[str, Any]:
             """Remove one item from the checklist (see update_subtask). The history keeps its
             text."""
-            return await writing(t.remove_subtask, task, subtask, number)
+            return await writing(t.remove_subtask, task, subtask, number, checklist_version)
 
         @tool(annotations=WRITE)
         async def complete_task(
@@ -477,13 +497,16 @@ class AssistantMCP:
             return await writing(t.resume_task, task, note, days)
 
         @tool(annotations=WRITE)
-        async def update_task(task: str, fields: dict[str, Any]) -> dict[str, Any]:
+        async def update_task(
+            task: str, fields: dict[str, Any], notes_version: str | None = None
+        ) -> dict[str, Any]:
             """Change task frontmatter fields, using their Portuguese names: titulo,
             categoria, prazo (deadline), quando (reminder), lembrar, modo, repetir,
             intervalo_apos_conclusao, insistir, area, projeto... null removes a field.
-            "descricao" replaces the notes, not the checklist. status, planejamentos and
-            subtasks only change through their own tools."""
-            return await writing(t.update_task, task, fields)
+            "descricao" replaces the editable notes block. For this field, include
+            `notes_version` from get_task. status, planejamentos and subtasks change
+            through their own tools."""
+            return await writing(t.update_task, task, fields, notes_version)
 
         @tool(annotations=WRITE)
         async def cancel_task(task: str, reason: str | None = None) -> dict[str, Any]:

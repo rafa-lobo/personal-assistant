@@ -37,6 +37,7 @@ DAY_UNDONE = "encerramento do dia desfeito"
 ADDED_PLANS = "dias acrescentados: "
 DROPPED_PLANS = "dias cancelados: "
 PLANNED_FOR = "estava planejada para "
+PLANS_VERSION = "versão do planejamento: "
 
 # What a completion may change, and how the history calls it.
 LABELS = {
@@ -197,10 +198,12 @@ def minutes_text(minutes: int) -> str:
 class WorkedDay:
     said_on: dt.date
     plan_id: str
+    day: dt.date
     planned_for: dt.date | None = None  # the late day it was planned for; None: that day
     unplanned: bool = False
     added: tuple[str, ...] = ()
     dropped: tuple[str, ...] = ()
+    plans_version: str | None = None
 
 
 def worked_line(
@@ -212,6 +215,7 @@ def worked_line(
     progress: str | None = None,
     added: Sequence[str] = (),
     dropped: Sequence[str] = (),
+    plans_version: str | None = None,
     note: str | None = None,
 ) -> str:
     """`planned_for` None: that day wasn't planned."""
@@ -226,6 +230,8 @@ def worked_line(
         parts.append(ADDED_PLANS + ", ".join(added))
     if dropped:
         parts.append(DROPPED_PLANS + ", ".join(dropped))
+    if plans_version:
+        parts.append(PLANS_VERSION + plans_version)
     text = "; ".join(parts)
     note = one_line(note)
     return f"{text}{NOTE}{note}" if note else text
@@ -247,7 +253,11 @@ def last_worked_day(body: str) -> WorkedDay | None:
         if not said:
             return None
         try:
-            out = WorkedDay(dt.date.fromisoformat(found.group(1)), said.group(2))
+            out = WorkedDay(
+                dt.date.fromisoformat(found.group(1)),
+                said.group(2),
+                dt.date.fromisoformat(said.group(1)),
+            )
             for part in parts:
                 if part.startswith(PLANNED_FOR):
                     value = part.removeprefix(PLANNED_FOR)
@@ -257,6 +267,8 @@ def last_worked_day(body: str) -> WorkedDay | None:
                     out.added = tuple(part.removeprefix(ADDED_PLANS).split(", "))
                 elif part.startswith(DROPPED_PLANS):
                     out.dropped = tuple(part.removeprefix(DROPPED_PLANS).split(", "))
+                elif part.startswith(PLANS_VERSION):
+                    out.plans_version = part.removeprefix(PLANS_VERSION)
         except ValueError:  # edited by hand
             return None
         return out

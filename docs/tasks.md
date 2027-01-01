@@ -52,9 +52,12 @@ Free notes.
 - [ ] Capítulo 2
 ```
 
-- Only that section counts as subtasks. Checkboxes elsewhere are text, as before. Items have
-  no id: a change names the text that was seen (and its number, for repeated texts), so an
-  item edited elsewhere is found again or refused.
+- Only that section counts as subtasks. Checkboxes elsewhere are ordinary text. A checklist
+  edit carries the text and version the caller read. For repeated labels, it also carries
+  the item's number in that version of the list.
+- *Notas* edits the opening text or the text under `## Notas` when that heading exists.
+  A separate Markdown heading, link on its own line, or comment block ends that text.
+  Use the vault note directly to edit those blocks.
 - `minutos`, `nota` or `checklist` typed in another format are ignored and stay in the note.
 - `cobrar_em` absent still means the config's default, as in older notes. The app writes
   `não` for no follow-up.
@@ -172,6 +175,9 @@ name of the one on screen.
 - *Mover* means the day wasn't worked. *Encerrar por hoje* means it was. Neither touches the
   deadline or the reminder, so a reminder set for today still comes.
 - Ending a late task asks which day was worked: today, or a day it was planned for.
+  Reload the task if a planning change makes that form stale. Undo is available when the
+  affected plans can still be restored safely. Older history without the resulting dates
+  can lack enough information to reverse a change to the next planned day.
 - Checking every subtask finishes nothing. Finishing a recurring task unchecks them for the
   next occurrence, and undoing checks them back unless the list changed.
 - Checking, adding or renaming a subtask is not a line in the history. Removing one is, with
@@ -226,10 +232,17 @@ Use `from_day` with `move_task_plan` or `replan_task` to check the day read by t
 `end_task_day`, `undo_task_day` and `update_work_log` are the day's work; `add_subtasks`,
 `update_subtask` and `remove_subtask` the checklist. `list_tasks` has `worked_today` and
 `follow_up`. `end_task_day` adds only the days it is given: `get_task` has
-`suggested_next_day`, for the AI to offer. Changed: `mark_waiting` cancels the plans and sets
+`suggested_next_day`, for the AI to offer. Pass `plans_version` from `get_task` when
+ending a specific plan. Checklist edits, removals and insertions at a specific position
+require `checklist_version`. To update the notes through `update_task`, pass `notes_version`
+alongside `fields.descricao`. If a version is missing or stale, read `get_task` again and
+verify that the change still applies before retrying.
+
+`mark_waiting` cancels the plans and sets
 no follow-up unless asked, `still_waiting` keeps `waiting_since`, and planning a waiting task
 is refused. The follow-up notification offers *Retomar* (for today) and *Ainda esperando*
-(after the usual interval) instead of finishing the task.
+(after the usual interval). A recurring task resumed from a legacy follow-up keeps its
+`quando` schedule.
 
 ## Acceptance check, with invented data
 

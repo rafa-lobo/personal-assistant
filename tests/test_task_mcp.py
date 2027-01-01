@@ -166,10 +166,24 @@ def test_a_study_day_over_http(logged_client, clock):
 
     chapters = ["Capítulo 1", "Capítulo 2"]
     ref = tool("create_task", title="Estudar", planned_days=[TUE], subtasks=chapters)["id"]
-    tool("add_subtasks", task=ref, subtasks=["Capítulo 3", "Sobra"])
-    tool("update_subtask", task=ref, subtask="Capítulo 1", done=True)
-    tool("update_subtask", task=ref, subtask="Capítulo 3", new_text="Capítulo três")
-    tool("remove_subtask", task=ref, subtask="Sobra")
+    added = tool("add_subtasks", task=ref, subtasks=["Capítulo 3", "Sobra"])
+    checked = tool(
+        "update_subtask",
+        task=ref,
+        subtask="Capítulo 1",
+        done=True,
+        checklist_version=added["checklist_version"],
+    )
+    renamed = tool(
+        "update_subtask",
+        task=ref,
+        subtask="Capítulo 3",
+        new_text="Capítulo três",
+        checklist_version=checked["checklist_version"],
+    )
+    tool(
+        "remove_subtask", task=ref, subtask="Sobra", checklist_version=renamed["checklist_version"]
+    )
     (today,) = [t for t in tool("list_tasks")["tasks"] if t["id"] == ref]
     assert (today["subtasks_done"], today["subtasks_total"]) == (1, 3)
     got = tool("get_task", task=ref)
@@ -177,8 +191,24 @@ def test_a_study_day_over_http(logged_client, clock):
     assert got["subtasks"][2] == {"number": 3, "text": "Capítulo três", "done": False}
 
     plan = today["planned"][0]["id"]
-    tool("end_task_day", task=ref, days=[WED], minutes=90, note="cap. 1", plan=plan)
-    repeated = call(client, token, "end_task_day", task=ref, days=[THU], plan=plan)
+    tool(
+        "end_task_day",
+        task=ref,
+        days=[WED],
+        minutes=90,
+        note="cap. 1",
+        plan=plan,
+        plans_version=got["plans_version"],
+    )
+    repeated = call(
+        client,
+        token,
+        "end_task_day",
+        task=ref,
+        days=[THU],
+        plan=plan,
+        plans_version=got["plans_version"],
+    )
     assert repeated["isError"] and "já foi encerrado" in repeated["content"][0]["text"]
     assert ids(tool("list_tasks", filter="worked_today")) == [ref]
     got = tool("get_task", task=ref)
@@ -210,15 +240,37 @@ def test_a_study_day_over_http(logged_client, clock):
     assert ref in ids(tool("list_tasks"))
 
 
-def test_an_edited_note_is_never_the_wrong_subtask(tools, services, vault_dir):
-    made = tools.create_task(title="Lista", subtasks=["A", "B", "A"], actor=ACTOR)
+def test_an_edited_note_is_never_the_wrong_subtask(tools):
+    ref = tools.create_task(title="Lista", subtasks=["A", "B", "A"], actor=ACTOR)["id"]
+    seen = tools.get_task(ref)["checklist_version"]
     with pytest.raises(ToolError, match="mais de uma"):
-        tools.update_subtask(made["id"], "A", done=True, actor=ACTOR)
-    tools.update_subtask(made["id"], "A", number=3, done=True, actor=ACTOR)
+        tools.update_subtask(ref, "A", done=True, seen_checklist=seen, actor=ACTOR)
     with pytest.raises(ToolError, match="não está mais"):
-        tools.remove_subtask(made["id"], "C", actor=ACTOR)
-    done = [item["done"] for item in tools.get_task(made["id"])["subtasks"]]
-    assert done == [False, False, True]
+        tools.remove_subtask(ref, "C", checklist_version=seen, actor=ACTOR)
+    tools.remove_subtask(ref, "A", number=1, checklist_version=seen, actor=ACTOR)
+    with pytest.raises(ToolError, match="checklist mudou"):
+        tools.update_subtask(ref, "A", number=1, done=True, seen_checklist=seen, actor=ACTOR)
+    assert [item["done"] for item in tools.get_task(ref)["subtasks"]] == [False, False]
+
+
+def test_editing_notes_over_mcp_requires_the_version_and_keeps_manual_links(
+    tools, services, vault_dir
+):
+    made = tools.create_task(title="Texto", description="Antes.", actor=ACTOR)
+    ref = made["id"]
+    file = vault_dir / made["path"]
+    version = tools.get_task(ref)["notes_version"]
+    manual = "## Links\n[[Material atualizado]]\n<!-- anotação manual -->\n"
+    file.write_text(file.read_text() + "\n" + manual)
+    services.sync_once()
+    with pytest.raises(ToolError, match="notes_version"):
+        tools.update_task(ref, {"descricao": "Sem versão."}, actor=ACTOR)
+    tools.update_task(ref, {"descricao": "Nova nota."}, notes_version=version, actor=ACTOR)
+    assert tools.get_task(ref)["description"] == "Nova nota."
+    assert manual in file.read_text()
+    with pytest.raises(ToolError, match="mudaram em outro lugar"):
+        tools.update_task(ref, {"descricao": "Versão antiga."}, notes_version=version, actor=ACTOR)
+    assert tools.get_task(ref)["description"] == "Nova nota."
 
 
 def test_a_reminder_call_stays_a_pure_reminder(tools):

@@ -365,6 +365,38 @@ def test_closing_saves_the_item_being_edited(screen):
     assert page.locator("dialog[open]").count() == 0
 
 
+@pytest.mark.parametrize(("width", "theme"), [(390, "escuro"), (1280, "claro")])
+def test_a_panel_keeps_manual_notes_and_refuses_a_stale_checklist(screen, width, theme):
+    page, tasks, _, services = screen
+    today = tasks.now().date()
+    manual = "## Links\n[[Material]]\n<!-- comentário manual -->"
+    task = tasks.create(
+        "Curso",
+        actor="t",
+        planned_days=[today],
+        description=f"Rascunho.\n\n{manual}",
+        subtasks=["Revisar", "Revisar"],
+    )
+    base = page.url.removesuffix("/tarefas")
+    page.set_viewport_size({"width": width, "height": 860})
+    page.request.post(f"{base}/configuracoes/tema", form={"tema": theme})
+    page.reload()
+    panel = open_task(page, task.task_id)
+    notes = panel.locator("[name=descricao]")
+    assert notes.input_value() == "Rascunho."
+    notes.fill("Nova nota.")
+    notes.press("Tab")
+    panel.locator("[data-notes-state]:text-is('Salvo')").wait_for()
+    text, _ = services.vault.read_text(task.path)
+    assert "Nova nota." in text and manual in text
+
+    tasks.remove_subtask(task.task_id, "Revisar", number=1, actor="mcp")
+    panel.locator(".check-btn").first.click()
+    panel.locator(".check-btn").nth(1).wait_for(state="detached")
+    assert panel.locator(".check-btn").get_attribute("aria-checked") == "false"
+    assert not tasks.details(task.task_id)["subtasks"][0]["done"]
+
+
 @pytest.mark.parametrize("gap", [80, 400])
 def test_the_half_moon_ends_one_day_and_can_be_undone(screen, gap):
     page, tasks, ids, _ = screen

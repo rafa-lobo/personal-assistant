@@ -28,15 +28,17 @@ class Web:
         self.tasks = client.app.state.tasks
         self.count = 0
 
-    def note(self, title="Tarefa", plans=(), status="aberta", extra="") -> str:
+    def note(
+        self, title="Tarefa", plans=(), status="aberta", extra="", *, mode="unica", body=""
+    ) -> str:
         self.count += 1
         ref = f"tela{self.count:04d}"
-        text = f"tipo: tarefa\nid: {ref}\ntitulo: {title}\nstatus: {status}\nmodo: unica\n{extra}"
+        text = f"tipo: tarefa\nid: {ref}\ntitulo: {title}\nstatus: {status}\nmodo: {mode}\n{extra}"
         if plans:
             text += "planejamentos:\n"
             for n, day in enumerate(plans, 1):
                 text += f"  - id: p{n}\n    dia: {day}\n    status: planejado\n"
-        (self.root / f"0. Inbox/Tarefas/{ref}.md").write_text(f"---\n{text}---\n")
+        (self.root / f"0. Inbox/Tarefas/{ref}.md").write_text(f"---\n{text}---\n{body}")
         self.client.app.state.services.sync_once()
         return ref
 
@@ -47,6 +49,10 @@ class Web:
     def act(self, ref: str, action: str, **data):
         if action in ("complete", "undo"):
             data.setdefault("ocorrencia", self.tasks.details(ref)["token"])
+        if action == "end_day":
+            data.setdefault("versao_planos", self.tasks.details(ref)["plans_version"])
+        if action in ("check_item", "edit_item", "remove_item"):
+            data.setdefault("visto_checklist", self.tasks.details(ref)["checklist_version"])
         return self.client.post(f"/t/{ref}/acao", data={"action": action, **data}, headers=SCRIPT)
 
     def groups(self, url: str) -> dict[str, list[str]]:
@@ -479,6 +485,48 @@ def test_ending_with_no_other_day(web):
     assert [p["dia"] for p in web.fm(ref)["planejamentos"]] == [TUE]
 
 
+def test_an_old_end_day_form_cannot_advance_another_plan(web):
+    ref = web.note("Estudar", ["2027-01-03", MON])
+    sheet = web.client.get(f"/t/{ref}/encerrar/painel").text
+    version = re.search(r'name="versao_planos" value="([^"]+)"', sheet)[1]
+    web.tasks.move_plan(ref, "p1", THU, actor="mcp")
+    out = web.act(ref, "end_day", plano="p1", trabalhou=TUE, versao_planos=version).json()
+    assert not out["ok"]
+    assert [(p["dia"], p["status"]) for p in web.fm(ref)["planejamentos"]] == [
+        (THU, "planejado"),
+        (MON, "planejado"),
+    ]
+
+
+def test_ending_for_a_selected_past_day_uses_its_own_plan(web):
+    ref = web.note("Estudar", ["2027-01-03", MON])
+    sheet = web.client.get(f"/t/{ref}/encerrar/painel").text
+    target = re.search(rf'name="plano_{MON}" value="([^"]+)"', sheet)[1]
+    out = web.act(ref, "end_day", plano="p1", trabalhou=MON, **{f"plano_{MON}": target}).json()
+    assert out["ok"] and out["undo"]["plano"] == "p2"
+
+
+def test_undo_end_day_does_not_cancel_a_rescheduled_following_day(web):
+    ref = web.note("Estudar", [TUE])
+    out = web.act(ref, "end_day", plano="p1", trabalhou=TUE, dias=[WED]).json()
+    assert out["ok"]
+    following = web.fm(ref)["planejamentos"][1]["id"]
+    web.tasks.move_plan(ref, following, THU, actor="mcp")
+    assert not web.act(ref, "undo_day", plano=out["undo"]["plano"]).json()["ok"]
+    assert [(p["dia"], p["status"]) for p in web.fm(ref)["planejamentos"]] == [
+        (TUE, "trabalhado"),
+        (THU, "planejado"),
+    ]
+
+
+def test_a_legacy_series_has_no_unavailable_end_day_action(web):
+    ref = web.note("Recorrente", mode="recorrente", extra=f"quando: {TUE}\nrepetir: FREQ=WEEKLY\n")
+    assert ref in web.groups("/tarefas")["hoje"]
+    assert f"/t/{ref}/encerrar" not in web.client.get("/tarefas").text
+    assert 'id="encerrar"' not in web.client.get(f"/t/{ref}/painel").text
+    assert web.client.get(f"/t/{ref}/encerrar/painel").status_code == 404
+
+
 def test_a_screen_left_open_past_midnight_ends_the_day_it_showed(web):
     ref = web.note("Estudar", [TUE])
     web.clock.set(2027, 1, 6, 0, 10)
@@ -509,6 +557,19 @@ def test_the_checklist_without_script(web):
     web.act(ref, out["undo"]["action"], **back)
     items = [(i["text"], i["done"]) for i in web.tasks.details(ref)["subtasks"]]
     assert items == [("Um", True), ("Dois", False)]
+
+
+def test_a_stale_checklist_form_cannot_check_another_item_with_the_same_text(web):
+    body = "## Checklist\n- [ ] Revisar\n  Primeira parte\n- [ ] Revisar\n  Segunda parte\n"
+    ref = web.note("Capítulo", body=body)
+    panel = web.client.get(f"/t/{ref}/painel").text
+    version = re.search(r'name="visto_checklist" value="([^"]+)"', panel)[1]
+    assert web.act(ref, "remove_item", numero="1", texto="Revisar").json()["ok"]
+    out = web.act(
+        ref, "check_item", numero="1", texto="Revisar", feito="1", visto_checklist=version
+    )
+    assert not out.json()["ok"]
+    assert not web.tasks.details(ref)["subtasks"][0]["done"]
 
 
 def test_waiting_from_the_screen(web):
